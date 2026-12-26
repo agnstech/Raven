@@ -1,0 +1,90 @@
+@import "tailwindcss" source(none);
+@source "./*.tsx";
+@source "../src/components/ui/button.tsx";
+@source "../src/components/ui/input.tsx";
+@utility scrollbar-gutter-both {
+  scrollbar-gutter: stable both-edges;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+@theme {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --color-foreground: #191b2a;
+  --color-muted-foreground: #686f82;
+  --color-placeholder: #858c9d;
+  --color-primary: #5848ed;
+  --color-ring: #7461fd;
+  --color-primary-foreground: white;
+  --color-background: white;
+  --color-popover: white;
+  --color-border: #e6e7ed;
+  --color-input: #dedfe7;
+  --color-accent: #f3f3f9;
+  --color-secondary: #efedff;
+  --color-secondary-foreground: #5141da;
+  --color-gain: #07855f;
+  --color-loss: #c26627;
+  --color-quiet: #f7f8fb;
+  --shadow-panel: 0 1px 3px #1f1e4110, 0 0 0 1px #22234d0a;
+}
+@layer base {
+  :root {
+    --control-radius: 9px;
+    --contrast-muted-foreground: #646b7e;
+    color-scheme: light;
+  }
+  body {
+    @apply m-0 text-foreground bg-background font-sans text-sm antialiased;
+    letter-spacing: -0.014em;
+  }
+  button,
+  select,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  button:not([data-slot]),
+  select {
+    transition:
+      background-color 0.14s,
+      color 0.14s;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  svg.lucide {
+    stroke-width: 1.8px;
+    flex-shrink: 0;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #dfe1ea transparent;
+  }
+  dialog {
+    margin: auto;
+  }
+  dialog::backdrop {
+    background: #16172c45;
+    backdrop-filter: blur(3px);
+  }
+  ::selection {
+    background: #dcd7ff;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}

@@ -5,6 +5,8 @@
   "scripts": {
     "prepare": "vp config --no-agent",
     "dev": "node scripts/dev-runner.ts dev",
+    "dev:accounting": "vp dev apps/web/accounting --config apps/web/accounting/vite.config.ts",
+    "build:accounting": "vp build apps/web/accounting --config apps/web/accounting/vite.config.ts",
     "profile:startup": "node scripts/profile-startup.mjs",
     "dev:share": "node scripts/dev-runner.ts dev --share",
     "dev:server": "node scripts/dev-runner.ts dev:server",
