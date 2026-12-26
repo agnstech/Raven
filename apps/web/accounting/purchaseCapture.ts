@@ -145,12 +145,15 @@ export function matchCaptureSupplier(parties: Books["parties"], bill: Capture): 
 }
 
 export function captureDraft(
-  books: Pick<Books, "parties" | "invoices">,
+  books: Pick<Books, "parties" | "invoices" | "stockItems">,
   capture: Capture,
   partyId: string,
   taxMode: DocumentInput["taxMode"] | "",
+  stockIds?: readonly string[],
 ): DocumentInput {
   const bill = readCapture(capture);
+  if (stockIds && stockIds.length !== bill.items.length)
+    throw new Error("Check the stock links for each bill line.");
   const supplier = books.parties.find(
     (p) => p.id === partyId && (p.role === "supplier" || p.role === "both"),
   );
@@ -180,9 +183,18 @@ export function captureDraft(
       "A bill or draft with this number already exists for this supplier this financial year.",
     );
   const { items, total, difference } = captureAmounts(bill.items, bill.total);
-  items.forEach((item, i) => {
+  const reviewed = items.map((item, i) => {
     if (item.hsn && !isHsnCode(item.hsn))
       throw new Error("Enter 4, 6 or 8 HSN/SAC digits on line " + (i + 1) + ".");
+    const itemId = stockIds?.[i];
+    if (!itemId) return item;
+    const stock = books.stockItems.find((entry) => entry.id === itemId);
+    if (!stock) throw new Error(`Choose a stock item from this company on line ${i + 1}.`);
+    if (item.unit && item.unit.toLowerCase() !== stock.unit.toLowerCase())
+      throw new Error(
+        `Check the quantity and unit on line ${i + 1}. Use ${stock.unit} or unlink stock.`,
+      );
+    return { ...item, itemId, unit: stock.unit };
   });
   if (items.some((item) => !item.description))
     throw new Error("Enter a description for every line.");
@@ -200,6 +212,6 @@ export function captureDraft(
     dueDate: bill.dueDate,
     taxMode,
     notes: "",
-    items,
+    items: reviewed,
   };
 }

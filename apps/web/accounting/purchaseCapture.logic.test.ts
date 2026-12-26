@@ -25,10 +25,41 @@ const bill: Capture = {
 };
 const printed = { ...bill, supplierGstin: " 29aaaaa0300l1z8 " };
 function draft(input: Capture, party = supplier) {
-  return captureDraft({ parties: [party], invoices: [] }, input, party.id, "local");
+  return captureDraft({ parties: [party], invoices: [], stockItems: [] }, input, party.id, "local");
 }
 
 describe("purchase capture", () => {
+  it("links only reviewed lines and preserves the supplier's amounts and classification", () => {
+    const stock = {
+      id: "green",
+      sku: "TEA",
+      name: "Tea",
+      unit: "BOX",
+      hsn: "0902",
+      openingQty: 0,
+      reorderLevel: 0,
+      rate: 30000,
+      taxBps: 500,
+    };
+    const books = { parties: [supplier], invoices: [], stockItems: [stock] };
+    const input = {
+      ...bill,
+      total: "473.18",
+      items: [line, { ...line, hsn: "090210", unit: "box" }],
+    };
+    const link = (ids: string[]) => captureDraft(books, input, supplier.id, "local", ids);
+    expect(link(["", stock.id]).items).toStrictEqual([
+      draft(bill).items[0],
+      { ...draft(bill).items[0], itemId: stock.id, hsn: "090210", unit: "BOX" },
+    ]);
+    expect(link([stock.id, ""]).items[0]?.unit).toBe("BOX");
+    expect(() => link(["", "other"])).toThrow(/line 2/);
+    expect(() => link([stock.id])).toThrow(/stock links/);
+    input.items[1] = { ...line, unit: "kg", hsn: "090210" };
+    expect(() => link(["", stock.id])).toThrow(/line 2.*BOX/);
+    expect(link(["", ""]).items[1]?.unit).toBe("kg");
+  });
+
   it("keeps the legacy shape and rejects unexpected or mistyped response fields", () => {
     expect(readCapture(bill)).toStrictEqual(bill);
     for (const value of [

@@ -61,10 +61,10 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
   {
     title: "Capture a purchase bill from a file",
     keywords:
-      "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft",
+      "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft link stock inventory SKU",
     page: "capture",
     steps:
-      "Purchase bills → Capture bill from file. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Save draft, then issue separately.",
+      "Purchase bills → Capture bill from file. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
   },
   {
     title: "Correct an invoice or bill",

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileUp, Plus, Sparkles, Trash2, ZoomIn } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -14,6 +14,7 @@ import {
   type Capture,
 } from "./purchaseCapture.ts";
 import { inspectGstin } from "./gstin";
+import { stockMatches, type StockItem } from "./inventory";
 import { parseCsvTable } from "./contactImport";
 import { billSheetHeaders, captureFromSheet } from "./billSheet";
 import { useLineEntry } from "./useLineEntry";
@@ -449,6 +450,83 @@ function CaptureBill(p: ScreenProps) {
   );
 }
 
+function StockPicker({
+  stock,
+  number,
+  description,
+  choose,
+  close,
+}: {
+  stock: StockItem[];
+  number: number;
+  description: string;
+  choose: (id: string) => void;
+  close: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const pageSize = 50;
+  const query = search.trim().toLowerCase();
+  const matches = useMemo(
+    () => (query ? stock.filter((item) => stockMatches(item, query)) : stock),
+    [query, stock],
+  );
+  return (
+    <Modal title={`Link stock to line ${number}`} close={close}>
+      <p className="mb-3 line-clamp-2 text-sm wrap-anywhere">{description}</p>
+      <Input
+        aria-label="Search stock"
+        placeholder="Search by SKU, name or HSN/SAC"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setOffset(0);
+        }}
+      />
+      <div key={offset} className="mt-3 max-h-[42dvh] divide-y divide-border overflow-y-auto">
+        {matches.slice(offset, offset + pageSize).map((item) => (
+          <button
+            type="button"
+            key={item.id}
+            className="grid w-full gap-1 rounded-md p-2 text-left text-sm wrap-anywhere hover:bg-muted"
+            onClick={() => choose(item.id)}
+          >
+            <strong>{item.name}</strong>
+            <span className="text-xs text-muted-foreground">
+              {item.sku} · {item.unit}
+              {item.hsn && " · HSN/SAC " + item.hsn}
+            </span>
+          </button>
+        ))}
+      </div>
+      {!matches.length && <p role="status">No matching stock items.</p>}
+      {matches.length > pageSize && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!offset}
+            onClick={() => setOffset(offset - pageSize)}
+          >
+            Previous
+          </Button>
+          <span role="status" className="text-xs text-muted-foreground">
+            {offset + 1}–{Math.min(matches.length, offset + pageSize)} of {matches.length}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offset + pageSize >= matches.length}
+            onClick={() => setOffset(offset + pageSize)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function Review({
   p,
   images,
@@ -464,8 +542,13 @@ function Review({
   const image = images[index];
   const [bill, setBill] = useState(() => ({
     ...initial,
-    items: initial.items.map((item, key) => ({ ...item, key })),
+    items: initial.items.map((item, key) => ({ ...item, key, stockId: "" })),
   }));
+  const [picking, setPicking] = useState<number>();
+  const stock = useMemo(
+    () => new Map(p.books.stockItems.map((item) => [item.id, item])),
+    [p.books.stockItems],
+  );
   const [zoom, setZoom] = useState(false);
   const [partyId, setParty] = useState(() => matchCaptureSupplier(p.books.parties, initial));
   const [mode, setMode] = useState<NonNullable<DocumentInput["taxMode"]> | "">("");
@@ -490,9 +573,15 @@ function Review({
     fail("");
     setBill({ ...bill, ...patch });
   }
+  function linkStock(index: number, stockId: string) {
+    update({ items: bill.items.map((line, i) => (i === index ? { ...line, stockId } : line)) });
+    setPicking(undefined);
+  }
   const lines = useLineEntry(bill.items.length, () => {
     if (bill.items.length < 50)
-      update({ items: [...bill.items, { ...blankLine, key: bill.items.at(-1)!.key + 1 }] });
+      update({
+        items: [...bill.items, { ...blankLine, key: bill.items.at(-1)!.key + 1, stockId: "" }],
+      });
   });
   let amounts;
   try {
@@ -503,8 +592,14 @@ function Review({
   async function save() {
     if (p.busy) return;
     try {
-      const items = bill.items.map(({ key: _key, ...item }) => item);
-      const invoice = captureDraft(p.books, { ...bill, items }, partyId, mode);
+      const items = bill.items.map(({ key: _key, stockId: _stockId, ...item }) => item);
+      const invoice = captureDraft(
+        p.books,
+        { ...bill, items },
+        partyId,
+        mode,
+        bill.items.map((item) => item.stockId),
+      );
       const next = await p.save({ type: "saveInvoice", invoice, issue: false });
       const draft = next.invoices.findLast(
         (doc) =>
@@ -697,60 +792,106 @@ function Review({
           <div {...lines.container}>
             <h2>Bill items</h2>
             <p className="bl-hint">
-              Use whole quantities and rates before tax. Link stock items in the draft editor before
-              posting.
+              Use whole quantities and rates before tax. Only linked lines update stock when posted.
             </p>
-            {bill.items.map((item, i) => (
-              <div key={item.key} className="capture-line">
-                {(["description", "hsn", "unit", "quantity", "rate", "tax"] as const).map(
-                  (key, j) => (
-                    <label key={key}>
-                      {["Description", "HSN/SAC", "Unit", "Qty", "Rate (₹)", "GST %"][j]}
-                      <Input
-                        required={key !== "hsn" && key !== "unit"}
-                        data-line-cell={key}
-                        data-line-description={key === "description" || undefined}
-                        aria-label={"Line " + (i + 1) + " " + key}
-                        value={item[key] ?? ""}
-                        maxLength={
-                          key === "description"
-                            ? 1000
-                            : key === "hsn"
-                              ? 64
-                              : key === "unit"
-                                ? 50
-                                : 20
-                        }
-                        inputMode={
-                          key === "description" || key === "unit"
-                            ? "text"
-                            : key === "quantity" || key === "hsn"
-                              ? "numeric"
-                              : "decimal"
-                        }
-                        onChange={(e) =>
-                          update({
-                            items: bill.items.map((line, n) =>
-                              n === i ? { ...line, [key]: e.target.value } : line,
-                            ),
-                          })
-                        }
-                      />
-                    </label>
-                  ),
-                )}
-                <Button
-                  type="button"
-                  variant="ghost-muted"
-                  size="icon-sm"
-                  aria-label={"Remove line " + (i + 1)}
-                  disabled={bill.items.length === 1}
-                  onClick={() => update({ items: bill.items.filter((_, n) => n !== i) })}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            ))}
+            {bill.items.map((item, i) => {
+              const linked = stock.get(item.stockId);
+              const unit = item.unit?.trim().toLowerCase();
+              return (
+                <div key={item.key} className="capture-line">
+                  {(["description", "hsn", "unit", "quantity", "rate", "tax"] as const).map(
+                    (key, j) => (
+                      <label key={key}>
+                        {["Description", "HSN/SAC", "Unit", "Qty", "Rate (₹)", "GST %"][j]}
+                        <Input
+                          required={key !== "hsn" && key !== "unit"}
+                          data-line-cell={key}
+                          data-line-description={key === "description" || undefined}
+                          aria-label={"Line " + (i + 1) + " " + key}
+                          value={item[key] ?? ""}
+                          maxLength={
+                            key === "description"
+                              ? 1000
+                              : key === "hsn"
+                                ? 64
+                                : key === "unit"
+                                  ? 50
+                                  : 20
+                          }
+                          inputMode={
+                            key === "description" || key === "unit"
+                              ? "text"
+                              : key === "quantity" || key === "hsn"
+                                ? "numeric"
+                                : "decimal"
+                          }
+                          onChange={(e) =>
+                            update({
+                              items: bill.items.map((line, n) =>
+                                n === i ? { ...line, [key]: e.target.value } : line,
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                    ),
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="icon-sm"
+                    aria-label={"Remove line " + (i + 1)}
+                    disabled={bill.items.length === 1}
+                    onClick={() => update({ items: bill.items.filter((_, n) => n !== i) })}
+                  >
+                    <Trash2 />
+                  </Button>
+                  {(stock.size > 0 || item.stockId) && (
+                    <div className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <button
+                        type="button"
+                        className="bl-link"
+                        aria-label={`${item.stockId ? "Change" : "Link"} stock on line ${i + 1}`}
+                        onClick={() => setPicking(i)}
+                      >
+                        {item.stockId ? "Change stock" : "Link stock"}
+                      </button>
+                      {item.stockId && (
+                        <>
+                          <span className="wrap-anywhere">
+                            {linked
+                              ? `${linked.sku} · ${linked.name} · ${linked.unit}`
+                              : "Item unavailable"}
+                          </span>
+                          <button
+                            type="button"
+                            className="bl-link"
+                            aria-label={`Unlink stock on line ${i + 1}`}
+                            onClick={() => linkStock(i, "")}
+                          >
+                            Unlink
+                          </button>
+                          {linked && unit && unit !== linked.unit.toLowerCase() && (
+                            <span
+                              className="basis-full text-destructive wrap-anywhere"
+                              role="status"
+                            >
+                              Check quantity and rate. Stock uses {linked.unit}. Raven won’t convert
+                              units.
+                            </span>
+                          )}
+                          {linked && !unit && (
+                            <span className="bl-hint wrap-anywhere">
+                              The draft will use {linked.unit}.
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             <Button
               type="button"
               variant="outline"
@@ -797,6 +938,15 @@ function Review({
           </div>
         </fieldset>
       </form>
+      {picking !== undefined && bill.items[picking] && (
+        <StockPicker
+          stock={p.books.stockItems}
+          number={picking + 1}
+          description={bill.items[picking].description}
+          choose={(id) => linkStock(picking, id)}
+          close={() => setPicking(undefined)}
+        />
+      )}
     </div>
   );
 }
