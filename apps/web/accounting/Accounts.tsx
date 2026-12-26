@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { LedgerExport as Export } from "./LedgerExport";
 import { DateField } from "./DateField";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -257,6 +258,7 @@ function links({ books, go }: ScreenProps) {
   };
 }
 function NewInvoice({ p, party }: { p: ScreenProps; party?: Party | undefined }) {
+  if (p.member?.role === "viewer") return null;
   return (
     <>
       {(["sale", "purchase"] as const).map((kind) =>
@@ -286,7 +288,7 @@ function Contacts(p: ScreenProps) {
         matches(q, x.name, x.phone, x.email, x.taxId),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
-  const add = (
+  const add = canPost(p.member) && (
     <button className="ac-btn primary" onClick={() => p.editParty(undefined, undefined, role)}>
       <Plus size={16} />
       Add contact
@@ -383,7 +385,7 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
         Contacts
       </button>
       <Heading title={party.name}>
-        <button className="ac-btn" onClick={() => p.editParty(party)}>
+        <button className="ac-btn" disabled={!canPost(p.member)} onClick={() => p.editParty(party)}>
           <Pencil size={14} />
           Edit contact
         </button>
@@ -411,7 +413,7 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
             <strong>{money(b[kind])}</strong>
             {b[kind] > 0 && (
               <InlineButton
-                disabled={p.busy}
+                disabled={p.busy || !canPost(p.member)}
                 onClick={() => p.go({ page: "allocate", kind, partyId: party.id })}
               >
                 {kind === "sale" ? "Allocate receipt" : "Allocate payment"}
@@ -535,13 +537,17 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
                     <td>
                       {due(i) > 0 && (
                         <div className="ac-source">
-                          <button className="ac-link" disabled={p.busy} onClick={() => p.pay(i)}>
+                          <button
+                            className="ac-link"
+                            disabled={p.busy || !canPost(p.member)}
+                            onClick={() => p.pay(i)}
+                          >
                             {i.kind === "sale" ? "Receive" : "Pay"}
                           </button>
                           {available[i.kind] > 0n && (
                             <button
                               className="ac-link"
-                              disabled={p.busy}
+                              disabled={p.busy || !canPost(p.member)}
                               onClick={() => p.go({ page: "advances", invoiceId: i.id })}
                             >
                               Apply advance
@@ -1119,10 +1125,14 @@ function AccountChart({
       <div className="ac-row">
         <Find label="Search accounts or groups" value={query} set={search} />
         <div className="ac-tools">
-          <button className="ac-btn" onClick={() => p.go({ page: "vouchers", create: true })}>
+          <button
+            className="ac-btn"
+            disabled={!canPost(p.member)}
+            onClick={() => p.go({ page: "vouchers", create: true })}
+          >
             New voucher
           </button>
-          {!adding && (
+          {!p.member && !adding && (
             <button
               className="ac-btn primary"
               disabled={p.busy}
@@ -1208,7 +1218,7 @@ function AccountChart({
                   <td>{!account ? "System" : account.archived ? "Archived" : "Custom"}</td>
                   <td className="ac-num">{sums ? signed(sums.get(name)?.closing ?? 0n) : "—"}</td>
                   <td>
-                    {account && (
+                    {account && !p.member && (
                       <button
                         className="ac-link"
                         disabled={p.busy}
@@ -1341,7 +1351,7 @@ function Payments(p: ScreenProps) {
         )}
         <button
           className="ac-btn primary"
-          disabled={p.busy}
+          disabled={p.busy || !canPost(p.member)}
           onClick={() => p.go({ page: "allocate" })}
         >
           <Plus size={16} />

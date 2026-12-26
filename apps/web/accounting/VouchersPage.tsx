@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { DateField } from "./DateField";
 import {
   memo,
@@ -291,18 +292,20 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
       {dialog}
       <fieldset className="vo-entry" disabled={p.busy}>
         <div className="ac-tabs" role="group" aria-label="Voucher type">
-          {kindKeys.map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={kind === k}
-              onClick={() => {
-                if (k !== kind) update({ kind: k });
-              }}
-            >
-              {kinds[k]}
-            </button>
-          ))}
+          {kindKeys
+            .filter((k) => !p.member || k !== "opening")
+            .map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={kind === k}
+                onClick={() => {
+                  if (k !== kind) update({ kind: k });
+                }}
+              >
+                {kinds[k]}
+              </button>
+            ))}
         </div>
         <div className="vo-fields">
           <label>
@@ -511,7 +514,7 @@ function Detail({ p, voucher: v }: { p: ScreenProps; voucher: Voucher }) {
           <h1>{kinds[v.kind]}</h1>
           <Status voucher={v} />
         </div>
-        {!v.reversed && (
+        {!v.reversed && canPost(p.member) && (!p.member || v.kind !== "opening") && (
           <button className="ac-btn" disabled={p.busy || locked} onClick={reverse}>
             <Undo2 size={15} />
             Reverse voucher
@@ -634,8 +637,9 @@ function Register({ p }: { p: ScreenProps }) {
   const id = p.route.page === "vouchers" ? p.route.id : undefined;
   const vouchers = p.books.vouchers;
   const [adding, toggle] = useState(
-    drafts.has(companyId) ||
-      (!id && (!vouchers.length || (p.route.page === "vouchers" && !!p.route.create))),
+    canPost(p.member) &&
+      (drafts.has(companyId) ||
+        (!id && (!vouchers.length || (p.route.page === "vouchers" && !!p.route.create)))),
   );
   const [lastCreate, setLastCreate] = useState(p.route);
   if (p.route.page === "vouchers" && p.route.create && p.route !== lastCreate) {
@@ -741,7 +745,7 @@ function Register({ p }: { p: ScreenProps }) {
           <button
             className={adding ? "ac-btn" : "ac-btn primary"}
             aria-expanded={adding}
-            disabled={p.busy}
+            disabled={p.busy || !canPost(p.member)}
             onClick={toggleEntry}
           >
             {adding ? (

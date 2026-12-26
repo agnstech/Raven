@@ -305,16 +305,18 @@ function DateLock(p: ScreenProps) {
             Drafts, bank reconciliation and profile edits stay available.
           </p>
         </div>
-        <div className="ac-tools">
-          {current && (
-            <button className="ac-btn" disabled={p.busy} onClick={() => setMode("unlock")}>
-              Unlock
+        {!p.member && (
+          <div className="ac-tools">
+            {current && (
+              <button className="ac-btn" disabled={p.busy} onClick={() => setMode("unlock")}>
+                Unlock
+              </button>
+            )}
+            <button className="ac-btn primary" disabled={p.busy} onClick={() => setMode("change")}>
+              {current ? "Change date lock" : "Set date lock"}
             </button>
-          )}
-          <button className="ac-btn primary" disabled={p.busy} onClick={() => setMode("change")}>
-            {current ? "Change date lock" : "Set date lock"}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
       {mode && (
         <LockDialog
@@ -384,7 +386,14 @@ function EventTable({
                           ))}
                         </div>
                       )}
-                      {event.detail && <p dir="auto">{event.detail}</p>}
+                      {event.detail && (
+                        <p dir="auto">
+                          {event.detail.replace(
+                            /^Staff actor \{"username":"([a-z0-9._-]+)","role":"(accountant|clerk|viewer)","id":"[^"]+"\}/,
+                            "Staff · $1 ($2)",
+                          )}
+                        </p>
+                      )}
                       {event.target && <small className="audit-id">{event.target}</small>}
                     </td>
                   </tr>

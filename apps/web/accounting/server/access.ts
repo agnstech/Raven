@@ -2,12 +2,19 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import type { Books } from "../books.ts";
 import { idleMinutes, type AccessStatus } from "../idleLock.ts";
+import type { Member } from "../members.ts";
 import type { OwnerSession } from "../ownerSessions.ts";
 import { Problem } from "./ledger.ts";
 
 const fresh = () => NodeCrypto.randomBytes(32).toString("base64url");
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-type Session = { publicId: string; created: number; absolute: number; lastActivity: number };
+type Session = {
+  member?: Member;
+  publicId: string;
+  created: number;
+  absolute: number;
+  lastActivity: number;
+};
 export type BackupProtection = { generation: string; wrapped: Uint8Array };
 
 function derive(password: unknown, salt: string) {
@@ -27,7 +34,13 @@ function derive(password: unknown, salt: string) {
   });
 }
 
-// Store owner verification data separately so downloaded books never grant access.
+function normalizeUsername(value: unknown) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._-]{3,40}$/.test(value))
+    throw new Problem("Use 3 to 40 letters, digits, dots, underscores or hyphens.");
+  return value.toLowerCase();
+}
+
+// Store account verification data separately so downloaded books never grant access.
 export class LocalAccess {
   private db: NodeSqlite.DatabaseSync;
   private sessions = new Map<string, Session>();
@@ -41,6 +54,10 @@ export class LocalAccess {
     this.db = new NodeSqlite.DatabaseSync(file);
     this.db
       .exec(`CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT NOT NULL, verifier BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS members (
+        id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL,
+        companyId TEXT NOT NULL, salt TEXT NOT NULL, verifier BLOB NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS clients (company TEXT PRIMARY KEY, digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS backup_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS idle_policy (id INTEGER PRIMARY KEY CHECK(id=1), minutes INTEGER NOT NULL);`);
@@ -98,11 +115,78 @@ export class LocalAccess {
   allowed(cookie: string | undefined) {
     return !this.enabled || !!this.validSession(this.session(cookie), Date.now());
   }
+  member(cookie: string | undefined): Member | undefined {
+    const member = this.validSession(this.session(cookie), Date.now())?.member;
+    return member && { ...member };
+  }
+  signOut(cookie: string | undefined): void {
+    this.sessions.delete(this.session(cookie));
+  }
+  members(cookie: string | undefined): Member[] {
+    this.requireOwner(cookie);
+    return this.db
+      .prepare("SELECT id,username,role,companyId FROM members ORDER BY username")
+      .all()
+      .map((row) => ({ ...row }) as Member);
+  }
+  async manageMember(cookie: string | undefined, input: unknown): Promise<Member[]> {
+    this.requireOwner(cookie);
+    if (!input || typeof input !== "object" || Array.isArray(input))
+      throw new Problem("Invalid member settings.");
+    const { action, username, role, companyId, password, id } = input as Record<string, unknown>;
+    if (action !== "create" && action !== "update" && action !== "remove")
+      throw new Problem("Choose a member action.");
+    const memberId = action === "create" ? NodeCrypto.randomUUID() : id;
+    if (typeof memberId !== "string" || !memberId) throw new Problem("Choose a member.");
+    if (action === "remove") {
+      if (!this.db.prepare("DELETE FROM members WHERE id=?").run(memberId).changes)
+        throw new Problem("Member no longer exists.", 404);
+    } else {
+      if (role !== "accountant" && role !== "clerk" && role !== "viewer")
+        throw new Problem("Choose a member role.");
+      if (
+        typeof companyId !== "string" ||
+        !companyId ||
+        companyId.trim() !== companyId ||
+        companyId.length > 256 ||
+        companyId.includes("\0")
+      )
+        throw new Problem("Choose a company.");
+      if (action === "create") {
+        const name = normalizeUsername(username);
+        if (name === "owner") throw new Problem("The owner username is reserved.");
+        const salt = fresh();
+        const verifier = await derive(password, salt);
+        this.requireOwner(cookie);
+        if (
+          !this.db
+            .prepare("INSERT INTO members VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING")
+            .run(memberId, name, role, companyId, salt, verifier).changes
+        )
+          throw new Problem("Username already in use.", 409);
+      } else {
+        const salt = password === undefined ? null : fresh();
+        const verifier = salt ? await derive(password, salt) : null;
+        this.requireOwner(cookie);
+        if (
+          !this.db
+            .prepare(`UPDATE members SET role=?,companyId=?,
+          salt=COALESCE(?,salt),verifier=COALESCE(?,verifier) WHERE id=?`)
+            .run(role, companyId, salt, verifier, memberId).changes
+        )
+          throw new Problem("Member no longer exists.", 404);
+      }
+    }
+    for (const [token, session] of this.sessions)
+      if (session.member?.id === memberId) this.sessions.delete(token);
+    return this.members(cookie);
+  }
   status(cookie: string | undefined): AccessStatus {
     const enabled = this.enabled;
     const now = Date.now();
     const session = this.validSession(this.session(cookie), now);
     return {
+      ...(session?.member && { member: { ...session.member } }),
       enabled,
       locked: enabled && !session,
       idleMinutes: session ? this.minutes : 0,
@@ -116,13 +200,18 @@ export class LocalAccess {
     return session;
   }
   requireOwner(cookie: string | undefined) {
-    this.requireSession(cookie, Date.now());
+    this.ownerSession(cookie, Date.now());
+  }
+  private ownerSession(cookie: string | undefined, now: number) {
+    const session = this.requireSession(cookie, now);
+    if (session.member) throw new Problem("Owner access required.", 403);
+    return session;
   }
   private listSessions(current: Session, now: number) {
     const result: OwnerSession[] = [];
     for (const token of this.sessions.keys()) {
       const session = this.validSession(token, now);
-      if (!session) continue;
+      if (!session || session.member) continue;
       result.push({
         id: session.publicId,
         current: session === current,
@@ -135,15 +224,15 @@ export class LocalAccess {
   }
   sessionsFor(cookie: string | undefined) {
     const now = Date.now();
-    return this.listSessions(this.requireSession(cookie, now), now);
+    return this.listSessions(this.ownerSession(cookie, now), now);
   }
   revokeSession(cookie: string | undefined, id: unknown) {
     const now = Date.now();
-    const current = this.requireSession(cookie, now);
+    const current = this.ownerSession(cookie, now);
     if (typeof id !== "string" || !id || id === current.publicId)
       throw new Problem("Choose another owner session.");
     for (const [token, session] of this.sessions) {
-      if (session.publicId === id && this.validSession(token, now)) {
+      if (!session.member && session.publicId === id && this.validSession(token, now)) {
         this.sessions.delete(token);
         return this.listSessions(current, now);
       }
@@ -154,6 +243,7 @@ export class LocalAccess {
     const now = Date.now();
     const session = this.requireSession(cookie, now);
     if (action === "idle") {
+      this.requireOwner(cookie);
       if (typeof value !== "number" || !idleMinutes.includes(value))
         throw new Problem("Choose an inactivity timeout.");
       this.db.prepare("INSERT OR REPLACE INTO idle_policy VALUES(1,?)").run(value);
@@ -173,34 +263,56 @@ export class LocalAccess {
     password: unknown,
     next: unknown,
     cookie?: string,
+    username?: unknown,
   ) {
     if (this.pending || this.retryAfter > Date.now())
       throw new Problem("Wait a moment before trying again.", 429);
     this.pending = true;
     try {
       const version = this.lockVersion;
+      const previous = this.session(cookie);
+      const replacing = this.validSession(previous, Date.now());
+      let member: Member | undefined;
       // Verifying and changing a passphrase can span a lock or an idle deadline.
       const checkAccess = () => {
         if (
           version !== this.lockVersion ||
-          ((action === "change" || action === "disable") && !this.allowed(cookie))
+          (replacing && this.validSession(previous, Date.now()) !== replacing)
         )
           throw new Problem("Unlock Raven to continue.", 401);
+        if (action === "change" || action === "disable") this.requireOwner(cookie);
       };
-      const row = this.db.prepare("SELECT salt, verifier FROM owner WHERE id=1").get();
-      if ((action === "enable") === !!row)
+      const owner = this.db.prepare("SELECT salt, verifier FROM owner WHERE id=1").get();
+      if ((action === "enable") === !!owner)
         throw new Problem("Access settings changed. Refresh Raven.", 409);
-      if (row) {
-        const key = await derive(password, String(row.salt));
+      checkAccess();
+      if (owner) {
+        const name =
+          action === "unlock" && username !== undefined ? normalizeUsername(username) : "owner";
+        const staff = name !== "owner";
+        const row = staff
+          ? this.db.prepare("SELECT id,salt,verifier FROM members WHERE username=?").get(name)
+          : owner;
+        const key = await derive(password, String(row?.salt ?? fresh()));
         checkAccess();
-        if (!NodeCrypto.timingSafeEqual(key, row.verifier as Uint8Array)) {
+        if (!row || !NodeCrypto.timingSafeEqual(key, row.verifier as Uint8Array)) {
           this.failures++;
           this.retryAfter = Date.now() + Math.min(30000, 250 * 2 ** Math.min(7, this.failures));
           throw new Problem("Incorrect passphrase.", 401);
         }
+        if (staff) {
+          // A member may have been reassigned, removed or given a new password during scrypt.
+          const current = this.db
+            .prepare("SELECT id,username,role,companyId FROM members WHERE id=? AND salt=?")
+            .get(String(row.id), String(row.salt));
+          if (!current) throw new Problem("Sign in again.", 401);
+          member = { ...current } as Member;
+        }
       }
       this.failures = 0;
       if (action === "disable") {
+        if (this.db.prepare("SELECT 1 FROM members LIMIT 1").get())
+          throw new Problem("Remove all members before removing the owner passphrase.", 409);
         if (this.backupProtection())
           throw new Problem(
             "Turn off automatic backup encryption before removing the owner passphrase.",
@@ -222,11 +334,18 @@ export class LocalAccess {
         else this.db.prepare("UPDATE owner SET salt=?,verifier=? WHERE id=1").run(salt, verifier);
         this.lock();
       }
+      this.signOut(cookie);
       const id = fresh();
       const now = Date.now();
-      for (const key of this.sessions.keys()) this.validSession(key, now);
-      if (this.sessions.size >= 32) this.sessions.delete(this.sessions.keys().next().value!);
+      // A busy member must never evict another account's sessions.
+      const ownTokens: string[] = [];
+      for (const token of this.sessions.keys()) {
+        const session = this.validSession(token, now);
+        if (session && session.member?.id === member?.id) ownTokens.push(token);
+      }
+      if (ownTokens.length >= 32) this.sessions.delete(ownTokens[0]!);
       this.sessions.set(id, {
+        ...(member && { member }),
         publicId: NodeCrypto.randomUUID(),
         created: now,
         absolute: now + 12 * 3600000,

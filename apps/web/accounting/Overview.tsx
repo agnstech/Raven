@@ -82,6 +82,7 @@ function Table({ rows, go }: { rows: Invoice[]; go: ScreenProps["go"] }) {
 export function DocumentList(p: ScreenProps) {
   const sale = p.route.page === "sales";
   const kind = sale ? "sale" : "purchase";
+  const canEditDraft = p.member?.role !== "viewer";
   const [search, setSearch] = useState("");
   const [filter, choose] = useState(
     "filter" in p.route && p.route.filter ? String(p.route.filter) : "All",
@@ -101,25 +102,32 @@ export function DocumentList(p: ScreenProps) {
     <section>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className={heading}>{sale ? "Sales invoices" : "Purchase bills"}</h1>
-        <div className="flex flex-wrap gap-2">
-          {!sale && (
-            <Button variant="outline" size="lg" onClick={() => p.go({ page: "capture" })}>
-              Capture bill from file
+        {canEditDraft && (
+          <div className="flex flex-wrap gap-2">
+            {!sale && (
+              <Button variant="outline" size="lg" onClick={() => p.go({ page: "capture" })}>
+                Capture bill from file
+              </Button>
+            )}
+            {sale && !p.member && (
+              <Button variant="outline" size="lg" onClick={() => p.go({ page: "template" })}>
+                <Palette />
+                Invoice design
+              </Button>
+            )}
+            <Button size="lg" onClick={create}>
+              <Plus />
+              {sale ? "New invoice" : "New bill"}
             </Button>
-          )}
-          {sale && (
-            <Button variant="outline" size="lg" onClick={() => p.go({ page: "template" })}>
-              <Palette />
-              Invoice design
-            </Button>
-          )}
-          <Button size="lg" onClick={create}>
-            <Plus />
-            {sale ? "New invoice" : "New bill"}
-          </Button>
-        </div>
+          </div>
+        )}
       </header>
-      <UnfinishedDocuments entries={billingDrafts.unfinished(p.books.company.id, kind)} go={p.go} />
+      {canEditDraft && (
+        <UnfinishedDocuments
+          entries={billingDrafts.unfinished(p.books.company.id, kind)}
+          go={p.go}
+        />
+      )}
       <div
         className={
           panel +
@@ -190,15 +198,21 @@ export function DocumentList(p: ScreenProps) {
           <h2 className="text-lg font-semibold">
             {all.length
               ? "No matching records"
-              : sale
-                ? "Send your first invoice"
-                : "Record a purchase"}
+              : !canEditDraft
+                ? sale
+                  ? "No sales invoices"
+                  : "No purchase bills"
+                : sale
+                  ? "Send your first invoice"
+                  : "Record a purchase"}
           </h2>
-          <p className="mb-1 text-[13px] text-muted-foreground">
-            {all.length
-              ? "Try a different name or status."
-              : "Save a draft and review it before it changes the ledger."}
-          </p>
+          {(all.length > 0 || canEditDraft) && (
+            <p className="mb-1 text-[13px] text-muted-foreground">
+              {all.length
+                ? "Try a different name or status."
+                : "Save a draft and review it before it changes the ledger."}
+            </p>
+          )}
           {all.length ? (
             <Button
               variant="outline"
@@ -209,12 +223,12 @@ export function DocumentList(p: ScreenProps) {
             >
               Clear filters
             </Button>
-          ) : (
+          ) : canEditDraft ? (
             <Button onClick={create}>
               <Plus />
               {sale ? "Create invoice" : "Add bill"}
             </Button>
-          )}
+          ) : null}
         </div>
       )}
     </section>

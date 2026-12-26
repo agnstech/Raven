@@ -8,6 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeHttp from "node:http";
 import { LocalAccess, reportSnapshot } from "./access.ts";
+import { canSave } from "../members.ts";
+import type { Command } from "../books.ts";
 import {
   createProtectedBackup,
   restoreWorkspace,
@@ -72,9 +74,9 @@ export function createApp(
   return createWorkspaceApp(
     {
       read: (companyId) => ledger.read(companyId),
-      readJson: (companyId, paged) => ledger.readJson(companyId, paged),
+      readJson: (companyId, paged, member) => ledger.readJson(companyId, paged, member),
       revision: (companyId) => ledger.revision(companyId),
-      execute: (command, compact) => ledger.execute(command, compact),
+      execute: (command, compact, member) => ledger.execute(command, compact, member),
       async backup(path) {
         await ledger.backup(path);
       },
@@ -129,10 +131,11 @@ function createWorkspaceApp(
         throw new Problem("Forbidden origin.", 403);
       if (!req.url?.startsWith("/") || req.url.startsWith("//")) throw new Problem("Invalid URL.");
       const url = new URL(req.url, "http://" + host);
+      const cookie = req.headers.cookie;
+      const member = url.pathname.startsWith("/api/") ? access.member(cookie) : undefined;
       if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
         const header = req.headers["x-aara"] === "1";
         if (req.method === "POST" && !header) throw new Problem("Missing application header.", 403);
-        const owner = access.allowed(req.headers.cookie);
         if (url.pathname === "/api/access" && req.method === "GET") {
           res.end(JSON.stringify({ ...access.status(req.headers.cookie), ...mode }));
           return;
@@ -141,9 +144,12 @@ function createWorkspaceApp(
           const input = (await body(req)) as {
             action?: unknown;
             password?: unknown;
+            username?: unknown;
             next?: unknown;
           } | null;
           const action = input?.action;
+          if (member && action !== "activity" && action !== "signOut" && action !== "unlock")
+            throw new Problem("Only the owner can change workspace access.", 403);
           if (action === "idle" || action === "activity") {
             res.end(
               JSON.stringify({
@@ -158,7 +164,8 @@ function createWorkspaceApp(
           if (service && action === "disable")
             throw new Problem("Service mode requires an owner passphrase.", 403);
           let session = "";
-          if (action === "lock") access.lock();
+          if (action === "signOut") access.signOut(cookie);
+          else if (action === "lock") access.lock();
           else if (
             action === "unlock" ||
             action === "change" ||
@@ -170,6 +177,7 @@ function createWorkspaceApp(
               input?.password,
               input?.next,
               req.headers.cookie,
+              input?.username,
             );
           else throw new Problem("Unknown access action.");
           res.setHeader(
@@ -189,8 +197,41 @@ function createWorkspaceApp(
           res.end(JSON.stringify(reportSnapshot(ledger.read(companyId))));
           return;
         }
-        if (!owner || req.headers.authorization !== undefined)
+        if (!access.allowed(cookie) || req.headers.authorization !== undefined)
           throw new Problem("Unlock Raven to continue.", 401);
+        const expected = req.headers["x-raven-user"];
+        if (expected !== undefined && expected !== (member?.id ?? "owner"))
+          throw new Problem("Your sign-in changed. Refresh Raven before continuing.", 409);
+        if (member) {
+          const read =
+            req.method === "GET" &&
+            (url.pathname === "/api/books" || url.pathname === "/api/revision");
+          const write = req.method === "POST" && url.pathname === "/api/command";
+          if (
+            (!read && !write) ||
+            (companyId !== null && companyId !== member.companyId) ||
+            url.searchParams.getAll("companyId").length > 1
+          )
+            throw new Problem("This account cannot access that resource.", 403);
+        }
+        if (url.pathname === "/api/members") {
+          access.requireOwner(cookie);
+          if (!header) throw new Problem("Missing application header.", 403);
+          if (req.method === "GET") {
+            res.end(JSON.stringify(access.members(cookie)));
+            return;
+          }
+          if (req.method !== "POST") throw new Problem("Method not allowed.", 405);
+          const input = (await body(req)) as { action?: unknown; companyId?: unknown } | null;
+          access.requireOwner(cookie);
+          if (
+            input?.action !== "remove" &&
+            (typeof input?.companyId !== "string" || ledger.revision(input.companyId) === undefined)
+          )
+            throw new Problem("Choose an existing company.");
+          res.end(JSON.stringify(await access.manageMember(cookie, input)));
+          return;
+        }
         if (url.pathname === "/api/sessions") {
           if (!header) throw new Problem("Missing application header.", 403);
           if (req.method === "GET") {
@@ -234,7 +275,13 @@ function createWorkspaceApp(
             throw new Problem("Choose a company.");
           const revision = ledger.revision(companyId);
           if (revision === undefined) throw new Problem("Company not found.", 404);
-          res.end(JSON.stringify({ companyId, revision, backupFailed: backups?.status().failed }));
+          res.end(
+            JSON.stringify({
+              companyId,
+              revision,
+              backupFailed: member ? undefined : backups?.status().failed,
+            }),
+          );
           return;
         }
         if (url.pathname === "/api/connections" && header && companyId) {
@@ -354,13 +401,24 @@ function createWorkspaceApp(
       }
       if (req.method === "POST" && url.pathname === "/api/command") {
         if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
-        const data = await body(req);
+        const data = (await body(req)) as { companyId?: unknown; command: Command } | null;
         if (!access.allowed(req.headers.cookie))
           throw new Problem("Unlock Raven to continue.", 401);
+        if (
+          member &&
+          (access.member(cookie)?.id !== member.id ||
+            data?.companyId !== member.companyId ||
+            !canSave(member, data.command))
+        )
+          throw new Problem("This account cannot make that change.", 403);
         const format = req.headers["x-raven-result"];
         res.end(
           JSON.stringify(
-            ledger.execute(data, format === "changes-v1" ? format : format === "voucher-v1"),
+            ledger.execute(
+              data,
+              format === "changes-v1" ? format : format === "voucher-v1",
+              member,
+            ),
           ),
         );
         return;
@@ -374,11 +432,15 @@ function createWorkspaceApp(
       }
       if (url.pathname === "/api/books") {
         const paged = req.headers["x-raven-result"] === "pages-v1";
-        const pages = ledger.readJson(url.searchParams.get("companyId"), paged);
+        const pages = ledger.readJson(
+          member?.companyId ?? url.searchParams.get("companyId"),
+          paged,
+          member,
+        );
         if (paged) res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
         function* authorisedPages() {
           for (const page of pages) {
-            if (!access.allowed(req.headers.cookie))
+            if (!access.allowed(cookie) || (member && access.member(cookie)?.id !== member.id))
               throw new Problem("Unlock Raven to continue.", 401);
             yield page;
           }

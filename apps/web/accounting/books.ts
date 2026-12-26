@@ -295,6 +295,7 @@ export type Route =
       suggestion?: { item: Item; customer: string };
     };
 export interface ScreenProps {
+  member?: import("./members.ts").Member;
   books: Books & { company: Company };
   route: Route;
   go: (route: Route) => void;

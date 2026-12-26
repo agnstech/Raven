@@ -3,13 +3,18 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import type { Books } from "../books.ts";
 import type { Changes } from "../changes.ts";
+import type { Member } from "../members.ts";
 import type { VoucherResult } from "../voucherResult.ts";
 
 export interface Workspace {
   read(companyId: string | null): Books;
-  readJson(companyId: string | null, paged?: boolean): Iterable<string>;
+  readJson(companyId: string | null, paged?: boolean, member?: Member): Iterable<string>;
   revision(companyId: string): number | undefined;
-  execute(command: unknown, compact: boolean | "changes-v1"): Books | VoucherResult | Changes;
+  execute(
+    command: unknown,
+    compact: boolean | "changes-v1",
+    member?: Member,
+  ): Books | VoucherResult | Changes;
   backup(path: string): Promise<void>;
   protectedBackup(passphrase: unknown): Promise<Buffer>;
 }

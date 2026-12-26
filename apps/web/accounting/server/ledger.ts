@@ -5,6 +5,7 @@ import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
 import { booksJson } from "./booksJson.ts";
 import type { Changes, Collection, Edit, Entry } from "../changes.ts";
+import { canSave, type Member } from "../members.ts";
 import { accountGroups, systemAccounts, type CustomAccount } from "../vouchers.ts";
 import type { VoucherResult } from "../voucherResult.ts";
 import { applyPurchaseOrder } from "./purchaseOrders.ts";
@@ -198,21 +199,26 @@ export class Ledger {
   read(companyId: string | null) {
     return this.transaction(false, () => this.snapshot(companyId));
   }
-  readJson(companyId: string | null, paged = false) {
-    const header = this.transaction(false, () => this.snapshot(companyId, true));
+  readJson(companyId: string | null, paged = false, member?: Member) {
+    check(!member || companyId === member.companyId, "Company access denied.", 403);
+    const header = this.transaction(false, () => this.snapshot(companyId, true, member));
     return booksJson(this.db, header, paged);
   }
   revision(companyId: string) {
     const row = this.db.prepare("SELECT revision FROM companies WHERE id=?").get(companyId);
     return row ? Number(row.revision) : undefined;
   }
-  private companies() {
+  private companies(member?: Member): Books["companies"] {
+    if (member)
+      return this.db
+        .prepare("SELECT id,json_extract(profile,'$.name') AS name FROM companies WHERE id=?")
+        .all(member.companyId) as Books["companies"];
     return this.db
       .prepare("SELECT id,json_extract(profile,'$.name') AS name FROM companies ORDER BY rowid")
       .all() as Books["companies"];
   }
-  private snapshot(companyId: string | null, headerOnly = false): Books {
-    const companies = this.companies();
+  private snapshot(companyId: string | null, headerOnly = false, member?: Member): Books {
+    const companies = this.companies(member);
     const books: Books = {
       companies,
       company: null,
@@ -255,22 +261,38 @@ export class Ledger {
     return books;
   }
   execute(value: unknown): Books;
-  execute(value: unknown, compact: boolean): Books | VoucherResult;
-  execute(value: unknown, compact: boolean | "changes-v1"): Books | VoucherResult | Changes;
+  execute(value: unknown, compact: boolean, member?: Member): Books | VoucherResult;
+  execute(
+    value: unknown,
+    compact: boolean | "changes-v1",
+    member?: Member,
+  ): Books | VoucherResult | Changes;
   execute(
     value: unknown,
     compact: boolean | "changes-v1" = false,
+    member?: Member,
   ): Books | VoucherResult | Changes {
     validate(value);
     const { companyId, command, revision, requestId } = value;
-    const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    if (member) {
+      check(canSave(member, command), "This account cannot make that change.", 403);
+      check(companyId === member.companyId, "Company access denied.", 403);
+    }
+    // Keep existing owner digests valid. A staff retry follows the account through role or name changes.
+    const digest = NodeCrypto.createHash("sha256")
+      .update(JSON.stringify(member ? [member.id, value] : value))
+      .digest("hex");
     return this.transaction(true, () => {
       const prior = this.db
         .prepare("SELECT company,digest FROM audit WHERE request=?")
         .get(requestId);
       if (prior) {
-        check(prior.digest === digest, "Request ID already used.", 409);
-        return this.snapshot(String(prior.company));
+        check(
+          prior.digest === digest && (!member || prior.company === member.companyId),
+          "Request ID already used.",
+          409,
+        );
+        return this.snapshot(String(prior.company), false, member);
       }
       const id = companyId ?? NodeCrypto.randomUUID();
       const changes: Pick<Changes, "edits" | "logos" | "profile"> | undefined =
@@ -302,9 +324,14 @@ export class Ledger {
         let applied;
         this.pending = changes;
         try {
-          applied = this.apply(company, command, (value) => {
-            detail = value;
-          });
+          applied = this.apply(
+            company,
+            command,
+            (value) => {
+              detail = value;
+            },
+            member !== undefined,
+          );
         } finally {
           this.pending = undefined;
         }
@@ -325,6 +352,11 @@ export class Ledger {
           detail =
             command.type === "reconcileBank" ? "Matched bank statement" : "Removed bank match";
       }
+      if (member) {
+        const { username, role, id: memberId } = member;
+        const actor = "Staff actor " + JSON.stringify({ username, role, id: memberId });
+        detail = detail ? actor + " · " + detail : actor;
+      }
       this.db.prepare("UPDATE companies SET revision=revision+1 WHERE id=?").run(id);
       this.db
         .prepare(
@@ -341,7 +373,7 @@ export class Ledger {
           return {
             kind: "changes-v1" as const,
             companyId: id,
-            companies: this.companies(),
+            companies: this.companies(member),
             event,
             ...changes,
           };
@@ -349,13 +381,13 @@ export class Ledger {
         return {
           kind: "voucher-v1" as const,
           companyId: id,
-          companies: this.companies(),
+          companies: this.companies(member),
           revision: revision + 1,
           ...change,
           event,
         };
       }
-      return this.snapshot(id);
+      return this.snapshot(id, false, member);
     });
   }
   private remove(company: string, collection: Collection, id: string) {
@@ -388,6 +420,7 @@ export class Ledger {
     company: Company,
     c: Exclude<Command, { type: "createCompany" }>,
     describe: (value: string) => void = () => {},
+    staff = false,
   ): string | ReturnType<typeof applyVoucher> {
     const id = company.id;
     // Load only the records used by a command. Preserve insertion order for grouped payments.
@@ -620,7 +653,15 @@ export class Ledger {
           const row = this.db
             .prepare("SELECT data FROM entries WHERE company=? AND collection='vouchers' AND id=?")
             .get(id, c.id);
-          if (row) vouchers.push(JSON.parse(String(row.data)));
+          if (row) {
+            const original = JSON.parse(String(row.data)) as Books["vouchers"][number];
+            check(
+              !staff || original.kind !== "opening",
+              "Only the owner can reverse opening balances.",
+              403,
+            );
+            vouchers.push(original);
+          }
         } else if (c.voucher?.kind === "opening") {
           for (const row of this.db
             .prepare(

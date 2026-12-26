@@ -125,6 +125,11 @@ function LocalImage({ file, alt }: { file: Blob; alt: string }) {
 }
 
 export function PurchaseCapture(p: ScreenProps) {
+  return p.member?.role === "viewer" ? null : <CaptureBill {...p} />;
+}
+
+function CaptureBill(p: ScreenProps) {
+  const canUseModel = !p.member;
   const [images, setImages] = useState<BillImage[]>([]);
   const [sheets, setSheets] = useState<BillSheet[]>([]);
   const [sheetIndex, selectSheet] = useState(0);
@@ -203,6 +208,7 @@ export function PurchaseCapture(p: ScreenProps) {
     });
   }
   function begin(share: boolean) {
+    if (share && !canUseModel) return;
     return prepare(async (signal) => {
       if (pdf && !image) {
         const { preparePdfPages } = await import("./billPdf");
@@ -250,7 +256,7 @@ export function PurchaseCapture(p: ScreenProps) {
         <Review p={p} images={images} sheet={sheet} initial={bill} />
       ) : (
         <section className="bl-form bl-guide mx-auto grid max-w-xl grid-cols-1 gap-4">
-          {image && sharing ? (
+          {canUseModel && image && sharing ? (
             <ImageApproval
               mode="capture"
               additionalImages={images.slice(1)}
@@ -412,8 +418,9 @@ export function PurchaseCapture(p: ScreenProps) {
               ) : (
                 <>
                   <p className="bl-hint">
-                    Manual entry keeps the file on this device. For AI capture, review the JPEG
-                    previews and approve sharing with a model. Raven never sends the PDF itself.
+                    {canUseModel
+                      ? "Manual entry keeps the file on this device. For AI capture, review the JPEG previews and approve sharing with a model. Raven never sends the PDF itself."
+                      : "Enter the bill details manually. The file stays on this device."}
                   </p>
                   <div className="bl-row">
                     <Button
@@ -423,12 +430,14 @@ export function PurchaseCapture(p: ScreenProps) {
                     >
                       Enter manually
                     </Button>
-                    <Button
-                      disabled={reading || (!image && !pages.length)}
-                      onClick={() => void begin(true)}
-                    >
-                      <Sparkles /> Review & choose model
-                    </Button>
+                    {canUseModel && (
+                      <Button
+                        disabled={reading || (!image && !pages.length)}
+                        onClick={() => void begin(true)}
+                      >
+                        <Sparkles /> Review & choose model
+                      </Button>
+                    )}
                   </div>
                 </>
               )}
@@ -472,6 +481,7 @@ function Review({
   const suppliers = p.books.parties.filter(
     (party) => party.role === "supplier" || party.role === "both",
   );
+  const canAddContact = !p.member || p.member.role === "accountant";
   const supplier = suppliers.find((party) => party.id === partyId);
   const printed = bill.supplierGstin?.trim().toUpperCase() ?? "";
   const gstin = inspectGstin(printed);
@@ -579,22 +589,24 @@ function Review({
             <div>
               <div className="bl-row">
                 <label htmlFor="capture-party">Supplier</label>
-                <button
-                  type="button"
-                  className="bl-link"
-                  onClick={() =>
-                    p.editParty(
-                      undefined,
-                      (party) => {
-                        setParty(party.id);
-                        fail("");
-                      },
-                      "supplier",
-                    )
-                  }
-                >
-                  <Plus size={13} /> Add contact
-                </button>
+                {canAddContact && (
+                  <button
+                    type="button"
+                    className="bl-link"
+                    onClick={() =>
+                      p.editParty(
+                        undefined,
+                        (party) => {
+                          setParty(party.id);
+                          fail("");
+                        },
+                        "supplier",
+                      )
+                    }
+                  >
+                    <Plus size={13} /> Add contact
+                  </button>
+                )}
               </div>
               <ControlSelect
                 id="capture-party"
@@ -678,7 +690,8 @@ function Review({
                   ? "The printed GSTIN differs from this contact. Check the supplier and the bill."
                   : supplier
                     ? "GSTIN matches the selected supplier. Confirm the name and registration before saving."
-                    : "Select the supplier with this GSTIN or add a contact."}
+                    : "Select the supplier with this GSTIN" +
+                      (canAddContact ? " or add a contact." : ".")}
             </p>
           )}
           <div {...lines.container}>

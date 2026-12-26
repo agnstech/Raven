@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -382,7 +383,7 @@ function InvoiceDetails({ p, invoice }: Details) {
                     {(kind === "eway" || !active.length) && (
                       <Button
                         size="compact"
-                        disabled={p.busy || future}
+                        disabled={p.busy || !canPost(p.member) || future}
                         onClick={() => setAction({ kind })}
                       >
                         <Plus /> {kind === "irn" ? "Add IRN" : "Add e-way bill"}
@@ -404,7 +405,7 @@ function InvoiceDetails({ p, invoice }: Details) {
                         <Button
                           variant="ghost-muted"
                           size="sm"
-                          disabled={p.busy}
+                          disabled={p.busy || !canPost(p.member)}
                           onClick={() => setAction({ kind, record })}
                         >
                           Mark inactive

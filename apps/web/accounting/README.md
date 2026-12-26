@@ -79,7 +79,19 @@ The default Windows file is `%LOCALAPPDATA%\Aara\books.sqlite`. Use **Settings �
 
 **Recheck** validates the daily snapshot. For a `.raven` file up to 64 MiB, **Verify backup** checks it in memory and reports company and audit counts. After you set an owner passphrase, **Restore backup → Restore to new folder** checks the file and writes an unencrypted copy beside the current workspace. Your current books stay open and unchanged. Copy the new folder path, save your work, stop Raven and set `RAVEN_DATA_DIR` to that path before restarting locally. Set an owner passphrase again and check the restored books. Use the [offline recovery tool](server/RECOVERY.md) for larger files.
 
-Use Raven on a trusted single-user PC. Local access is open by default. Under **Settings → Access & backups**, enable an owner passphrase to require unlocking the API. **Lock after inactivity** optionally locks an idle browser session. Save open edits before the countdown ends. Sessions also expire after 12 hours or a server restart. **Lock now** ends all owner sessions. Owner access includes every company.
+Use Raven on a trusted PC. Local access is open by default. Under **Settings → Access & backups**, enable an owner passphrase to require unlocking the API. **Lock after inactivity** optionally locks an idle browser session. Save open edits before the countdown ends. Sessions also expire after 12 hours or a server restart. **Lock now** ends all owner and staff sessions. Owner access includes every company.
+
+After setting the owner passphrase, open **Team accounts → Add account**. Choose one company per username. Leave the username empty to sign in as the owner. Each role can read and export the entire assigned company, including audit history.
+
+| Role        | Additional access                                                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| Viewer      | None                                                                                                              |
+| Entry clerk | Create and edit sales invoice and purchase bill drafts                                                            |
+| Accountant  | Manage contacts and stock, post and reverse routine transactions, reconcile the bank and record portal references |
+
+Only the owner manages companies, accounts in the chart of accounts, opening vouchers, period locks, backups, team access, Chat and integrations. Editing a team account signs out all its sessions. Remove staff accounts before turning off the owner passphrase. **Sign out** ends the current browser session, including other tabs using it. Save work first.
+
+Use separate browser profiles for each person. Tabs in one profile share a sign-in and locally stored data such as Chat history. These permissions apply to Raven's UI and local API. Anyone who can read the underlying files can read the live books. Restrict access to the Windows account and workspace folder. The server listens on this PC only. Restoring a books backup requires setting up access and team accounts again.
 
 Under **Owner sessions**, choose **Refresh** to check sign-in, last activity and expiry times. **Sign out** ends another session across all companies while keeping yours open. Unsaved edits in that session may be lost.
 
@@ -87,7 +99,7 @@ With the passphrase enabled, create a separate read-only MCP key for each compan
 
 On Windows, set an owner passphrase, then choose **Settings → Access & backups → Turn on encryption**. Set a separate backup passphrase and store it somewhere safe. This creates a verified `.raven` copy now and encrypts future daily and pre-upgrade snapshots. Prior copies keep their original protection. Run the service under the same Windows account. [Recovery and key changes](server/RECOVERY.md) explains the Windows account dependency and how to restore on another PC.
 
-The live database, plain downloads and browser history remain unencrypted. Automatic snapshots default to plain SQLite until you enable encryption. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. A revision check warns when another window changes this company. Save or copy unfinished input before refreshing, then check recent transactions before retrying. The workspace interface supports future storage adapters. Hosted access, synchronization between devices and user roles are unavailable.
+The live database, plain downloads and browser history remain unencrypted. Automatic snapshots default to plain SQLite until you enable encryption. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. A revision check warns when another window changes this company. Save or copy unfinished input before refreshing, then check recent transactions before retrying. The workspace interface supports future storage adapters. Team roles work on this PC. Remote access and synchronization between devices are unavailable.
 
 ## Run the local service
 

@@ -38,7 +38,14 @@ import { ravenInstruction } from "./ravenGuide";
 import { ChatGuide } from "./GuideDialog";
 import { questions, draftReply, type Reply } from "./answers";
 import { today, type ScreenProps, type Route } from "./books";
-import { contextFor, promptFor, scopes, type Conversations, type Scope } from "./conversations";
+import {
+  contextFor,
+  promptFor,
+  scopes,
+  useConversations,
+  type Conversations,
+  type Scope,
+} from "./conversations";
 import { ComposerSurface, composerMainSurfaceClassName } from "~/components/chat/ComposerSurface";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ModelMenu, ProviderMark } from "./ModelMenu";
@@ -76,7 +83,8 @@ const starters = [
   { icon: ChartNoAxesCombined, name: "Cash movement", q: questions[3]! },
   { icon: ReceiptText, name: "Payment reminder", q: questions[4]! },
 ];
-export function Assistant(props: Props) {
+export function Assistant(inputProps: Omit<Props, "chats">) {
+  const props = { ...inputProps, chats: useConversations(inputProps.p.books.company.id) };
   const catalog = useAiProviders(props.visible);
   const [history, showHistory] = useState(false);
   const [waiting, wait] = useState("");

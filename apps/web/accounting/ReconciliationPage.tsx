@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useMemo, useRef, useState } from "react";
 import { Check, FileSpreadsheet, Undo2, Upload } from "lucide-react";
 import { displayDate, type ScreenProps } from "./books";
@@ -26,7 +27,7 @@ export function ReconciliationPage(p: ScreenProps) {
   return <Workspace key={p.books.company.id} {...p} />;
 }
 
-function Workspace({ books, save, busy, go }: ScreenProps) {
+function Workspace({ books, save, busy, go, member }: ScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [statement, setStatement] = useState<{ name: string; rows: StatementRow[] }>();
   const [tab, setTab] = useState<Tab>("Statement");
@@ -133,7 +134,7 @@ function Workspace({ books, save, busy, go }: ScreenProps) {
     return (
       <button
         className="ac-link"
-        disabled={disabled}
+        disabled={disabled || !canPost(member)}
         onClick={() => void commit({ type: "unreconcileBank", id: match.id })}
       >
         <Undo2 size={14} /> Undo match
@@ -307,7 +308,7 @@ function Workspace({ books, save, busy, go }: ScreenProps) {
           )}
           {!!suggestions.length && (
             <button
-              disabled={disabled}
+              disabled={disabled || !canPost(member)}
               className="ac-btn primary"
               onClick={() => void commit({ type: "reconcileBank", matches: suggestions })}
             >
@@ -393,7 +394,7 @@ function Workspace({ books, save, busy, go }: ScreenProps) {
                         ) : choice ? (
                           <button
                             className="ac-btn"
-                            disabled={disabled}
+                            disabled={disabled || !canPost(member)}
                             onClick={() =>
                               void commit({
                                 type: "reconcileBank",

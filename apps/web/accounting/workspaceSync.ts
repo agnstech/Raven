@@ -17,6 +17,8 @@ export function useWorkspaceSync(companyId: string, revision: number) {
           headers: { "X-Aara": "1" },
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
         });
+        if (response.status === 401)
+          window.dispatchEvent(new CustomEvent("raven-access", { detail: true }));
         if (!response.ok) return;
         const result = await response.json();
         if (!controller.signal.aborted && result?.companyId === companyId)

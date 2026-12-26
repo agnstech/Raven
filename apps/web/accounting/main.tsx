@@ -1,4 +1,13 @@
-import { lazy, Suspense, StrictMode, useState, useRef, useEffect, useLayoutEffect } from "react";
+import {
+  lazy,
+  Suspense,
+  StrictMode,
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useContext,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeftRight,
@@ -42,11 +51,11 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { AccessGate } from "./AccessPanel";
+import { AccessGate, TeamMember, SignOut } from "./AccessPanel";
+import { canOpen, canSave, roleLabels } from "./members";
 import { SettingsDialog, readPreferences, type DevicePreferences } from "./SettingsDialog";
 import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
-import { useConversations } from "./conversations";
 import { useWorkspaceSync } from "./workspaceSync";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { stockMatches } from "./inventory.ts";
@@ -177,6 +186,7 @@ function Find({
   close: () => void;
 }) {
   const [query, set] = useState("");
+  const member = useContext(TeamMember);
   const [selected, select] = useState(0);
   const results = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -198,7 +208,7 @@ function Find({
     commandLink("MCP connections", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
-  ];
+  ].filter((option) => !member || canOpen(member, option.route));
   const names = new Map(books.parties.map((p) => [p.id, p.name]));
   const matches = q
     ? [
@@ -384,10 +394,12 @@ function Shell({
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
   const [side, showSide] = useState(() => preference("aara.sidebar") !== "hidden");
-  const chats = useConversations(books.company.id);
+  const member = useContext(TeamMember);
+  const restricted = !!member && member.role !== "accountant";
+  const [denied, deny] = useState("");
   const [chat, showAsk] = useState<boolean | undefined>(() => prefs.chat || undefined);
   const overlay = useMediaQuery({ max: 1020 });
-  const ask = chat === true;
+  const ask = !member && chat === true;
   const [picking, setPicking] = useState(false);
 
   const narrow = useMediaQuery({ max: 900 });
@@ -412,6 +424,7 @@ function Shell({
     }
   }
   function toggleChat() {
+    if (member) return;
     showAsk(!ask);
     showDrawer(false);
   }
@@ -439,6 +452,14 @@ function Shell({
     if (!busy) setModal(undefined);
   }
   function go(next: Route) {
+    if (member && !canOpen(member, next)) {
+      deny(
+        "This action isn’t available to your " +
+          roleLabels[member.role].toLowerCase() +
+          " account.",
+      );
+      return;
+    }
     if (next.page === "settings") setSettings(next);
     else {
       setSettings(undefined);
@@ -460,20 +481,26 @@ function Shell({
     }
   }
   const p: ScreenProps = {
+    ...(member ? { member } : {}),
     books,
     busy,
     route,
     go,
     save,
     editParty: (party, onSaved, role) =>
-      setModal({
-        contact: {
-          ...(party ? { party } : {}),
-          ...(role ? { role } : {}),
-          ...(onSaved ? { onSaved } : {}),
-        },
-      }),
-    pay: (payment, suggestion) => setModal({ payment, ...(suggestion ? { suggestion } : {}) }),
+      restricted
+        ? deny("Ask an accountant to update contacts.")
+        : setModal({
+            contact: {
+              ...(party ? { party } : {}),
+              ...(role ? { role } : {}),
+              ...(onSaved ? { onSaved } : {}),
+            },
+          }),
+    pay: (payment, suggestion) =>
+      restricted
+        ? deny("Ask an accountant to record payments.")
+        : setModal({ payment, ...(suggestion ? { suggestion } : {}) }),
   };
   const shortcut = useStableCallback((e: KeyboardEvent) => {
     if (modal || settings || busy || document.querySelector("dialog[open]")) return;
@@ -523,7 +550,9 @@ function Shell({
     content.current?.scrollTo(0, 0);
     document.title = company.name + " · " + (label ?? route.page) + " · Raven";
   }, [route, company.name, label]);
-  const links = sidebarLinks.filter(({ page }) => !prefs.hidden.includes(page));
+  const links = sidebarLinks.filter(({ page }) =>
+    member ? canOpen(member, { page }) : !prefs.hidden.includes(page),
+  );
   const sidebar = (
     <aside className="rail" aria-label="Navigation">
       <div className="rail-brand">
@@ -553,33 +582,36 @@ function Shell({
           </div>
         ))}
       </div>
-      <button
-        className="rail-prefs"
-        aria-current={
-          settings || ["settings", "import", "template", "openings"].includes(active)
-            ? "page"
-            : undefined
-        }
-        onClick={() => go({ page: "settings" })}
-      >
-        <Settings2 />
-        Settings
-      </button>
+      {!member && (
+        <button
+          className="rail-prefs"
+          aria-current={
+            settings || ["settings", "import", "template", "openings"].includes(active)
+              ? "page"
+              : undefined
+          }
+          onClick={() => go({ page: "settings" })}
+        >
+          <Settings2 />
+          Settings
+        </button>
+      )}
       <button className="rail-help" onClick={() => setModal("help")}>
         <CircleHelp />
         Help & shortcuts
       </button>
       <button
         className="rail-company"
-        aria-label={"Switch company, " + company.name}
+        disabled={!!member}
+        aria-label={member ? company.name : "Switch company, " + company.name}
         onClick={() => setModal("company")}
       >
         <Initial name={company.name} />
         <span>
           {company.name}
-          <small>On this PC</small>
+          <small>{member ? member.username + " · " + roleLabels[member.role] : "On this PC"}</small>
         </span>
-        <ChevronsUpDown />
+        {!member && <ChevronsUpDown />}
       </button>
     </aside>
   );
@@ -610,7 +642,7 @@ function Shell({
             </button>
           )}
           <div className="crumbs">
-            <button onClick={() => setModal("company")}>
+            <button disabled={!!member} onClick={() => setModal("company")}>
               <Building2 size={14} />
               <span>{company.name}</span>
             </button>
@@ -643,26 +675,35 @@ function Shell({
             <span>Search</span>
             <kbd>Ctrl K</kbd>
           </button>
-          <button
-            aria-label="Quick create"
-            className="icon-btn quick"
-            onClick={() => setModal("create")}
-          >
-            <Plus size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn assistant-toggle"
-            onClick={toggleChat}
-            aria-label={ask ? "Hide chat panel" : "Open chat panel"}
-            aria-expanded={ask}
-            aria-controls="raven-chat"
-            aria-description="Toggle chat (Ctrl J)"
-            aria-keyshortcuts="Control+J"
-          >
-            {ask ? <PanelRight size={16} /> : <MessagesSquare size={16} />}
-            <span>Chat</span>
-          </button>
+          {!restricted && (
+            <button
+              aria-label="Quick create"
+              className="icon-btn quick"
+              onClick={() => setModal("create")}
+            >
+              <Plus size={16} />
+            </button>
+          )}
+          {member ? (
+            <>
+              <span className="text-xs text-muted-foreground">{roleLabels[member.role]}</span>
+              <SignOut />
+            </>
+          ) : (
+            <button
+              type="button"
+              className="icon-btn assistant-toggle"
+              onClick={toggleChat}
+              aria-label={ask ? "Hide chat panel" : "Open chat panel"}
+              aria-expanded={ask}
+              aria-controls="raven-chat"
+              aria-description="Toggle chat (Ctrl J)"
+              aria-keyshortcuts="Control+J"
+            >
+              {ask ? <PanelRight size={16} /> : <MessagesSquare size={16} />}
+              <span>Chat</span>
+            </button>
+          )}
         </header>
         <WorkspaceTabs
           key={company.id}
@@ -797,20 +838,24 @@ function Shell({
             }}
           />
         )}
-        {chat !== undefined && (
+        {!member && chat !== undefined && (
           <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
             <Assistant
               onPickingChange={setPicking}
               close={toggleChat}
               p={p}
-              chats={chats}
               visible={ask}
               follow={go}
             />
           </Suspense>
         )}
       </aside>
-      {settings && (
+      {denied && (
+        <Modal title="Account permissions" close={() => deny("")}>
+          <p>{denied}</p>
+        </Modal>
+      )}
+      {!member && settings && (
         <SettingsDialog
           p={p}
           initial={settings.section ?? "general"}
@@ -824,7 +869,7 @@ function Shell({
       )}
       {modal === "search" && <Find books={books} go={go} close={close} />}
       {modal === "help" && <GuideDialog go={go} close={close} />}
-      {modal === "company" && (
+      {!member && modal === "company" && (
         <Modal title="Your companies" close={close}>
           <div className="mb-4 grid gap-1">
             {books.companies.map((c) => (
@@ -850,12 +895,12 @@ function Shell({
           </Button>
         </Modal>
       )}
-      {modal === "newCompany" && (
+      {!member && modal === "newCompany" && (
         <Modal title="Add company" close={close} wide>
           <CompanyForm save={save} busy={busy} done={close} />
         </Modal>
       )}
-      {modal === "create" && (
+      {!restricted && modal === "create" && (
         <Modal title="Create new" close={close}>
           {[
             {
@@ -904,7 +949,9 @@ function Shell({
               action: () => go({ page: "inventory", create: true }),
             },
             { label: "Contact", icon: Users, action: () => p.editParty() },
-            { label: "Company", icon: Building2, action: () => setModal("newCompany") },
+            ...(!member
+              ? [{ label: "Company", icon: Building2, action: () => setModal("newCompany") }]
+              : []),
           ].map(({ icon: Icon, label, action }) => (
             <button
               key={label}
@@ -940,12 +987,13 @@ function Shell({
   );
 }
 
-async function request(path: string, body?: string, base?: Books): Promise<Books> {
+async function request(path: string, user: string, body?: string, base?: Books): Promise<Books> {
   const res = await fetch(path, {
     headers: {
       "X-Aara": "1",
       "Content-Type": "application/json",
       "X-Raven-Result": body ? "changes-v1" : "pages-v1",
+      "X-Raven-User": user,
     },
     ...(body ? { method: "POST", body } : {}),
     signal: AbortSignal.timeout(25000),
@@ -956,6 +1004,7 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
       "The transfer was interrupted. Refresh your books and check recent entries before retrying.",
     );
   });
+  if (res.status === 401 || res.status === 409) window.dispatchEvent(new Event("raven-access"));
   if (!res.ok) throw new Error(value.error || "Unable to open your books.");
   if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
   const books: Books = base && value.kind === "changes-v1" ? mergeChanges(base, value) : value;
@@ -979,6 +1028,8 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
   return books;
 }
 function App() {
+  const member = useContext(TeamMember);
+  const user = member?.id ?? "owner";
   const [data, setData] = useState<Books>();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -987,7 +1038,7 @@ function App() {
   function accept(next: Books) {
     setData(next);
     try {
-      if (next.company) localStorage.setItem("aara.company", next.company.id);
+      if (next.company && !member) localStorage.setItem("aara.company", next.company.id);
     } catch {
       /* Saving a preference must not turn a successful posting into a failed request. */
     }
@@ -1000,6 +1051,7 @@ function App() {
     try {
       const next = await request(
         "/api/books" + (companyId ? "?companyId=" + encodeURIComponent(companyId) : ""),
+        user,
       );
       accept(next);
     } catch (err) {
@@ -1009,7 +1061,9 @@ function App() {
       setBusy(false);
     }
   }
-  const initialLoad = useStableCallback(() => load(preference("aara.company")));
+  const initialLoad = useStableCallback(() =>
+    load(member?.companyId ?? preference("aara.company")),
+  );
   useEffect(() => {
     void initialLoad();
     return () => {
@@ -1017,6 +1071,12 @@ function App() {
     };
   }, [initialLoad]);
   const save: ScreenProps["save"] = async (command) => {
+    if (member && !canSave(member, command))
+      throw new Error(
+        "This action is unavailable for your " +
+          roleLabels[member.role].toLowerCase() +
+          " account.",
+      );
     if (active.current || !data) throw new Error("Another update is still saving.");
     active.current = true;
     setBusy(true);
@@ -1032,6 +1092,7 @@ function App() {
     try {
       const next = await request(
         "/api/command",
+        user,
         JSON.stringify({ ...payload, requestId: retry.current.id }),
         create ? undefined : data,
       );

@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useLineEntry } from "./useLineEntry";
 import { DateField } from "./DateField";
 import { useMemo, useRef, useState, type CSSProperties } from "react";
@@ -44,7 +45,7 @@ function Badge({ order }: { order: PurchaseOrder }) {
   return <span className={"ac-tag po-" + order.status}>{labels[order.status]}</span>;
 }
 
-function Register({ books, go }: ScreenProps) {
+function Register({ books, go, member }: ScreenProps) {
   const [query, search] = useState("");
   const [filter, select] = useState("");
   const term = query.trim().toLowerCase();
@@ -79,7 +80,7 @@ function Register({ books, go }: ScreenProps) {
     <div className="ac">
       <header className="ac-row">
         <h1>Purchase orders</h1>
-        <Button onClick={() => go({ ...list, create: true })}>
+        <Button disabled={!canPost(member)} onClick={() => go({ ...list, create: true })}>
           <Plus /> New purchase order
         </Button>
       </header>
@@ -725,7 +726,8 @@ function Sheet({ order, books }: { order: PurchaseOrder; books: ScreenProps["boo
 
 function Review({ p, order }: { p: ScreenProps; order: PurchaseOrder }) {
   const { request, dialog } = useConfirmation();
-  const { go, save, books, busy } = p;
+  const { go, save, books, busy: saving } = p;
+  const busy = saving || !canPost(p.member);
   const [error, fail] = useState("");
   const { id, status, number } = order;
   const linked = books.invoices.find((bill) => bill.id === order.invoiceId);

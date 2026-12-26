@@ -314,6 +314,14 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Settings → MCP connections → Show MCP configuration or Create MCP key with passphrase. Use a trusted stdio client. Company access is read-only and stays active when Raven locks.",
   },
   {
+    title: "Set up team accounts",
+    keywords: "access staff viewer accountant clerk roles permissions username",
+    page: "settings",
+    section: "protection",
+    steps:
+      "Settings → Access & backups → Set passphrase → Team accounts → Add account. Pick one company. Every role can read and export its full books. Entry clerks can also save drafts and accountants can post transactions. Use separate browser profiles. Leave the username blank for owner access.",
+  },
+  {
     title: "Manage owner sessions",
     keywords: "access passphrase sign out lock inactivity expiry owner sessions",
     page: "settings",

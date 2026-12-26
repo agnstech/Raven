@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Building2,
   Check,
@@ -17,7 +17,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { AccessPanel } from "./AccessPanel";
+import { AccessPanel, SignedInOwner } from "./AccessPanel";
+import { TeamAccounts } from "./TeamAccounts";
 import { ProviderSetup } from "./ProviderSetup";
 import { ProtectedBackup } from "./ProtectedBackup";
 import { BackupStatus } from "./BackupStatus";
@@ -138,6 +139,7 @@ export function SettingsDialog({
   close: () => void;
 }) {
   const [section, choose] = useState<Section>(initial);
+  const owner = useContext(SignedInOwner);
   const [query, search] = useState("");
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -469,6 +471,7 @@ export function SettingsDialog({
                   connections={section === "connections"}
                   id={p.books.company.id}
                 />
+                {section === "protection" && owner && <TeamAccounts books={p.books} />}
                 {section === "protection" && (
                   <div className={panel + " p-5"}>
                     <h2 className="font-semibold">Local backups</h2>

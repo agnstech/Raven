@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useLineEntry } from "./useLineEntry";
 import { DateField } from "./DateField";
 import { useState, type CSSProperties } from "react";
@@ -54,7 +55,7 @@ function Badge({ quote }: { quote: Quotation }) {
   return <span className={"ac-tag qt-" + status}>{labels[status]}</span>;
 }
 
-function Register({ books, go }: ScreenProps) {
+function Register({ books, go, member }: ScreenProps) {
   const [query, search] = useState("");
   const [filter, select] = useState("");
   const term = query.trim().toLowerCase();
@@ -69,7 +70,7 @@ function Register({ books, go }: ScreenProps) {
     <div className="ac">
       <header className="ac-row">
         <h1>Quotations</h1>
-        <Button onClick={() => go({ ...list, create: true })}>
+        <Button disabled={!canPost(member)} onClick={() => go({ ...list, create: true })}>
           <Plus /> New quotation
         </Button>
       </header>
@@ -764,7 +765,8 @@ function Sheet({ q, books }: { q: Quotation; books: ScreenProps["books"] }) {
 
 function Review({ p, q }: { p: ScreenProps; q: Quotation }) {
   const { request, dialog } = useConfirmation();
-  const { go, save, books, busy } = p;
+  const { go, save, books, busy: saving } = p;
+  const busy = saving || !canPost(p.member);
   const [error, fail] = useState("");
   const { id } = q;
   const status = quotationStatus(q);

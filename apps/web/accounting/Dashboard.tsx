@@ -148,7 +148,8 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
     </section>
   );
 }
-function GettingStarted({ books, go, editParty }: ScreenProps) {
+function GettingStarted({ books, go, editParty, member }: ScreenProps) {
+  const canPost = !member || member.role === "accountant";
   const count = books.parties.length;
   const draft = books.invoices.findLast((doc) => doc.status === "draft");
   const purchase = draft
@@ -157,6 +158,7 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
   const noun = purchase ? "bill" : "invoice";
   const steps = [
     {
+      visible: !member,
       label: "Company created",
       detail: books.company.name,
       done: true,
@@ -164,6 +166,7 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
       open: () => go({ page: "settings", section: "company" }),
     },
     {
+      visible: canPost,
       label: count ? `${count} contact${count === 1 ? "" : "s"} added` : "Add a contact",
       detail: count ? "Manage contacts" : "Customer or supplier",
       done: count > 0,
@@ -171,6 +174,7 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
       open: () => (count ? go({ page: "contacts" }) : editParty()),
     },
     {
+      visible: true,
       label: draft
         ? `Continue draft ${noun}`
         : purchase
@@ -186,7 +190,7 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
             : { page: "compose", kind: purchase ? "purchase" : "sale" },
         ),
     },
-  ];
+  ].filter((step) => step.visible);
   const quotes = books.quotations.length;
   return (
     <section className="surface company-checklist">
@@ -212,22 +216,30 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
           </li>
         ))}
       </ol>
-      <footer>
-        <button
-          className="setup-action"
-          onClick={() => go(quotes ? { page: "quotations" } : { page: "quotations", create: true })}
-        >
-          <FilePenLine size={15} />
-          {quotes ? "View quotations" : "Create a quotation"}
-          <ArrowUpRight size={14} />
-        </button>
-      </footer>
+      {(quotes > 0 || canPost) && (
+        <footer>
+          <button
+            className="setup-action"
+            onClick={() =>
+              go(quotes ? { page: "quotations" } : { page: "quotations", create: true })
+            }
+          >
+            <FilePenLine size={15} />
+            {quotes ? "View quotations" : "Create a quotation"}
+            <ArrowUpRight size={14} />
+          </button>
+        </footer>
+      )}
     </section>
   );
 }
 
 function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
-  if (!p.books.vouchers.length && p.books.invoices.every((doc) => doc.status === "draft"))
+  if (
+    p.member?.role !== "viewer" &&
+    !p.books.vouchers.length &&
+    p.books.invoices.every((doc) => doc.status === "draft")
+  )
     return <GettingStarted {...p} />;
   const map = new Map<string, number>();
   for (const d of docs)
@@ -759,16 +771,18 @@ export function Overview(p: ScreenProps) {
           <h1>Overview</h1>
           <p>All-time balances in INR, net of returns · {displayDate(now)}</p>
         </div>
-        <div>
-          <button onClick={() => go({ page: "compose", kind: "purchase" })}>
-            <ReceiptText />
-            Add bill
-          </button>
-          <button className="white-action" onClick={() => go({ page: "compose", kind: "sale" })}>
-            <Plus />
-            New invoice
-          </button>
-        </div>
+        {p.member?.role !== "viewer" && (
+          <div>
+            <button onClick={() => go({ page: "compose", kind: "purchase" })}>
+              <ReceiptText />
+              Add bill
+            </button>
+            <button className="white-action" onClick={() => go({ page: "compose", kind: "sale" })}>
+              <Plus />
+              New invoice
+            </button>
+          </div>
+        )}
       </div>
       <div className="metrics">
         {cards.map(({ name, icon: Icon, summary, docs, color, page }, i) => {

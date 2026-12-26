@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { DateField } from "./DateField";
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft, Download, Package, Pencil, Plus, Search } from "lucide-react";
@@ -664,7 +665,11 @@ export function InventoryPage(p: ScreenProps) {
               GST{item.hsn && " · HSN/SAC " + item.hsn}
             </small>
           </div>
-          <button className="ac-btn" onClick={() => setEditing(true)} disabled={p.busy}>
+          <button
+            className="ac-btn"
+            onClick={() => setEditing(true)}
+            disabled={p.busy || !canPost(p.member)}
+          >
             <Pencil size={15} />
             Edit item
           </button>
@@ -783,7 +788,11 @@ export function InventoryPage(p: ScreenProps) {
     <div className="ac inv">
       <header className="ac-row">
         <h1>Inventory</h1>
-        <button className="ac-btn primary" onClick={() => setEditing(true)} disabled={p.busy}>
+        <button
+          className="ac-btn primary"
+          onClick={() => setEditing(true)}
+          disabled={p.busy || !canPost(p.member)}
+        >
           <Plus size={15} />
           New item
         </button>

@@ -15,10 +15,12 @@ import { Brand, Copy, ErrorNote, labelClass, Modal, panel, useConfirmation } fro
 import { ControlSelect } from "./ControlSelect";
 import { idleMinutes, type AccessStatus } from "./idleLock";
 import type { OwnerSession } from "./ownerSessions";
+import type { Member } from "./members";
 
 const IdleMinutes = createContext(0);
 const ServiceMode = createContext(false);
 export const SignedInOwner = createContext(false);
+export const TeamMember = createContext<Member | undefined>(undefined);
 const resume = "raven-stay-unlocked";
 type Connection = { enabled: boolean; active: boolean; command: string; adapter: string };
 type Change = "enable" | "change" | "disable" | "unlock";
@@ -73,7 +75,13 @@ function Passphrase({ action, done }: { action: Change; done?: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await api("/api/access", { action, password, next: value });
+      const username = String(data.get("username") ?? "").trim();
+      await api("/api/access", {
+        action,
+        password,
+        next: value,
+        ...(username ? { username } : {}),
+      });
       form.reset();
       changed();
       done?.();
@@ -85,6 +93,19 @@ function Passphrase({ action, done }: { action: Change; done?: () => void }) {
   }
   return (
     <form className="grid w-full gap-4" onSubmit={submit}>
+      {action === "unlock" && (
+        <label className={labelClass}>
+          Username
+          <Input
+            nativeInput
+            name="username"
+            placeholder="Owner"
+            autoComplete="username"
+            maxLength={40}
+          />
+          <span className="text-xs text-muted-foreground">Leave blank to sign in as owner.</span>
+        </label>
+      )}
       {next && (
         <p className="text-sm text-muted-foreground">
           Use at least 12 characters. Store this passphrase securely. It protects access to all
@@ -151,6 +172,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
   const [minutes, setMinutes] = useState(0);
   const [service, setService] = useState(false);
   const [owner, setOwner] = useState(false);
+  const [member, setMember] = useState<Member>();
+  const staff = !!member;
   const [seconds, warn] = useState(0);
   const [canExtend, setCanExtend] = useState(false);
   useEffect(() => {
@@ -195,7 +218,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
           lock(data.locked);
           fail(false);
           setService(data.service === true);
-          setOwner(data.enabled && !data.locked);
+          setOwner(data.enabled && !data.locked && !data.member);
+          setMember(data.member);
           setMinutes(data.idleMinutes);
           setCanExtend(data.canExtend);
           active = data.idleMinutes > 0 && data.canExtend;
@@ -261,7 +285,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
       }
     }
     check();
-    const poll = setInterval(check, 60000);
+    const poll = setInterval(check, staff ? 10000 : 60000);
     stream.onmessage = ({ data }) => {
       if (data === "activity") check();
       else window.dispatchEvent(new CustomEvent(channel, { detail: data === "locked" }));
@@ -286,7 +310,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
       window.removeEventListener(resume, extend);
       window.removeEventListener(channel, refresh);
     };
-  }, []);
+  }, [staff]);
   useEffect(() => {
     if (locked) document.title = "Locked · Raven";
   }, [locked]);
@@ -294,7 +318,14 @@ export function AccessGate({ children }: { children: ReactNode }) {
     return (
       <IdleMinutes value={minutes}>
         <ServiceMode value={service}>
-          <SignedInOwner value={owner}>{children}</SignedInOwner>
+          <SignedInOwner value={owner}>
+            <TeamMember
+              key={member ? [member.id, member.companyId, member.role].join(":") : "owner"}
+              value={member}
+            >
+              {children}
+            </TeamMember>
+          </SignedInOwner>
         </ServiceMode>
         {checkingExpiry && (
           <dialog
@@ -328,7 +359,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
     );
   return (
     <main className="grid min-h-dvh place-items-center">
-      <section className={panel + " grid w-[385px] gap-6 p-7"}>
+      <section className={panel + " grid w-[min(385px,94vw)] gap-6 p-7"}>
         <Brand />
         {failed ? (
           <>
@@ -342,6 +373,49 @@ export function AccessGate({ children }: { children: ReactNode }) {
         )}
       </section>
     </main>
+  );
+}
+
+export function SignOut() {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const confirmation = useConfirmation();
+  async function signOut() {
+    setPending(true);
+    try {
+      await api("/api/access", { action: "signOut" });
+      changed(true);
+    } catch {
+      setPending(false);
+      setError("Couldn’t sign out. Check the server and retry.");
+      changed();
+    }
+  }
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={pending}
+        onClick={() =>
+          confirmation.request({
+            title: "Sign out of this browser?",
+            description:
+              "Unsaved work in this browser’s Raven tabs will be lost. Other browser sessions will stay signed in.",
+            action: "Sign out",
+            onConfirm: () => void signOut(),
+          })
+        }
+      >
+        Sign out
+      </Button>
+      {confirmation.dialog}
+      {error && (
+        <Modal title="Sign out failed" close={() => setError("")}>
+          <ErrorNote text={error} />
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -578,6 +652,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
+                {info.enabled && <SignOut />}
                 {info.enabled && (
                   <Button size="sm" disabled={pending} onClick={() => void update("lock")}>
                     Lock now

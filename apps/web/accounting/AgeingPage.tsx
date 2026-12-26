@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -137,7 +138,12 @@ function Detail({ p, group, asOf }: { p: ScreenProps; group: AgeingGroup; asOf: 
                   : "Not due"}
             </small>
           </div>
-          <Button size="sm" variant="outline" disabled={p.busy} onClick={() => p.pay(invoice)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={p.busy || !canPost(p.member)}
+            onClick={() => p.pay(invoice)}
+          >
             {incoming ? "Record receipt" : "Record payment"}
           </Button>
         </div>

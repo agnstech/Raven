@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, Plus, Printer, Search, Undo2, Wallet } from "lucide-react";
@@ -120,7 +121,7 @@ function Register({
           </small>
         </div>
         {!invoice && (
-          <Button onClick={() => go(newAdvance)}>
+          <Button disabled={!canPost(p.member)} onClick={() => go(newAdvance)}>
             <Plus /> Record advance
           </Button>
         )}
@@ -217,7 +218,11 @@ function Register({
                     There is no unused {partyRole(invoice.kind)} advance for{" "}
                     <bdi>{invoice.party.name}</bdi>.
                   </p>
-                  <Button variant="outline" onClick={() => go(newAdvance)}>
+                  <Button
+                    variant="outline"
+                    disabled={!canPost(p.member)}
+                    onClick={() => go(newAdvance)}
+                  >
                     Record advance
                   </Button>
                 </>
@@ -699,7 +704,8 @@ function Editor({ p, entry, back }: { p: ScreenProps; entry: Entry; back: () => 
 }
 
 function Detail({ p, advance }: { p: ScreenProps; advance: Advance }) {
-  const { books, busy, go } = p;
+  const { books, busy: saving, go } = p;
+  const busy = saving || !canPost(p.member);
   const [mode, setMode] = useState<"apply" | "refund">();
   const [reverseId, setReverseId] = useState("");
   const [reason, setReason] = useState("");

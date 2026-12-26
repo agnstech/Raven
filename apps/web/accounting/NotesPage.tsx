@@ -1,3 +1,4 @@
+import { canPost } from "./members";
 import { DateField } from "./DateField";
 import { useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
@@ -58,7 +59,7 @@ function Status({ note }: { note: Note }) {
   );
 }
 
-function Register({ books, go }: ScreenProps) {
+function Register({ books, go, member }: ScreenProps) {
   const pending = books.invoices.filter((doc) => drafts.has(draftKey(books.company.id, doc.id)));
   const [query, search] = useState("");
   const [kind, selectKind] = useState("");
@@ -84,7 +85,7 @@ function Register({ books, go }: ScreenProps) {
     <div className="ac">
       <header className="ac-row">
         <h1>{title}</h1>
-        <Button onClick={() => go({ ...register, create: true })}>
+        <Button disabled={!canPost(member)} onClick={() => go({ ...register, create: true })}>
           <Plus /> New note
         </Button>
       </header>
@@ -776,7 +777,8 @@ function Paper({ note, invoice }: { note: Note; invoice: Invoice }) {
 }
 
 function Detail({ p, note, invoice }: { p: ScreenProps; note: Note; invoice: Invoice }) {
-  const { books, busy, go, save } = p;
+  const { books, busy: saving, go, save } = p;
+  const busy = saving || !canPost(p.member);
   const [confirm, setConfirm] = useState(false);
   const [error, fail] = useState("");
   const locked = books.company.lockedThrough && note.date <= books.company.lockedThrough;

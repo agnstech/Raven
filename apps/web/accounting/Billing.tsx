@@ -418,6 +418,7 @@ function Compose({
     sale = r.kind === "sale",
     role = sale ? "customer" : "supplier",
     noun = sale ? "invoice" : "purchase bill";
+  const canPost = !p.member || p.member.role === "accountant";
   const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
   const source = quote ?? linkedOrder(books, d);
   const partyLocked = !!(d?.quotationId || d?.purchaseOrderId);
@@ -459,7 +460,8 @@ function Compose({
     return next;
   }
   const [error, fail] = useState(""),
-    [review, show] = useState(false);
+    [reviewing, show] = useState(false);
+  const review = canPost && reviewing;
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
     party = parties.find((x) => x.id === f.partyId);
   const stock = useMemo(() => stockBalances(books), [books]);
@@ -551,7 +553,7 @@ function Compose({
   const changes = review && amount ? stockQuantities(input.items) : undefined;
   function validate(issue: boolean) {
     if (!party && partyLocked) return "Check the linked contact’s " + role + " role in Contacts.";
-    if (!party) return "Select a " + role + " or add a contact.";
+    if (!party) return "Select a " + role + (canPost ? " or add a contact." : ".");
     if (!f.date || !f.dueDate || f.dueDate < f.date)
       return "Enter both dates. The due date must be on or after the document date.";
     if (issue && f.date > today()) return "Future documents can only be saved as drafts.";
@@ -567,6 +569,7 @@ function Compose({
     return "";
   }
   async function submit(issue: boolean) {
+    if (issue && !canPost) return;
     const reason = validate(issue);
     fail(reason);
     if (reason || busy) return;
@@ -603,10 +606,12 @@ function Compose({
           Save draft
         </Button>
       )}
-      <Button disabled={busy} onClick={() => void submit(true)}>
-        {review ? "Issue " + noun : "Review & issue"}
-        <ArrowRight />
-      </Button>
+      {canPost && (
+        <Button disabled={busy} onClick={() => void submit(true)}>
+          {review ? "Issue " + noun : "Review & issue"}
+          <ArrowRight />
+        </Button>
+      )}
     </>
   );
   return (
@@ -686,7 +691,7 @@ function Compose({
             <div>
               <div className="bl-row">
                 <label htmlFor="bl-party">{sale ? "Customer" : "Supplier"}</label>
-                {!partyLocked && (
+                {canPost && !partyLocked && (
                   <button
                     className="bl-link"
                     onClick={() => p.editParty(undefined, (x) => update({ partyId: x.id }), role)}
@@ -938,6 +943,8 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     draft = d.status === "draft",
     open = d.status === "issued",
     balance = d.total - d.paid - (d.credited ?? 0);
+  const canPost = !p.member || p.member.role === "accountant";
+  const canEditDraft = p.member?.role !== "viewer";
   const returns = books.notes.filter((n) => n.invoiceId === d.id);
   const order = linkedOrder(books, d);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
@@ -950,6 +957,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const advanceApplied = appliedAdvance(books, d.id);
   const asOf = today();
   const canApplyAdvance =
+    canPost &&
     open &&
     balance > 0 &&
     d.date <= asOf &&
@@ -962,6 +970,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const [error, fail] = useState("");
   const back = () => go(list(sale));
   function reverse(id: string, amount: number) {
+    if (!canPost) return;
     const action = sale ? "Reverse receipt" : "Reverse payment";
     request({
       title: action + "?",
@@ -990,7 +999,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     });
   }
   const removeConfirmed = useStableCallback(async () => {
-    if (busy || hasActivePortalReferences) return;
+    if (!canPost || busy || hasActivePortalReferences) return;
     try {
       await save({ type: draft ? "deleteDraft" : "voidInvoice", id: d.id });
       if (draft) {
@@ -1052,18 +1061,16 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
             Apply advance
           </Button>
         )}
-        {draft ? (
+        {draft && canEditDraft && (
           <Button disabled={busy} onClick={() => go({ page: "compose", kind: d.kind, id: d.id })}>
             <Pencil />
             Edit draft
           </Button>
-        ) : (
-          open &&
-          balance > 0 && (
-            <Button disabled={busy} onClick={() => pay(d)}>
-              {sale ? "Record payment" : "Pay bill"}
-            </Button>
-          )
+        )}
+        {canPost && open && balance > 0 && (
+          <Button disabled={busy} onClick={() => pay(d)}>
+            {sale ? "Record payment" : "Pay bill"}
+          </Button>
         )}
       </Header>
       <Problem error={error} />
@@ -1124,7 +1131,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
               View purchase order {order.number}
             </button>
           )}
-          {(returns.length > 0 || (open && balance > 0)) && (
+          {(returns.length > 0 || (canPost && open && balance > 0)) && (
             <div className="bl-box grid gap-3">
               <h3>{sale ? "Credit notes" : "Debit notes"}</h3>
               {returns.map((n) => (
@@ -1138,7 +1145,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                   <span>{money(n.total)}</span>
                 </button>
               ))}
-              {open && balance > 0 && (
+              {canPost && open && balance > 0 && (
                 <Button
                   variant="outline"
                   onClick={() => go({ page: "notes", invoiceId: d.id, create: true })}
@@ -1163,7 +1170,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                   </p>
                   {x.reversed ? (
                     <small>Reversed</small>
-                  ) : (
+                  ) : canPost ? (
                     <button
                       type="button"
                       className="bl-link"
@@ -1172,7 +1179,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                     >
                       {sale ? "Reverse receipt" : "Reverse payment"}
                     </button>
-                  )}
+                  ) : null}
                 </div>
               ))
             ) : (
@@ -1198,7 +1205,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
               ))}
             </div>
           )}
-          {(draft || (open && !d.paid && !d.credited)) && (
+          {canPost && (draft || (open && !d.paid && !d.credited)) && (
             <Button
               variant="outline"
               className="bl-danger"
@@ -1478,6 +1485,8 @@ function Studio({ p }: { p: ScreenProps }) {
 export function Billing(p: ScreenProps) {
   const r = p.route;
   if (r.page !== "compose" && r.page !== "invoice" && r.page !== "template") return null;
+  if (r.page === "template" && p.member) return null;
+  if (r.page === "compose" && p.member?.role === "viewer") return null;
   const id = "id" in r ? r.id : undefined,
     d = p.books.invoices.find((x) => x.id === id);
   const key =
