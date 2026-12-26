@@ -1,6 +1,6 @@
 # Recover Raven books
 
-Before upgrading a workspace with company data that lacks support for quotations, purchase orders or the index used for streamed loads, Raven writes a verified `backups/pre-upgrade-<timestamp>.sqlite` snapshot. If this fails, startup stops. Check free space and folder permissions before trying again. This separate snapshot is unencrypted. To roll back, restore it into a new folder using the plain SQLite instructions below. Older releases may reject newer backups or misstate balances involving returns or custom accounts.
+Before upgrading a workspace with company data that lacks the current quotation, purchase order, streamed load, advance or portal reference schema, Raven writes a verified `backups/pre-upgrade-<timestamp>.sqlite` snapshot. If this fails, startup stops. Check free space and folder permissions before trying again. This separate snapshot is unencrypted. To roll back, restore it into a new folder using the plain SQLite instructions below. Older releases may reject newer backups or misstate balances involving returns or custom accounts.
 
 Raven checks at startup and every minute while running. Once a company exists, the first successful snapshot of each local calendar day is kept as `backups/books-YYYY-MM-DD.sqlite` beside `books.sqlite`. Changes after that snapshot are excluded until the next backup. Failures appear in the server console and retry every minute. Existing snapshots are never overwritten or automatically deleted. Check free space and keep a protected copy on another device.
 

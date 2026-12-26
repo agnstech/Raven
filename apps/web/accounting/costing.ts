@@ -1,5 +1,5 @@
 import { formatPaise } from "./financialStatements.ts";
-import { stockHistory, type StockBalance } from "./inventory.ts";
+import { stockHistory, stockMatches, type StockBalance } from "./inventory.ts";
 
 // All operands are non-negative. Round once per document, half up to the paise.
 function rounded(value: bigint, units: bigint) {
@@ -106,8 +106,7 @@ export function valuationReport(balances: Iterable<StockBalance>, asOf: string, 
   let excluded = 0;
   let flagged = 0;
   for (const balance of balances) {
-    const { name, sku } = balance.item;
-    if (!(sku + " " + name).toLowerCase().includes(query)) continue;
+    if (!stockMatches(balance.item, query)) continue;
     const { row } = valueStock(balance, asOf);
     rows.push(row);
     if (row.value === null) excluded++;

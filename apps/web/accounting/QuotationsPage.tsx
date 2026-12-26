@@ -334,7 +334,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
             unit: selected.unit,
             rate: rateText(selected.rate),
             gst: String(selected.taxBps / 100),
-            hsn: "",
+            hsn: selected.hsn ?? "",
           }
         : { itemId: "" },
     );

@@ -49,6 +49,7 @@ import { Accounts } from "./Accounts";
 import { useConversations } from "./conversations";
 import { useWorkspaceSync } from "./workspaceSync";
 import { WorkspaceTabs } from "./WorkspaceTabs";
+import { stockMatches } from "./inventory.ts";
 import { mergeVoucher } from "./voucherResult";
 import { mergeChanges } from "./changes";
 
@@ -209,7 +210,7 @@ function Find({
           .slice(0, 15)
           .map((x) => commandLink(x.name + " · " + x.role, { page: "party", id: x.id })),
         ...books.stockItems
-          .filter((x) => [x.sku, x.name].join(" ").toLowerCase().includes(q))
+          .filter((x) => stockMatches(x, q))
           .slice(0, 12)
           .map((x) => commandLink(x.sku + " · " + x.name, { page: "inventory", id: x.id })),
         ...books.vouchers

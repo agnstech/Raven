@@ -8,7 +8,15 @@ import { formatPaise as money } from "./financialStatements.ts";
 import { valuationCsv, valuationReport, valueStock } from "./costing.ts";
 import { inventoryReconciliation } from "./inventoryReconciliation.ts";
 import { Modal, labelClass } from "./Common.tsx";
-import { decimal, rateText, stockBalances, usesStockItem, type StockItem } from "./inventory.ts";
+import {
+  decimal,
+  rateText,
+  stockBalances,
+  stockMatches,
+  isHsnCode,
+  usesStockItem,
+  type StockItem,
+} from "./inventory.ts";
 import "./accounts.css";
 import "./inventory.css";
 
@@ -38,6 +46,9 @@ function ItemEditor({
     const data = new FormData(event.currentTarget);
     const field = (key: string) => String(data.get(key) ?? "").trim();
     const rate = decimal(field("rate"));
+    const hsn = field("hsn");
+    if (hsn && !isHsnCode(hsn))
+      return setError("Use 4, 6 or 8 digits for HSN/SAC, or leave it blank.");
     const cost = field("openingUnitCost");
     const openingUnitCost = cost ? decimal(cost) : undefined;
     if (openingUnitCost !== undefined && !Number.isSafeInteger(openingUnitCost))
@@ -58,6 +69,7 @@ function ItemEditor({
           name: field("name"),
           sku: field("sku"),
           unit: field("unit"),
+          hsn,
           openingQty: Number(field("openingQty")),
           ...(openingUnitCost === undefined ? {} : { openingUnitCost }),
           reorderLevel: Number(field("reorderLevel")),
@@ -77,7 +89,7 @@ function ItemEditor({
         if (!p.busy) close();
       }}
     >
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onInput={() => setError("")}>
         <fieldset disabled={p.busy} className="grid min-w-0 grid-cols-2 gap-4">
           <label className={labelClass + " col-span-2"}>
             Item name
@@ -127,7 +139,7 @@ function ItemEditor({
             Enter cost before GST. Leave blank if unknown. Zero means the stock was free.{" "}
             {item && "Opening changes recalculate past balances and estimates."}
           </small>
-          <label className={labelClass + " col-span-2"}>
+          <label className={labelClass}>
             Reorder level
             <Input
               required
@@ -135,6 +147,15 @@ function ItemEditor({
               inputMode="numeric"
               pattern="[0-9]+"
               defaultValue={item?.reorderLevel ?? 0}
+            />
+          </label>
+          <label className={labelClass}>
+            HSN/SAC (optional)
+            <Input
+              name="hsn"
+              inputMode="numeric"
+              placeholder="4, 6 or 8 digits"
+              defaultValue={item?.hsn ?? ""}
             />
           </label>
           <label className={labelClass}>
@@ -156,8 +177,8 @@ function ItemEditor({
             />
           </label>
           <small className="col-span-2">
-            Use whole units. The default document rate excludes GST and is never used as opening
-            cost.
+            Use whole units. The default rate excludes GST. HSN/SAC applies when you select this
+            item on a new line. Check the classification before issuing.
           </small>
           {error && (
             <p className="col-span-2 text-[13px]" role="alert">
@@ -640,7 +661,7 @@ export function InventoryPage(p: ScreenProps) {
             <h1>{item.name}</h1>
             <small>
               {item.sku} · Default rate {money(item.rate)} per {item.unit} · {item.taxBps / 100}%
-              GST
+              GST{item.hsn && " · HSN/SAC " + item.hsn}
             </small>
           </div>
           <button className="ac-btn" onClick={() => setEditing(true)} disabled={p.busy}>
@@ -757,9 +778,7 @@ export function InventoryPage(p: ScreenProps) {
   const all = Array.from(balances.values());
   const low = all.filter((row) => row.onHand <= row.item.reorderLevel);
   const query = search.trim().toLowerCase();
-  const rows = (view === "reorder" ? low : all).filter(({ item }) =>
-    (item.sku + " " + item.name).toLowerCase().includes(query),
-  );
+  const rows = (view === "reorder" ? low : all).filter(({ item }) => stockMatches(item, query));
   return (
     <div className="ac inv">
       <header className="ac-row">
@@ -805,8 +824,8 @@ export function InventoryPage(p: ScreenProps) {
                 <Search size={16} />
                 <input
                   type="search"
-                  aria-label="Search name or SKU"
-                  placeholder="Search name or SKU"
+                  aria-label="Search name, SKU or HSN/SAC"
+                  placeholder="Name, SKU or HSN/SAC"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -835,7 +854,7 @@ export function InventoryPage(p: ScreenProps) {
               <table>
                 <thead>
                   <tr>
-                    <th>Item / SKU</th>
+                    <th>Item / SKU / HSN/SAC</th>
                     <th className="ac-num">On hand</th>
                     <th>Status</th>
                     <th className="ac-num">Reorder at</th>
@@ -853,7 +872,10 @@ export function InventoryPage(p: ScreenProps) {
                         >
                           <div>
                             {row.item.name}
-                            <small>{row.item.sku}</small>
+                            <small>
+                              {row.item.sku}
+                              {row.item.hsn && " · " + row.item.hsn}
+                            </small>
                           </div>
                         </button>
                       </td>

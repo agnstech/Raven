@@ -538,7 +538,7 @@ function Compose({
           itemId,
           description: selected.name,
           unit: selected.unit,
-          hsn: "",
+          hsn: selected.hsn ?? "",
           rate: rateText(selected.rate),
           tax: String(selected.taxBps / 100),
         };

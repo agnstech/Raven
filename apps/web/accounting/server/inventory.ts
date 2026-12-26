@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import type { Books, Item } from "../books.ts";
-import { usesStockItem, type InventoryCommand, type StockItem } from "../inventory.ts";
+import { isHsnCode, usesStockItem, type InventoryCommand, type StockItem } from "../inventory.ts";
 import { Problem } from "./ledger.ts";
 
 function required(value: string, label: string, max: number) {
@@ -28,6 +28,10 @@ export function applyStockItem(
   if (books.stockItems.some((x) => x.id !== id && x.sku.toUpperCase() === sku.toUpperCase()))
     throw new Problem("This SKU is already in use. Choose a unique SKU.");
   const unit = required(item.unit, "unit", 50);
+  // Older clients omit the default. An explicit empty string clears it.
+  const hsn = item.hsn === undefined ? (current?.hsn ?? "") : item.hsn;
+  if (typeof hsn !== "string" || (hsn !== "" && !isHsnCode(hsn)))
+    throw new Problem("Use 4, 6 or 8 digits for HSN/SAC, or leave it blank.");
   if (current && current.unit !== unit && usesStockItem(books, current.id))
     throw new Problem(
       "This unit is already used on a document. Create a new item to change units.",
@@ -38,6 +42,7 @@ export function applyStockItem(
     sku,
     name: required(item.name, "name", 160),
     unit,
+    ...(hsn ? { hsn } : {}),
     openingQty: whole(item.openingQty, "Opening quantity"),
     ...(item.openingUnitCost === undefined
       ? {}

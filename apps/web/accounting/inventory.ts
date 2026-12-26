@@ -6,6 +6,7 @@ export interface StockItem {
   sku: string;
   name: string;
   unit: string;
+  hsn?: string;
   openingQty: number;
   openingUnitCost?: number; // Paise. Omitted means unknown, including on older items.
   reorderLevel: number;
@@ -18,6 +19,14 @@ export type InventoryCommand = {
   id?: string;
   item: Omit<StockItem, "id">;
 };
+
+export function isHsnCode(value: string) {
+  return /^(?:\d{4}|\d{6}|\d{8})$/.test(value);
+}
+
+export function stockMatches(item: StockItem, query: string) {
+  return !query || [item.sku, item.name, item.hsn].join(" ").toLowerCase().includes(query);
+}
 
 export function decimal(value: string) {
   if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value)) return NaN;

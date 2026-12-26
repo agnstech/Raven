@@ -2,6 +2,7 @@ import type { Advance, AdvanceEvent } from "./advances.ts";
 import { totals, type Books, type Invoice, type Party } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
 import { gstStateCode, inspectGstin } from "./gstin.ts";
+import { isHsnCode } from "./inventory.ts";
 import type { Note } from "./notes.ts";
 
 type Register = Pick<Books, "invoices" | "notes" | "postings" | "advances"> &
@@ -153,7 +154,7 @@ function review(invoice: Invoice, note: Note | undefined, entry: Journal | undef
   const lines = note
     ? note.lines.map((line) => ({ ...line, item: items[line.index] }))
     : items.map(invoiceLine);
-  if (lines.some((line) => !/^(?:\d{4}|\d{6}|\d{8})$/.test(line.item?.hsn?.trim() ?? "")))
+  if (lines.some((line) => !isHsnCode(line.item?.hsn?.trim() ?? "")))
     flag("HSN / SAC", "Check missing or unusual HSN / SAC codes on the lines below.");
   if (taxMode === "none" && (tax || lines.some((line) => line.item?.taxBps)))
     flag("Tax", "Tax or a rate is recorded on a no-tax document.");

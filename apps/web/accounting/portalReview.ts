@@ -1,5 +1,6 @@
 import { today, totals, type Invoice } from "./books.ts";
 import { gstStateCode, inspectGstin } from "./gstin.ts";
+import { isHsnCode } from "./inventory.ts";
 
 // Addresses are free text. Look for a PIN without guessing the locality or state.
 function hasPin(address: string) {
@@ -70,7 +71,7 @@ export function portalChecks(invoice: Invoice): string[] {
   const units: number[] = [];
   items.forEach((item, index) => {
     const code = item.hsn?.trim() ?? "";
-    if (!/^(?:\d{4}|\d{6}|\d{8})$/.test(code)) codes.push(index + 1);
+    if (!isHsnCode(code)) codes.push(index + 1);
     // Chapter 99 covers services, where a goods unit is optional.
     if (!code.startsWith("99") && !/^[a-z]{3}$/i.test(item.unit?.trim() ?? ""))
       units.push(index + 1);

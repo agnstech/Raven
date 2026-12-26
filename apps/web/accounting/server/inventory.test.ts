@@ -94,6 +94,10 @@ NodeTest.test("rejects malformed item masters before persistence", (t) => {
   const books = create("North");
   for (const change of [
     { sku: " " },
+    { hsn: "123" },
+    { hsn: "12345" },
+    { hsn: "0102X3" },
+    { hsn: "010203040" },
     { name: "" },
     { unit: " " },
     { openingQty: -1 },
@@ -113,6 +117,34 @@ NodeTest.test("rejects malformed item masters before persistence", (t) => {
     );
   }
 });
+
+NodeTest.test(
+  "stock HSN defaults preserve leading zeros, historical lines and older client edits",
+  (t) => {
+    const { create, save } = setup(t);
+    let books = create("North");
+    const id = books.stockItems[0]!.id;
+    function update(hsn?: string) {
+      books = save(books, {
+        type: "saveStockItem",
+        id,
+        item: { ...item, ...(hsn === undefined ? {} : { hsn }) },
+      });
+      return books.stockItems[0]!.hsn;
+    }
+    NodeAssert.equal(update("0102"), "0102");
+    NodeAssert.equal(update(), "0102");
+    const invoice = sale(books);
+    invoice.items[0]!.hsn = books.stockItems[0]!.hsn!;
+    books = save(books, { type: "saveInvoice", invoice, issue: true });
+    const postings = books.postings;
+    NodeAssert.equal(update("010201"), "010201");
+    NodeAssert.equal(update("01020102"), "01020102");
+    NodeAssert.equal(update(""), undefined);
+    NodeAssert.equal(books.invoices[0]!.items[0]!.hsn, "0102");
+    NodeAssert.deepEqual(books.postings, postings);
+  },
+);
 
 NodeTest.test(
   "only issued linked lines move stock, grouped by document and ordered by date",

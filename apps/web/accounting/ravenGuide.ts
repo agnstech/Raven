@@ -152,10 +152,10 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
   },
   {
     title: "Track stock",
-    keywords: "inventory item SKU opening quantity godown valuation cost reorder movement",
+    keywords: "inventory item SKU HSN SAC opening quantity godown valuation cost reorder movement",
     page: "inventory",
     steps:
-      "Inventory → New item. Set SKU, opening quantity, known cost and reorder level → Save item. Select on bills or invoices to track stock on issue.",
+      "Inventory → New item. Set SKU, optional HSN/SAC, opening quantity, known cost and reorder level → Save item. Select the item on a new line to copy its defaults. Check classification before issuing.",
   },
   {
     title: "Reconcile stock and purchases",

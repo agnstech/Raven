@@ -266,6 +266,7 @@ NodeTest.test(
       item: {
         ...item,
         sku: "=1+2",
+        hsn: "010203",
         name: 'Large, "blue"',
         openingUnitCost: Number.MAX_SAFE_INTEGER,
         openingQty: 3,
@@ -274,6 +275,7 @@ NodeTest.test(
     NodeAssert.equal(report().closing, 27021597764222973n);
     NodeAssert.equal(report().excluded, 1);
     const csv = valuationCsv(report("2026-04-10", "blue"));
+    NodeAssert.equal(valuationCsv(report("2026-04-10", "010203")), csv);
     NodeAssert.match(csv, /"2026-04-10","'=1\+2","Large, ""blue"""/);
     NodeAssert.match(csv, /,270215977642229\.73,/);
     NodeAssert.doesNotMatch(csv, /P-01/);
