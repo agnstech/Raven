@@ -1,0 +1,172 @@
+.vo-register:not([hidden]),
+.vo-entry,
+.vo-journal,
+.vo-entry label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vo-register {
+  gap: 18px;
+}
+.vo-entry {
+  border: 1px solid var(--line);
+  background: #171719;
+  border-radius: 12px;
+  padding: 16px;
+  gap: 15px;
+  font-size: 13px;
+}
+.vo-entry .ac-tabs {
+  align-self: flex-start;
+}
+.vo-fields,
+.vo-simple,
+.vo-line {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: 165px minmax(0, 2fr) minmax(145px, 1fr);
+}
+.vo-simple {
+  grid-template-columns: 165px minmax(0, 205px);
+}
+.vo-entry label {
+  gap: 6px;
+  color: var(--dim);
+}
+.vo-entry input:not([type="date"]) {
+  min-width: 0;
+  border: 1px solid #353538;
+  border-radius: 8px;
+  padding: 0 11px;
+  height: 36px;
+  color: var(--ink);
+}
+.vo-entry :is(input, select) {
+  width: 100%;
+  background: #101011;
+}
+.vo-entry input[inputmode="decimal"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.vo-entry input::placeholder {
+  color: #898990;
+}
+.vo-journal {
+  gap: 10px;
+}
+.vo-line {
+  grid-template-columns: minmax(160px, 1.5fr) repeat(2, minmax(0, 1fr)) 36px;
+}
+.vo-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.vo-footer .ac-tools {
+  gap: 8px 18px;
+}
+.vo-footer strong {
+  color: var(--ink);
+  margin-left: 4px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.vo-detail,
+.vo-table .ac-link {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.vo-table small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.vo-table td {
+  padding-block: 11px;
+}
+@container (max-width: 720px) {
+  .vo-table table,
+  .vo-table tbody {
+    display: block;
+  }
+  .vo-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .vo-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+    align-items: center;
+    padding: 12px;
+  }
+  .vo-table tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .vo-table tr td {
+    padding: 0;
+    border: none;
+    min-width: 0;
+    max-width: none;
+  }
+  .vo-table td:nth-child(5) {
+    grid-area: 1 / 2;
+    text-align: right;
+  }
+  .vo-table .ac-num {
+    grid-area: 2 / 2;
+  }
+  .vo-table .ac-memo,
+  .vo-table td:nth-child(4) {
+    grid-column: 1 / -1;
+  }
+  .vo-table td:first-child,
+  .vo-table td:nth-child(4) {
+    color: var(--dim);
+    font-size: 12px;
+  }
+}
+@container (max-width: 600px) {
+  .vo-entry {
+    padding: 12px;
+  }
+  .vo-fields,
+  .vo-simple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .vo-fields label:nth-child(2) {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .vo-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 36px;
+    gap: 8px;
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+  .vo-line label:first-child {
+    grid-column: 1/3;
+  }
+  .vo-line button {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .vo-footer .ac-btn {
+    width: 100%;
+  }
+}
+@container (max-width: 390px) {
+  .vo-fields,
+  .vo-simple {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vo-entry .ac-tabs button {
+    flex: 1 0 auto;
+  }
+}

@@ -1,3 +1,6 @@
+import { applyVoucher } from "./vouchers.ts";
+import { applyStockItem, validateStockLine } from "./inventory.ts";
+import { applyReconciliation } from "./reconciliation.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import {
@@ -73,8 +76,15 @@ function profile(
   return { id, ...details(command.details), prefix, template };
 }
 
-type Entry = Party | Invoice | Payment | Posting;
-type Collection = "parties" | "invoices" | "payments" | "postings";
+type Collection =
+  | "parties"
+  | "invoices"
+  | "payments"
+  | "postings"
+  | "vouchers"
+  | "stockItems"
+  | "reconciliations";
+type Entry = Books[Collection][number];
 type Request = { companyId: string | null; revision: number; requestId: string; command: Command };
 function validate(value: unknown): asserts value is Request {
   record(value);
@@ -117,9 +127,13 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS audit(
         request TEXT PRIMARY KEY, digest TEXT NOT NULL, company TEXT NOT NULL REFERENCES companies(id),
         revision INTEGER NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL,
-        created TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(company,revision)
+        detail TEXT NOT NULL DEFAULT '', created TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(company,revision)
       ) STRICT;
     `);
+    this.transaction(true, () => {
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('audit') WHERE name='detail'").get())
+        this.db.exec("ALTER TABLE audit ADD COLUMN detail TEXT NOT NULL DEFAULT ''");
+    });
   }
   close() {
     this.db.close();
@@ -153,6 +167,10 @@ export class Ledger {
       invoices: [],
       payments: [],
       postings: [],
+      vouchers: [],
+      stockItems: [],
+      reconciliations: [],
+      audit: [],
     };
     const id = companyId ?? companies[0]?.id;
     if (id === undefined) return books;
@@ -160,6 +178,11 @@ export class Ledger {
     check(row, "Company not found.", 404);
     books.company = JSON.parse(String(row.profile));
     books.revision = Number(row.revision);
+    books.audit = this.db
+      .prepare(
+        "SELECT revision, action, target, detail, strftime('%Y-%m-%dT%H:%M:%SZ',created) AS created FROM audit WHERE company=? ORDER BY revision",
+      )
+      .all(id) as unknown as Books["audit"];
     for (const entry of this.db
       .prepare("SELECT collection,data FROM entries WHERE company=? ORDER BY rowid")
       .iterate(id)) {
@@ -184,6 +207,7 @@ export class Ledger {
       }
       const id = companyId ?? NodeCrypto.randomUUID();
       let target = id;
+      let detail = "";
       if (command.type === "createCompany" || command.type === "updateCompany") {
         const name = details(command.details).name;
         check(
@@ -203,14 +227,26 @@ export class Ledger {
         const row = this.db.prepare("SELECT profile,revision FROM companies WHERE id=?").get(id);
         check(row, "Company not found.", 404);
         check(row.revision === revision, "Books changed. Refresh and try again.", 409);
-        target = this.apply(JSON.parse(String(row.profile)), command);
+        const company: Company = JSON.parse(String(row.profile));
+        target = this.apply(company, command);
+        if (command.type === "setPeriodLock")
+          detail =
+            (company.lockedThrough || "Unlocked") +
+            " → " +
+            (command.through || "Unlocked") +
+            " · " +
+            command.reason.trim();
+        if (command.type === "importParties") detail = command.parties.length + " contacts";
+        if (command.type === "reconcileBank" || command.type === "unreconcileBank")
+          detail =
+            command.type === "reconcileBank" ? "Matched bank statement" : "Removed bank match";
       }
       this.db.prepare("UPDATE companies SET revision=revision+1 WHERE id=?").run(id);
       this.db
         .prepare(
-          "INSERT INTO audit(request,digest,company,revision,action,target) VALUES(?,?,?,?,?,?)",
+          "INSERT INTO audit(request,digest,company,revision,action,target,detail) VALUES(?,?,?,?,?,?,?)",
         )
-        .run(requestId, digest, id, revision + 1, command.type, target);
+        .run(requestId, digest, id, revision + 1, command.type, target, detail);
       return this.snapshot(id);
     });
   }
@@ -247,9 +283,67 @@ export class Ledger {
       return JSON.parse(String(row.data)) as Invoice | Party;
     };
     const find = (key: string) => lookup("invoices", key) as Invoice;
+    const writable = (when: string) => {
+      check(
+        !company.lockedThrough || when > company.lockedThrough,
+        "Books are locked through " +
+          company.lockedThrough +
+          ". Review the period in Audit & locks.",
+      );
+    };
     switch (c.type) {
+      case "setPeriodLock": {
+        check(
+          c.through === "" || date(c.through) <= today(),
+          "Choose today or an earlier lock date.",
+        );
+        field(c.reason, 300, true);
+        check(c.through !== (company.lockedThrough || ""), "The lock has not changed.");
+        return saveProfile({ ...company, lockedThrough: c.through });
+      }
+      case "importParties": {
+        check(
+          Array.isArray(c.parties) && c.parties.length > 0 && c.parties.length <= 500,
+          "Import between 1 and 500 contacts.",
+        );
+        const existing = this.snapshot(id).parties;
+        const names = new Set(existing.map((p) => p.name.toLowerCase()));
+        const gst = new Set(existing.map((p) => p.taxId).filter(Boolean));
+        for (const party of c.parties) {
+          const data = details(party);
+          check(
+            !names.has(data.name.toLowerCase()) && (!data.taxId || !gst.has(data.taxId)),
+            "Duplicate contact name or GSTIN. No contacts were imported.",
+          );
+          names.add(data.name.toLowerCase());
+          if (data.taxId) gst.add(data.taxId);
+          this.apply(company, { type: "saveParty", party });
+        }
+        return id;
+      }
+      case "postVoucher":
+      case "reverseVoucher": {
+        const { voucher, postings } = applyVoucher(this.snapshot(id), c);
+        writable(voucher.date);
+        for (const line of postings) this.put(id, "postings", line);
+        return this.put(id, "vouchers", voucher);
+      }
+      case "saveStockItem":
+        return this.put(id, "stockItems", applyStockItem(this.snapshot(id), c));
+      case "reconcileBank":
+      case "unreconcileBank": {
+        const { upsert, remove } = applyReconciliation(this.snapshot(id), c);
+        for (const match of upsert) this.put(id, "reconciliations", match);
+        for (const key of remove)
+          this.db
+            .prepare(
+              "DELETE FROM entries WHERE company=? AND collection='reconciliations' AND id=?",
+            )
+            .run(id, key);
+        return upsert[0]?.id ?? remove[0] ?? id;
+      }
       case "updateCompany":
-        return saveProfile(profile(id, c, company.template));
+        return saveProfile({ ...company, ...profile(id, c, company.template) });
       case "saveTemplate": {
         const t = c.template;
         record(t);
@@ -333,13 +427,16 @@ export class Ledger {
           Array.isArray(input.items) && input.items.length > 0 && input.items.length <= 500,
           "Add between 1 and 500 items.",
         );
+        let snapshot: Books | undefined;
         const items = input.items.map((item) => {
           record(item);
+          if (item.itemId !== undefined) validateStockLine((snapshot ??= this.snapshot(id)), item);
           check(
             input.taxMode !== "none" || item.taxBps === 0,
             "Remove tax from non-taxable documents.",
           );
           return {
+            ...(item.itemId !== undefined ? { itemId: item.itemId } : {}),
             hsn: field(item.hsn === undefined ? "" : item.hsn, 64),
             unit: field(item.unit === undefined ? "" : item.unit, 50),
             description: field(item.description, 1000, true),
@@ -375,6 +472,7 @@ export class Ledger {
           number: "",
         };
         if (c.issue) {
+          writable(invoice.date);
           if (kind === "purchase" && invoice.reference) {
             const year =
               Number(invoice.date.slice(0, 4)) - (invoice.date.slice(5, 7) < "04" ? 1 : 0);
@@ -421,6 +519,7 @@ export class Ledger {
           invoice.status === "issued" && invoice.paid === 0,
           "Only unpaid issued documents can be voided.",
         );
+        writable(invoice.date);
         this.post(invoice, invoice.date, "Void " + invoice.number, undefined, true);
         return this.put(id, "invoices", { ...invoice, status: "void" });
       }
@@ -436,6 +535,7 @@ export class Ledger {
           !payment.reversed && invoice.status === "issued" && invoice.paid >= payment.amount,
           "This payment cannot be reversed.",
         );
+        writable(payment.date);
         this.post(
           invoice,
           payment.date,
@@ -452,6 +552,7 @@ export class Ledger {
         const invoice = find(p.invoiceId);
         check(invoice.status === "issued", "Choose an issued document.");
         check(date(p.date) >= invoice.date, "Payment precedes document date.");
+        writable(p.date);
         check(p.date <= today(), "A completed payment cannot be in the future.");
         check(p.method === "cash" || p.method === "bank", "Invalid payment method.");
         check(

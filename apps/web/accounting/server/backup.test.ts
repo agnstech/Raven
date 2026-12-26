@@ -8,11 +8,11 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import { Ledger } from "./ledger.ts";
-import { emptyDetails } from "../books.ts";
+import { emptyDetails, type Books, type Command } from "../books.ts";
 import { dailyBackups, restore } from "./backup.ts";
 
 NodeTest.test(
-  "daily snapshots include committed WAL records and restore only into a new directory",
+  "daily snapshots restore stock and reconciled vouchers from the WAL into a new directory",
   async (t) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aara-recovery-"));
     t.after(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
@@ -21,26 +21,58 @@ NodeTest.test(
     const day = new Date(2026, 0, 1);
     const folder = NodePath.join(dir, "backups");
     const first = NodePath.join(folder, "books-2026-01-01.sqlite");
+    const execute = (books: Books | null, command: Command) =>
+      ledger.execute({
+        companyId: books?.company?.id ?? null,
+        revision: books?.revision ?? 0,
+        requestId: NodeCrypto.randomUUID(),
+        command,
+      });
+    let snapshot: Books;
     try {
       await backups.run(day);
       NodeAssert.throws(() => NodeFS.readdirSync(folder), { code: "ENOENT" });
-      const books = ledger.execute({
-        companyId: null,
-        revision: 0,
-        requestId: NodeCrypto.randomUUID(),
-        command: {
-          type: "createCompany",
-          details: { ...emptyDetails, name: "Example" },
-          prefix: "INV",
+      const company = execute(null, {
+        type: "createCompany",
+        details: { ...emptyDetails, name: "Example" },
+        prefix: "INV",
+      });
+      const stock = execute(company, {
+        type: "saveStockItem",
+        item: {
+          name: "Cable",
+          sku: "CB-01",
+          unit: "pcs",
+          openingQty: 10,
+          reorderLevel: 2,
+          rate: 1250,
+          taxBps: 1800,
         },
+      });
+      const date = "2025-12-31";
+      const posted = execute(stock, {
+        type: "postVoucher",
+        voucher: {
+          kind: "transfer",
+          date,
+          memo: "Cash deposit",
+          reference: "D1",
+          lines: [
+            { account: "Bank", debit: 12500, credit: 0 },
+            { account: "Cash", debit: 0, credit: 12500 },
+          ],
+        },
+      });
+      const postingId = posted.postings.find((line) => line.account === "Bank")!.id;
+      snapshot = execute(posted, {
+        type: "reconcileBank",
+        matches: [{ postingId, date, amount: 12500, description: "Deposit", reference: "D1" }],
       });
       await Promise.all([backups.run(day), backups.run(day)]);
       const bytes = NodeFS.readFileSync(first);
-      ledger.execute({
-        companyId: books.company?.id,
-        revision: books.revision,
-        requestId: NodeCrypto.randomUUID(),
-        command: { type: "saveParty", party: { ...emptyDetails, name: "Contact", role: "both" } },
+      execute(snapshot, {
+        type: "unreconcileBank",
+        id: snapshot.reconciliations[0]!.id,
       });
       await backups.run(day);
       NodeAssert.deepEqual(NodeFS.readFileSync(first), bytes);
@@ -68,8 +100,12 @@ NodeTest.test(
     await NodeAssert.rejects(restore(first, target), { code: "EEXIST" });
     const restored = new Ledger(NodePath.join(target, "books.sqlite"));
     try {
-      NodeAssert.equal(restored.read(null).company?.name, "Example");
-      NodeAssert.equal(restored.read(null).parties.length, 0);
+      const recovered = restored.read(null);
+      NodeAssert.deepEqual(recovered, snapshot);
+      NodeAssert.equal(recovered.stockItems[0]!.sku, "CB-01");
+      const match = recovered.reconciliations[0]!;
+      const posting = recovered.postings.find((line) => line.id === match.postingId);
+      NodeAssert.equal(posting?.voucherId, recovered.vouchers[0]!.id);
     } finally {
       restored.close();
     }

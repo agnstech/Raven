@@ -1,5 +1,5 @@
 ﻿import { BrandingFields, Logo, PaymentBlock } from "./Branding.tsx";
-import { useState, useEffect, type CSSProperties, type ReactNode } from "react";
+import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -18,6 +18,7 @@ import {
   type Item,
   type Route,
 } from "./books.ts";
+import { decimal, rateText, stockBalances, stockQuantities } from "./inventory.ts";
 import "./billing.css";
 
 type ComposeRoute = Extract<Route, { page: "compose" }>;
@@ -262,22 +263,19 @@ function Paper({ doc, stamp }: { doc: Invoice; stamp?: string }) {
 function line(item?: Item, index = 0) {
   return {
     key: String(index),
+    itemId: item?.itemId ?? "",
     hsn: item?.hsn ?? "",
     unit: item?.unit ?? "",
     description: item?.description ?? "",
     quantity: String(item?.quantity ?? 1),
-    rate: item ? Math.floor(item.rate / 100) + "." + String(item.rate % 100).padStart(2, "0") : "",
+    rate: item ? rateText(item.rate) : "",
     tax: item?.taxBps ? String(item.taxBps / 100) : "",
   };
 }
 type Line = ReturnType<typeof line>;
-function decimal(value: string) {
-  if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value)) return NaN;
-  const [whole, fraction = ""] = value.split(".");
-  return Number(whole + fraction.padEnd(2, "0"));
-}
 function parse(row: Line): Item {
   return {
+    ...(row.itemId ? { itemId: row.itemId } : {}),
     hsn: row.hsn,
     unit: row.unit,
     description: row.description.trim(),
@@ -325,15 +323,37 @@ function Compose({
     [review, show] = useState(false);
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
     party = parties.find((x) => x.id === f.partyId);
+  const stock = useMemo(() => stockBalances(books), [books]);
+  function chooseStock(index: number, itemId: string) {
+    const selected = stock.get(itemId)?.item;
+    update({
+      items: f.items.map((row, i) => {
+        if (i !== index) return row;
+        if (!selected) return { ...row, itemId: "" };
+        return {
+          ...row,
+          itemId,
+          description: selected.name,
+          unit: selected.unit,
+          hsn: "",
+          rate: rateText(selected.rate),
+          tax: String(selected.taxBps / 100),
+        };
+      }),
+    });
+  }
   const convert = (row: Line) => parse(f.taxMode === "none" ? { ...row, tax: "" } : row);
   const input: DocumentInput = { ...f, kind: r.kind, items: f.items.map(convert) },
     amount = calculate(input.items);
+  const changes = review && amount ? stockQuantities(input.items) : undefined;
   function validate(issue: boolean) {
     if (!party) return "Select a " + role + " or add a contact.";
     if (!f.date || !f.dueDate || f.dueDate < f.date)
       return "Enter both dates. The due date must be on or after the document date.";
     for (const [i, item] of input.items.entries()) {
       const prefix = "Line " + (i + 1) + " — ";
+      if (item.itemId && stock.get(item.itemId)?.item.unit !== item.unit)
+        return prefix + "select the stock item again to use its current unit.";
       if (!item.description) return prefix + "enter a description.";
       if (!Number.isSafeInteger(item.quantity) || item.quantity < 1)
         return prefix + "enter a positive whole quantity.";
@@ -403,8 +423,23 @@ function Compose({
         <>
           <div className="bl-notice">
             <LockKeyhole size={16} />
-            Issuing posts this {noun} to the ledger and locks its details permanently. Check the
-            amounts and contact before issuing.
+            <div>
+              Issuing posts this {noun} to the ledger and locks its details permanently. Check the
+              amounts and contact before issuing.
+              {changes &&
+                Array.from(changes, ([id, qty]) => {
+                  const balance = stock.get(id);
+                  if (!balance) return null;
+                  const after = balance.onHand + (sale ? -qty : qty);
+                  return (
+                    <p key={id} className="mt-1 tabular-nums">
+                      <strong>{balance.item.sku}</strong> · {qty.toLocaleString("en-IN")}{" "}
+                      {balance.item.unit} {sale ? "out" : "in"} · {after.toLocaleString("en-IN")} on
+                      hand after issue
+                    </p>
+                  );
+                })}
+            </div>
           </div>
           <Paper
             doc={{
@@ -524,8 +559,35 @@ function Compose({
             <h2>Line items</h2>
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
+              const balance = stock.get(row.itemId);
               return (
                 <div key={row.key} className="bl-line">
+                  {(stock.size > 0 || row.itemId) && (
+                    <div className="bl-stock">
+                      <select
+                        aria-label={"Line " + (i + 1) + " stock item"}
+                        value={row.itemId}
+                        onChange={(e) => chooseStock(i, e.target.value)}
+                      >
+                        <option value="">Manual line · No stock movement</option>
+                        {row.itemId && !balance && (
+                          <option value={row.itemId} disabled>
+                            Item unavailable
+                          </option>
+                        )}
+                        {(books.stockItems ?? []).map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.sku} · {item.name}
+                          </option>
+                        ))}
+                      </select>
+                      {balance && (
+                        <small>
+                          On hand · {balance.onHand.toLocaleString("en-IN")} {balance.item.unit}
+                        </small>
+                      )}
+                    </div>
+                  )}
                   {(["description", "hsn", "quantity", "unit", "rate", "tax"] as const).map(
                     (key, j) => (
                       <label key={key}>
@@ -543,6 +605,7 @@ function Compose({
                                   : undefined
                           }
                           aria-label={"Line " + (i + 1) + " " + key}
+                          readOnly={key === "unit" && !!row.itemId}
                           disabled={key === "tax" && f.taxMode === "none"}
                           inputMode={
                             key === "quantity"
@@ -625,6 +688,8 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     open = d.status === "issued",
     balance = d.total - d.paid;
   const history = books.payments.filter((x) => x.invoiceId === d.id);
+  const quantities = stockQuantities(d.items);
+  const linked = (books.stockItems ?? []).filter((item) => quantities.has(item.id));
   const [error, fail] = useState("");
   const back = () => go(list(sale));
   async function reverse(id: string, amount: number) {
@@ -651,7 +716,11 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
       !window.confirm(
         draft
           ? "Delete this draft and any unsaved edits permanently?"
-          : "Void " + d.number + "? This reverses its ledger entries and cannot be undone.",
+          : "Void " +
+              d.number +
+              "? This reverses its ledger entries" +
+              (linked.length ? " and stock movements" : "") +
+              " and cannot be undone.",
       )
     )
       return;
@@ -752,6 +821,25 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
               <p>No payments recorded.</p>
             )}
           </div>
+          {linked.length > 0 && (
+            <div className="bl-box">
+              <h3>{open ? (sale ? "Stock out" : "Stock in") : "Linked items"}</h3>
+              {!open && <p>No stock movement</p>}
+              {linked.map((item) => (
+                <div className="bl-row bl-payment" key={item.id}>
+                  <button
+                    className="bl-link"
+                    onClick={() => go({ page: "inventory", id: item.id })}
+                  >
+                    {item.sku} <ArrowRight size={13} />
+                  </button>
+                  <strong>
+                    {quantities.get(item.id)?.toLocaleString("en-IN")} {item.unit}
+                  </strong>
+                </div>
+              ))}
+            </div>
+          )}
           {(draft || (open && !d.paid)) && (
             <Button
               variant="outline"

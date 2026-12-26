@@ -1,0 +1,439 @@
+import { useState, type FormEvent } from "react";
+import {
+  ArrowUpRight,
+  Download,
+  History,
+  LockKeyhole,
+  LockKeyholeOpen,
+  Search,
+} from "lucide-react";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Modal, labelClass, textBox } from "./Common";
+import { displayDate, today, type AuditEvent, type Route, type ScreenProps } from "./books";
+import "./accounts.css";
+import "./audit.css";
+
+const actions = new Map([
+  ["createCompany", "Company created"],
+  ["updateCompany", "Company updated"],
+  ["saveTemplate", "Invoice design saved"],
+  ["saveParty", "Contact saved"],
+  ["importParties", "Contacts imported"],
+  ["saveInvoice", "Document saved"],
+  ["voidInvoice", "Document voided"],
+  ["deleteDraft", "Draft deleted"],
+  ["pay", "Payment recorded"],
+  ["reversePayment", "Payment reversed"],
+  ["postVoucher", "Voucher posted"],
+  ["reverseVoucher", "Voucher reversed"],
+  ["saveStockItem", "Stock item saved"],
+  ["reconcileBank", "Bank entry reconciled"],
+  ["unreconcileBank", "Bank reconciliation removed"],
+  ["setPeriodLock", "Date lock changed"],
+]);
+
+function actionLabel(action: string) {
+  return actions.get(action) ?? action;
+}
+
+function recordLinks(books: ScreenProps["books"]) {
+  const invoices = new Map(books.invoices.map((item) => [item.id, item]));
+  const payments = new Map(books.payments.map((item) => [item.id, item.invoiceId]));
+  const contacts = new Map(books.parties.map((item) => [item.id, item.name]));
+  const stock = new Map(books.stockItems.map((item) => [item.id, item.name]));
+  const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
+  return ({ action, target: id }: AuditEvent): { route: Route; label: string } | undefined => {
+    switch (action) {
+      case "pay":
+      case "reversePayment":
+      case "saveInvoice":
+      case "voidInvoice": {
+        const payment = action === "pay" || action === "reversePayment";
+        const invoice = invoices.get(payment ? (payments.get(id) ?? "") : id);
+        if (invoice)
+          return { route: { page: "invoice", id: invoice.id }, label: invoice.number || "Draft" };
+        return payment ? { route: { page: "payments" }, label: "Payments" } : undefined;
+      }
+      case "saveParty": {
+        const name = contacts.get(id);
+        return name ? { route: { page: "party", id }, label: name } : undefined;
+      }
+      case "importParties":
+        return { route: { page: "contacts" }, label: "Contacts" };
+      case "postVoucher":
+      case "reverseVoucher":
+        return { route: { page: "vouchers", id }, label: vouchers.get(id) || "Voucher" };
+      case "saveStockItem":
+        return { route: { page: "inventory", id }, label: stock.get(id) || "Stock item" };
+      case "reconcileBank":
+      case "unreconcileBank":
+        return { route: { page: "banking" }, label: "Banking" };
+      case "saveTemplate":
+        return { route: { page: "template" }, label: "Invoice design" };
+      case "createCompany":
+      case "updateCompany":
+        return { route: { page: "settings" }, label: "Company" };
+    }
+  };
+}
+
+function csvCell(value: string) {
+  const safe = /^[\s\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value) ? "'" + value : value;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
+
+function exportHistory(events: AuditEvent[], company: string) {
+  const rows = [
+    ["Company", "Revision", "Recorded (UTC)", "Action", "Target ID", "Details"],
+    ...events.map((e) => [company, String(e.revision), e.created, e.action, e.target, e.detail]),
+  ];
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "audit-history-" + today() + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function LockDialog({ p, unlock, close }: { p: ScreenProps; unlock: boolean; close: () => void }) {
+  const current = p.books.company.lockedThrough || "";
+  const [through, setThrough] = useState(unlock ? "" : current);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const reopening = unlock || (!!through && through < current);
+  const title = unlock ? "Unlock all dates" : current ? "Change date lock" : "Set date lock";
+  const valid =
+    through !== current &&
+    (unlock || (!!through && through <= today())) &&
+    !!reason.trim() &&
+    reason.length <= 300;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (p.busy || !valid || !event.currentTarget.reportValidity()) return;
+    setError("");
+    try {
+      await p.save({ type: "setPeriodLock", through, reason: reason.trim() });
+      close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change the date lock. Try again.");
+    }
+  }
+
+  return (
+    <Modal title={title} close={close}>
+      <form className="grid gap-4" onSubmit={submit}>
+        <p className="text-muted-foreground">
+          <bdi className="font-medium text-foreground">{p.books.company.name}</bdi>
+          {current ? " is locked through " + displayDate(current) + "." : " has no date lock."}
+        </p>
+        {!unlock && (
+          <label className={labelClass}>
+            Lock through (inclusive)
+            <Input
+              nativeInput
+              type="date"
+              max={today()}
+              value={through}
+              required
+              disabled={p.busy}
+              onChange={(e) => setThrough(e.target.value)}
+            />
+            <span className="font-normal text-muted-foreground">
+              Block new postings, reversals and voids dated on or before this day.
+            </span>
+          </label>
+        )}
+        <label className={labelClass}>
+          <span className="flex justify-between">
+            Reason for change
+            <span className="font-normal text-muted-foreground">{reason.length}/300</span>
+          </span>
+          <textarea
+            className={textBox}
+            rows={3}
+            required
+            maxLength={300}
+            disabled={p.busy}
+            placeholder="This reason will appear in audit history."
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        {reopening && (
+          <label
+            key={through}
+            className="flex items-start gap-2 rounded-lg bg-quiet p-3 text-[13px]"
+          >
+            <input
+              type="checkbox"
+              className="mt-1 shrink-0 accent-[#e8541d]"
+              required
+              disabled={p.busy}
+            />
+            {unlock
+              ? "I confirm that all dates can be reopened for posting."
+              : "I confirm that dates after " +
+                displayDate(through) +
+                " can be reopened for posting."}
+          </label>
+        )}
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" disabled={p.busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant={reopening ? "destructive" : "default"}
+            disabled={p.busy || !valid}
+          >
+            {p.busy ? "Saving…" : title}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function DateLock(p: ScreenProps) {
+  const current = p.books.company.lockedThrough;
+  const [mode, setMode] = useState<"change" | "unlock">();
+  const Icon = current ? LockKeyhole : LockKeyholeOpen;
+  return (
+    <>
+      <div className="audit-lock">
+        <Icon size={19} />
+        <div>
+          <h2>{current ? "Locked through " + displayDate(current) : "All dates open"}</h2>
+          <p>
+            A date lock blocks new postings, reversals and voids on or before the chosen date.
+            Drafts, bank reconciliation and profile edits stay available.
+          </p>
+        </div>
+        <div className="ac-tools">
+          {current && (
+            <button className="ac-btn" disabled={p.busy} onClick={() => setMode("unlock")}>
+              Unlock
+            </button>
+          )}
+          <button className="ac-btn primary" disabled={p.busy} onClick={() => setMode("change")}>
+            {current ? "Change date lock" : "Set date lock"}
+          </button>
+        </div>
+      </div>
+      {mode && (
+        <LockDialog
+          p={p}
+          unlock={mode === "unlock"}
+          close={() => {
+            if (!p.busy) setMode(undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+const time = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
+const pageSize = 50;
+
+function EventTable({
+  events,
+  go,
+  lookup,
+}: {
+  events: AuditEvent[];
+  go: ScreenProps["go"];
+  lookup: ReturnType<typeof recordLinks>;
+}) {
+  const [limit, setLimit] = useState(pageSize);
+  return (
+    <>
+      <div className="ac-grid audit-grid" tabIndex={0}>
+        <table aria-label="Audit history">
+          <thead>
+            <tr>
+              <th scope="col">Recorded (local)</th>
+              <th scope="col">Action</th>
+              <th scope="col">Record and details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {events.slice(0, limit).map((event) => {
+              const date = new Date(event.created);
+              const link = lookup(event);
+              return (
+                <tr key={event.revision}>
+                  <td>
+                    <time dateTime={event.created}>
+                      {day.format(date)}
+                      <small>{time.format(date)}</small>
+                    </time>
+                  </td>
+                  <td>
+                    <span className="font-medium">{actionLabel(event.action)}</span>
+                    <small>Revision {event.revision}</small>
+                  </td>
+                  <td className="audit-detail">
+                    {link && (
+                      <button className="ac-link" onClick={() => go(link.route)}>
+                        <bdi>{link.label}</bdi>
+                        <ArrowUpRight size={14} />
+                      </button>
+                    )}
+                    {event.detail && <p dir="auto">{event.detail}</p>}
+                    {event.target && <small className="audit-id">{event.target}</small>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {events.length > limit && (
+        <div className="ac-row">
+          <small>
+            Showing {limit} of {events.length}
+          </small>
+          <button className="ac-btn" onClick={() => setLimit(limit + pageSize)}>
+            Show older events
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const initialFilters = { query: "", action: "", from: "", to: "" };
+
+function HistoryView(p: ScreenProps) {
+  const { company, audit } = p.books;
+  const lookup = recordLinks(p.books);
+  const [filters, setFilters] = useState(initialFilters);
+  const { query, action, from, to } = filters;
+  const search = query.trim().toLowerCase();
+  const invalid = !!(from && to && from > to);
+  const start = Date.parse(from + "T00:00:00");
+  const end = Date.parse(to + "T23:59:59.999");
+  const events = audit
+    .filter((event) => {
+      if (action && event.action !== action) return false;
+      if (from || to) {
+        const recorded = Date.parse(event.created);
+        if (recorded < start || recorded > end) return false;
+      }
+      return (
+        !search ||
+        [
+          event.revision,
+          event.action,
+          actionLabel(event.action),
+          event.target,
+          event.detail,
+          lookup(event)?.label,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(search)
+      );
+    })
+    .reverse();
+  const options = [...new Set(audit.map((event) => event.action))].sort((a, b) =>
+    actionLabel(a).localeCompare(actionLabel(b)),
+  );
+  return (
+    <section className="ac">
+      <header className="ac-row">
+        <h1>Audit history</h1>
+        <button
+          className="ac-btn"
+          disabled={!events.length || invalid}
+          onClick={() => exportHistory(events, company.name)}
+        >
+          <Download size={15} />
+          Export CSV
+        </button>
+      </header>
+      <DateLock {...p} />
+      <div className="ac-row">
+        <div className="ac-tools audit-filters">
+          <label className="ac-search">
+            <Search size={16} />
+            <input
+              type="search"
+              aria-label="Search audit history"
+              placeholder="Search audit history"
+              value={query}
+              onChange={(e) => setFilters({ ...filters, query: e.target.value })}
+            />
+          </label>
+          <select
+            aria-label="Filter by action"
+            value={action}
+            onChange={(e) => setFilters({ ...filters, action: e.target.value })}
+          >
+            <option value="">All actions</option>
+            {options.map((item) => (
+              <option value={item} key={item}>
+                {actionLabel(item)}
+              </option>
+            ))}
+          </select>
+          <label>
+            From
+            <input
+              type="date"
+              value={from}
+              max={to}
+              onChange={(e) => setFilters({ ...filters, from: e.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={to}
+              min={from}
+              onChange={(e) => setFilters({ ...filters, to: e.target.value })}
+            />
+          </label>
+          {(query || action || from || to) && (
+            <button className="ac-link" onClick={() => setFilters(initialFilters)}>
+              Clear filters
+            </button>
+          )}
+        </div>
+        <small role="status">
+          {events.length} {events.length === 1 ? "event" : "events"}
+        </small>
+      </div>
+      {invalid ? (
+        <p role="alert">End date must be on or after the start date.</p>
+      ) : events.length ? (
+        <EventTable key={JSON.stringify(filters)} events={events} go={p.go} lookup={lookup} />
+      ) : (
+        <div className="ac-empty">
+          <History size={24} />
+          <h2>{audit.length ? "No matching events" : "No activity yet"}</h2>
+          <p>
+            {audit.length
+              ? "Try another search or clear the filters."
+              : "Changes to this company will appear here."}
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function AuditPage(p: ScreenProps) {
+  return <HistoryView key={p.books.company.id} {...p} />;
+}

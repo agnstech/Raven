@@ -363,6 +363,7 @@
   margin-top: 2px;
 }
 .filters > div {
+  flex-wrap: wrap;
   border: 1px solid #242425;
   border-radius: 9px;
   padding: 3px;

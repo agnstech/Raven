@@ -1,0 +1,162 @@
+.ageing {
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.age-card {
+  border: 1px solid var(--line);
+  background: #171719;
+  border-radius: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.age-summary {
+  padding: 18px 20px;
+}
+.age-summary .ac-row > div:last-child,
+.age-invoice > div + div,
+.age-contacts button > span:last-of-type {
+  text-align: right;
+}
+.age-summary strong {
+  display: block;
+  font-size: clamp(21px, 2.5cqw, 30px);
+  letter-spacing: -0.04em;
+  font-weight: 610;
+}
+.ageing .age-late {
+  color: #ff9876;
+}
+.age-bar {
+  display: flex;
+  height: 9px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #2b2b2e;
+  margin: 16px 0 18px;
+}
+.age-bar i + i {
+  box-shadow: inset 2px 0 #171719;
+}
+.age-summary dl {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 15px;
+}
+.age-split {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 0 16px 16px;
+}
+.age-split b {
+  color: var(--ink);
+  font-weight: 550;
+}
+.age-split span,
+.age-summary dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.age-split i,
+.age-summary dt i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.age-summary dd {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 570;
+  letter-spacing: -0.025em;
+}
+.age-layout {
+  display: grid;
+  grid-template-columns: minmax(310px, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+.age-card header {
+  padding: 16px;
+}
+.age-contacts > div {
+  max-height: 56vh;
+  overflow: auto;
+  border-radius: 0 0 14px 14px;
+}
+.age-contacts button,
+.age-invoice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) fit-content(46%) auto;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 14px 16px;
+  gap: 10px;
+  font-size: 13px;
+  text-align: left;
+  font-weight: 540;
+  width: 100%;
+}
+.age-contacts button:hover {
+  background: #212123;
+}
+.age-contacts button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 #eb5926;
+  background: #2a201c;
+  color: #ffb394;
+}
+.age-contacts button:focus-visible {
+  outline-offset: -2px;
+}
+.age-contacts button small,
+.age-detail small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.age-invoice {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 18px;
+}
+.age-invoice b {
+  font-size: 14px;
+  font-weight: 600;
+}
+@container (max-width: 780px) {
+  .age-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .age-contacts > div {
+    max-height: 215px;
+  }
+  .age-contacts button svg {
+    transform: rotate(90deg);
+  }
+}
+@container (max-width: 600px) {
+  .age-summary {
+    padding: 14px;
+  }
+  .age-summary dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .age-summary dd {
+    font-size: 14px;
+  }
+}
+@container (max-width: 440px) {
+  .age-summary dl,
+  .age-invoice {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .age-invoice > button {
+    grid-column: 1/-1;
+  }
+  .age-contacts button {
+    padding-inline: 10px;
+    gap: 7px;
+  }
+}

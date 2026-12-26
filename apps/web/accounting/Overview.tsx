@@ -205,9 +205,28 @@ export function DocumentList(p: ScreenProps) {
   );
 }
 
+// Sum the cash and bank sides of each event together. Transfers net to zero.
+// Reversed vouchers and payments have already been offset in the ledger.
 export function cashData(books: Books) {
-  const byId = new Map(books.invoices.map((d) => [d.id, d]));
-  return books.payments
-    .filter((x) => !x.reversed)
-    .map((p) => ({ ...p, sale: byId.get(p.invoiceId)?.kind === "sale" }));
+  const flows = books.payments.filter((x) => !x.reversed);
+  const sales = new Set(books.invoices.filter((x) => x.kind === "sale").map((x) => x.id));
+  let receipts = 0n,
+    payments = 0n;
+  for (const p of flows) {
+    if (sales.has(p.invoiceId)) receipts += BigInt(p.amount);
+    else payments += BigInt(p.amount);
+  }
+  for (const v of books.vouchers) {
+    if (v.reversed || v.kind === "opening") continue;
+    const net = v.lines.reduce(
+      (sum, line) =>
+        line.account === "Cash" || line.account === "Bank"
+          ? sum + BigInt(line.debit) - BigInt(line.credit)
+          : sum,
+      0n,
+    );
+    if (net > 0n) receipts += net;
+    else payments -= net;
+  }
+  return { receipts, payments };
 }

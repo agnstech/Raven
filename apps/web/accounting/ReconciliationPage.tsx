@@ -1,0 +1,427 @@
+import { useMemo, useRef, useState } from "react";
+import { Check, FileSpreadsheet, Undo2, Upload } from "lucide-react";
+import { displayDate, money, type Posting, type ScreenProps } from "./books";
+import {
+  maxStatementBytes,
+  parseStatement,
+  reviewStatement,
+  statementKey,
+  type BankMatch,
+  type Reconciliation,
+  type ReconciliationCommand,
+  type StatementRow,
+} from "./reconciliation";
+import "./accounts.css";
+import "./reconciliation.css";
+
+const pageSize = 50;
+const tabs = ["Statement", "Unmatched in books", "Matched"] as const;
+type Tab = (typeof tabs)[number];
+
+export function ReconciliationPage(p: ScreenProps) {
+  return <Workspace key={p.books.company.id} {...p} />;
+}
+
+function Workspace({ books, save, busy }: ScreenProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [statement, setStatement] = useState<{ name: string; rows: StatementRow[] }>();
+  const [tab, setTab] = useState<Tab>("Statement");
+  const [page, setPage] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [hideMatched, setHideMatched] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selection, setSelection] = useState<{ key: string; id: string }>();
+  const disabled = busy || reading;
+  const { open, preview } = useMemo(
+    () => reviewStatement(books, statement?.rows ?? []),
+    [books, statement],
+  );
+  const { byId, label } = useMemo(() => {
+    const references = new Map(books.payments.map((p) => [p.id, p.reference]));
+    for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
+    const parties = new Map(books.parties.map((p) => [p.id, p.name]));
+    return {
+      byId: new Map(books.postings.map((p) => [p.id, p])),
+      label: (p: Posting) =>
+        [p.memo, parties.get(p.partyId), references.get(p.voucherId ?? p.groupId)]
+          .filter(Boolean)
+          .join(" · "),
+    };
+  }, [books]);
+  const matched = books.reconciliations;
+  const counts = {
+    Statement: preview.length,
+    "Unmatched in books": open.length,
+    Matched: matched.length,
+  };
+  const pending = preview.filter((r) => !r.match);
+  const shown = hideMatched ? pending : preview;
+  const length = tab === "Statement" ? shown.length : counts[tab];
+  const start = Math.min(page, Math.max(0, Math.ceil(length / pageSize) - 1)) * pageSize;
+  const end = Math.min(start + pageSize, length);
+  const visible = shown.slice(start, end);
+  const suggestions: BankMatch[] = visible.flatMap(({ row, suggestion }) =>
+    suggestion ? [{ ...row, postingId: suggestion.id }] : [],
+  );
+
+  function switchTab(next: Tab) {
+    setTab(next);
+    setPage(0);
+    setSelection(undefined);
+    setNotice("");
+  }
+
+  async function read(file: File) {
+    setReading(true);
+    setError("");
+    setNotice("");
+    try {
+      if (file.size > maxStatementBytes)
+        throw new Error("Split the statement into CSVs of 2 MB or less.");
+      const buffer = await file.arrayBuffer();
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+      } catch {
+        throw new Error("Save your statement as UTF-8 CSV and try again.");
+      }
+      const rows = parseStatement(text);
+      setHideMatched(false);
+      setStatement({ name: file.name, rows });
+      switchTab("Statement");
+    } catch (e) {
+      setError(
+        file.name + " · " + (e instanceof Error ? e.message : "Could not read this statement."),
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function commit(command: ReconciliationCommand) {
+    setError("");
+    setNotice("");
+    try {
+      await save(command);
+      setSelection(undefined);
+      setNotice(
+        command.type === "unreconcileBank"
+          ? "Match removed."
+          : command.matches.length === 1
+            ? "Match saved."
+            : command.matches.length + " matches saved.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save. Try again.");
+    }
+  }
+  function undo(match: Reconciliation) {
+    return (
+      <button
+        className="ac-link"
+        disabled={disabled}
+        onClick={() => void commit({ type: "unreconcileBank", id: match.id })}
+      >
+        <Undo2 size={14} /> Undo match
+      </button>
+    );
+  }
+  function amount(value: number) {
+    return (
+      <td className="ac-num">
+        <span className={value > 0 ? "re-in" : "re-out"}>
+          {value > 0 ? "+" : ""}
+          {money(value)}
+        </span>
+      </td>
+    );
+  }
+  function detail(row: StatementRow) {
+    return (
+      <td className="ac-memo">
+        {row.description}
+        {row.reference && <small>{row.reference}</small>}
+      </td>
+    );
+  }
+  function entry(posting: Posting | undefined) {
+    return posting ? (
+      <>
+        {label(posting)}
+        <small>
+          Bank {posting.debit ? "Dr" : "Cr"} · {posting.id.slice(0, 8)}
+        </small>
+      </>
+    ) : (
+      "Entry unavailable"
+    );
+  }
+
+  return (
+    <section className="ac re-bank">
+      <header className="ac-row">
+        <h1>Bank reconciliation</h1>
+        <div className="ac-tools">
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".csv,text/csv"
+            hidden
+            aria-label="Bank statement CSV"
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = "";
+              if (file) void read(file);
+            }}
+          />
+          {statement && (
+            <button
+              className="ac-btn"
+              disabled={disabled}
+              onClick={() => {
+                setStatement(undefined);
+                setError("");
+                switchTab("Statement");
+              }}
+            >
+              Clear preview
+            </button>
+          )}
+          <button
+            className="ac-btn primary"
+            disabled={disabled}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Upload size={15} />
+            {reading ? "Reading…" : statement ? "Replace CSV" : "Import CSV"}
+          </button>
+        </div>
+      </header>
+      <div className="ac-row">
+        <div className="ac-tabs">
+          {tabs.map((t) => (
+            <button key={t} aria-pressed={tab === t} onClick={() => switchTab(t)}>
+              {t} · {counts[t]}
+            </button>
+          ))}
+        </div>
+        <small role="status">{notice}</small>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {tab === "Statement" && !statement && (
+        <div className="ac-empty">
+          <FileSpreadsheet />
+          <h2>Compare a statement with your Bank ledger</h2>
+          <p>
+            Import a CSV to preview transactions locally. Only confirmed matches are saved for{" "}
+            <bdi>{books.company.name}</bdi>. Matching never creates or changes ledger entries.
+          </p>
+          <div className="re-format">
+            <code>
+              Date,Description,Debit,Credit,Reference
+              <br />
+              2026-04-18,UPI receipt,,1250.50,UTR001
+              <br />
+              2026-04-19,Bank fee,25.00,,FEE002
+            </code>
+            <p>
+              Use YYYY-MM-DD or DD/MM/YYYY. Enter rupees in Debit for money out or Credit for money
+              in. A signed Amount column also works, with negative values for money out. Reference
+              is optional.
+            </p>
+            <div className="ac-row">
+              <small>UTF-8 CSV · Up to 2 MB and 5,000 rows</small>
+              <a
+                className="ac-link"
+                href="data:text/csv;charset=utf-8,Date%2CDescription%2CDebit%2CCredit%2CReference%0D%0A"
+                download="bank-statement.csv"
+              >
+                Download template
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+      {tab === "Statement" && statement && (
+        <div className="ac-row">
+          <div className="re-summary">
+            <h2>
+              <bdi>{statement.name}</bdi> ·{" "}
+              {pending.length ? pending.length + " unmatched" : "All matched"}
+            </h2>
+            <small>
+              Suggestions require the same date, amount and direction. Check each entry before
+              confirming. Only confirmed matches are saved.
+            </small>
+          </div>
+          {preview.length > pending.length && (
+            <button
+              className="ac-link"
+              onClick={() => {
+                setHideMatched(!hideMatched);
+                setPage(0);
+                setSelection(undefined);
+              }}
+            >
+              {hideMatched ? "Show all rows" : "Hide matched"}
+            </button>
+          )}
+          {!!suggestions.length && (
+            <button
+              disabled={disabled}
+              className="ac-btn primary"
+              onClick={() => void commit({ type: "reconcileBank", matches: suggestions })}
+            >
+              <Check size={15} /> Confirm {suggestions.length}{" "}
+              {suggestions.length === 1 ? "suggestion" : "suggestions"}
+              {length > pageSize ? " on page" : ""}
+            </button>
+          )}
+        </div>
+      )}
+      {tab !== "Statement" && (
+        <small>
+          {tab === "Matched"
+            ? "Undo a match to reopen the Bank entry. You can import the statement again at any time."
+            : "All unmatched Bank entries, including reversals. A statement credit corresponds to a Bank debit in your books."}
+        </small>
+      )}
+      {!length && tab !== "Statement" && (
+        <div className="ac-empty">
+          <FileSpreadsheet />
+          <h2>{tab === "Matched" ? "No saved matches yet" : "No unmatched Bank entries"}</h2>
+        </div>
+      )}
+      {!!length && (
+        <div className="ac-grid" tabIndex={0}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                {tab !== "Unmatched in books" && <th scope="col">Statement</th>}
+                <th scope="col" className="ac-num">
+                  Money in / out
+                </th>
+                <th scope="col">Bank entry</th>
+                {tab !== "Unmatched in books" && <th scope="col">Review</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {tab === "Statement" &&
+                visible.map(({ row, match, candidates, suggestion }) => {
+                  const key = statementKey(row);
+                  const selecting = selection?.key === key;
+                  const choice =
+                    suggestion ??
+                    (selecting ? candidates.find((p) => p.id === selection.id) : undefined);
+                  return (
+                    <tr key={key}>
+                      <td>{displayDate(row.date)}</td>
+                      {detail(row)}
+                      {amount(row.amount)}
+                      <td className="ac-memo">
+                        {match ? (
+                          entry(byId.get(match.postingId))
+                        ) : suggestion ? (
+                          entry(suggestion)
+                        ) : !candidates.length ? (
+                          <small>No open entry for this date and amount</small>
+                        ) : selecting ? (
+                          <select
+                            aria-label={"Bank entry for " + row.description}
+                            value={choice?.id ?? ""}
+                            onChange={(e) => setSelection({ key, id: e.target.value })}
+                          >
+                            <option value="">Choose an entry</option>
+                            {candidates.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {label(p)} · {p.id.slice(0, 8)}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button className="ac-link" onClick={() => setSelection({ key, id: "" })}>
+                            Choose entry ({candidates.length})
+                          </button>
+                        )}
+                      </td>
+                      <td>
+                        {match ? (
+                          <span className="ac-tag Received">Matched</span>
+                        ) : choice ? (
+                          <button
+                            className="ac-btn"
+                            disabled={disabled}
+                            onClick={() =>
+                              void commit({
+                                type: "reconcileBank",
+                                matches: [{ ...row, postingId: choice.id }],
+                              })
+                            }
+                          >
+                            Confirm match
+                          </button>
+                        ) : (
+                          <span className="ac-tag">
+                            {candidates.length ? "Review" : "Unmatched"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              {tab === "Unmatched in books" &&
+                open
+                  .slice(length - end, length - start)
+                  .reverse()
+                  .map((p) => (
+                    <tr key={p.id}>
+                      <td>{displayDate(p.date)}</td>
+                      {amount(p.debit - p.credit)}
+                      <td className="ac-memo">{entry(p)}</td>
+                    </tr>
+                  ))}
+              {tab === "Matched" &&
+                matched
+                  .slice(length - end, length - start)
+                  .reverse()
+                  .map((r) => (
+                    <tr key={r.id}>
+                      <td>{displayDate(r.date)}</td>
+                      {detail(r)}
+                      {amount(r.amount)}
+                      <td className="ac-memo">{entry(byId.get(r.postingId))}</td>
+                      <td>{undo(r)}</td>
+                    </tr>
+                  ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {length > pageSize && (
+        <div className="ac-row">
+          <small>
+            {start + 1}–{end} of {length}
+          </small>
+          <div className="ac-tools">
+            <button
+              className="ac-btn"
+              disabled={!start}
+              onClick={() => setPage(start / pageSize - 1)}
+            >
+              Previous
+            </button>
+            <button
+              className="ac-btn"
+              disabled={end === length}
+              onClick={() => setPage(start / pageSize + 1)}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

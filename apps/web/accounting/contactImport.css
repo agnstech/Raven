@@ -1,0 +1,96 @@
+.contact-import {
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.contact-import > button {
+  align-self: flex-start;
+}
+.contact-import p,
+.contact-import label {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.contact-import strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.contact-import header p,
+.ci-source p {
+  margin-top: 4px;
+}
+.ci-source,
+.ci-guide,
+.ci-map,
+.ci-done {
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+}
+.ci-source .ac-tools {
+  flex: 1 1 210px;
+  flex-wrap: nowrap;
+  gap: 14px;
+}
+.ci-source .ac-tools > svg {
+  color: var(--violet);
+}
+.ci-guide,
+.ci-map {
+  display: grid;
+  gap: 12px;
+}
+.ci-guide code {
+  font-size: 13px;
+  color: var(--violet);
+  background: #101011;
+  border-radius: 7px;
+  padding: 10px 12px;
+}
+.ci-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px;
+}
+.ci-fields label {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.ci-fields select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.contact-import .ac-grid {
+  max-height: min(48dvh, 520px);
+}
+.contact-import .ac-grid th {
+  position: sticky;
+  top: 0;
+}
+.contact-import .ac-grid :is(th, td) {
+  padding: 10px 12px;
+}
+.contact-import .ac-grid td:first-child {
+  color: var(--dim);
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.contact-import .ac-grid td:nth-child(3),
+.contact-import .ac-grid td:last-child {
+  min-width: 160px;
+  white-space: pre-line;
+}
+.ci-issue {
+  display: block;
+  min-width: 160px;
+  color: #ff958a;
+}
+.ci-ready,
+.ci-done {
+  color: #75d8a4;
+}
+.contact-import footer p {
+  flex: 1 1 260px;
+}

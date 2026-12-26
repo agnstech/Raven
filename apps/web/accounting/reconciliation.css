@@ -1,0 +1,118 @@
+.re-bank {
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.re-bank .ac-empty {
+  padding-block: clamp(22px, 4cqw, 52px);
+}
+.re-bank .ac-empty p {
+  max-width: 530px;
+  line-height: 1.55;
+}
+.re-format {
+  width: min(100%, 530px);
+  margin-top: 14px;
+  text-align: left;
+  font-size: 13px;
+}
+.re-format code {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px 16px;
+  background: #101011;
+  line-height: 1.8;
+  font-size: 12px;
+}
+.re-format p {
+  margin: 12px 0 16px;
+}
+.re-format .ac-row {
+  gap: 8px;
+}
+.re-bank .re-format p {
+  text-wrap: pretty;
+}
+.re-summary {
+  flex: 1 1 350px;
+  min-width: 0;
+}
+.re-bank .ac-row > .ac-link {
+  align-self: center;
+  font-size: 13px;
+}
+.re-bank small {
+  display: block;
+  line-height: 1.5;
+}
+.re-bank .ac-grid td {
+  padding-block: 11px;
+}
+.re-bank td small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.re-bank td select {
+  width: clamp(155px, 22cqw, 270px);
+}
+.re-bank td .ac-link {
+  white-space: nowrap;
+}
+.re-in {
+  color: #6ee5b0;
+}
+.re-out {
+  color: #ffbe76;
+}
+@container (max-width: 660px) {
+  .re-bank .ac-grid :is(table, tbody) {
+    display: block;
+  }
+  .re-bank .ac-grid thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .re-bank .ac-grid tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 14px;
+    gap: 8px;
+  }
+  .re-bank .ac-grid tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .re-bank .ac-grid td {
+    max-width: none;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    grid-column: 1 / -1;
+  }
+  .re-bank .ac-grid td:first-child {
+    grid-column: 1;
+    color: var(--dim);
+  }
+  .re-bank .ac-grid td.ac-num {
+    grid-area: 1 / 2;
+    font-size: 14px;
+  }
+  .re-bank .ac-grid td.ac-num + td {
+    border-left: 2px solid var(--line);
+    padding-left: 10px;
+  }
+  .re-bank td select {
+    width: 100%;
+  }
+}
+@container (max-width: 470px) {
+  .re-bank .ac-tabs {
+    width: 100%;
+  }
+  .re-bank .ac-tabs button {
+    flex: 1 1 auto;
+    font-size: 12px;
+  }
+}

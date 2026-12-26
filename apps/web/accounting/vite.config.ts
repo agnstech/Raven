@@ -8,7 +8,7 @@ export default defineConfig({
   publicDir: false,
   resolve: { alias: { "~": NodeURL.fileURLToPath(new URL("../src", import.meta.url)) } },
   plugins: [react(), ...tailwindPlugins(false)],
-  build: { outDir: "../dist/accounting", emptyOutDir: true },
+  build: { outDir: "../dist/accounting", emptyOutDir: true, license: true },
   server: {
     host: "127.0.0.1",
     proxy: {

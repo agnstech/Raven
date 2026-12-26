@@ -13,6 +13,7 @@ import {
   Check,
   UserRoundPlus,
   Palette,
+  ScrollText,
 } from "lucide-react";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
 import { outstanding, sumOpen } from "./Overview";
@@ -145,7 +146,7 @@ function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
   const next = docs
     .filter((d) => outstanding(d))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
-  if (!p.books.invoices.length)
+  if (!p.books.invoices.length && !p.books.vouchers.length && !p.books.stockItems.length)
     return (
       <section className="surface balances">
         <h2>Get started</h2>
@@ -216,17 +217,22 @@ function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
 function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () => void }) {
   const [filter, choose] = useState("All"),
     [all, show] = useState(false);
-  const rows = [...p.books.invoices]
+  const order = new Map(p.books.audit.map((e) => [e.target, e.revision]));
+  const rows = [...p.books.invoices, ...p.books.vouchers]
     .reverse()
     .filter((d) =>
-      month
-        ? d.kind === "sale" && d.status === "issued" && d.date.startsWith(month)
-        : filter === "All" ||
-          (filter === "Sales" && d.kind === "sale") ||
-          (filter === "Purchases" && d.kind === "purchase") ||
-          (filter === "Overdue" && status(d) === "Overdue"),
+      "lines" in d
+        ? !month && (filter === "All" || filter === "Vouchers")
+        : month
+          ? d.kind === "sale" && d.status === "issued" && d.date.startsWith(month)
+          : filter === "All" ||
+            (filter === "Sales" && d.kind === "sale") ||
+            (filter === "Purchases" && d.kind === "purchase") ||
+            (filter === "Overdue" && status(d) === "Overdue"),
     )
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort(
+      (a, b) => b.date.localeCompare(a.date) || (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0),
+    );
   return (
     <section className="surface transactions" id="recent-docs">
       <header>
@@ -240,14 +246,14 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
                 })
               : "Recent transactions"}
           </h2>
-          <p>{month ? "Issued invoices in this month" : "Sales invoices and purchase bills"}</p>
+          <p>{month ? "Issued invoices in this month" : "Invoices, bills and vouchers"}</p>
         </div>
         <div className="filters">
           {month ? (
             <button onClick={clear}>Clear month</button>
           ) : (
             <div>
-              {["All", "Sales", "Purchases", "Overdue"].map((k) => (
+              {["All", "Sales", "Purchases", "Vouchers", "Overdue"].map((k) => (
                 <button
                   key={k}
                   aria-pressed={k === filter}
@@ -267,34 +273,64 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
         </div>
       </header>
       <div className="tx-row tx-head">
-        {["Document", "Contact", "Amount", "Type", "Due date", "Status", "Date"].map((k) => (
-          <span key={k}>{k}</span>
-        ))}
+        {["Document", "Contact or memo", "Amount", "Type", "Due date", "Status", "Date"].map(
+          (k) => (
+            <span key={k}>{k}</span>
+          ),
+        )}
       </div>
-      {rows.slice(0, all ? undefined : 7).map((d) => (
-        <button key={d.id} className="tx-row" onClick={() => p.go({ page: "invoice", id: d.id })}>
-          <span>{d.number || "Draft"}</span>
-          <span>
-            <Initial name={d.party.name} />
-            <b>{d.party.name}</b>
-          </span>
-          <span>{money(d.total)}</span>
-          <span>
-            {d.kind === "sale" ? <FileText size={13} /> : <ReceiptText size={13} />}
-            {d.kind === "sale" ? "Sale" : "Purchase"}
-          </span>
-          <span>{displayDate(d.dueDate)}</span>
-          <span>
-            <Badge doc={d} />
-          </span>
-          <span>{displayDate(d.date)}</span>
-        </button>
-      ))}
+      {rows.slice(0, all ? undefined : 7).map((d) =>
+        "lines" in d ? (
+          <button
+            key={d.id}
+            className="tx-row"
+            onClick={() => p.go({ page: "vouchers", id: d.id })}
+          >
+            <span>
+              <b>{d.reference || "Voucher"}</b>
+            </span>
+            <span>
+              <Initial name={d.memo} />
+              <b>{d.memo}</b>
+            </span>
+            <span>{money(d.lines.reduce((sum, l) => sum + l.debit, 0))}</span>
+            <span className="capitalize">
+              <ScrollText size={13} />
+              {d.kind}
+            </span>
+            <span>—</span>
+            <span>
+              <span className={d.reversed ? "text-muted-foreground" : "text-gain"}>
+                {d.reversed ? "Reversed" : "Posted"}
+              </span>
+            </span>
+            <span>{displayDate(d.date)}</span>
+          </button>
+        ) : (
+          <button key={d.id} className="tx-row" onClick={() => p.go({ page: "invoice", id: d.id })}>
+            <span>{d.number || "Draft"}</span>
+            <span>
+              <Initial name={d.party.name} />
+              <b>{d.party.name}</b>
+            </span>
+            <span>{money(d.total)}</span>
+            <span>
+              {d.kind === "sale" ? <FileText size={13} /> : <ReceiptText size={13} />}
+              {d.kind === "sale" ? "Sale" : "Purchase"}
+            </span>
+            <span>{displayDate(d.dueDate)}</span>
+            <span>
+              <Badge doc={d} />
+            </span>
+            <span>{displayDate(d.date)}</span>
+          </button>
+        ),
+      )}
       {!rows.length && (
         <p className="empty-list">
-          {p.books.invoices.length
+          {p.books.invoices.length || p.books.vouchers.length
             ? "No matching transactions."
-            : "Your invoices and bills will appear here."}
+            : "Your invoices, bills and vouchers will appear here."}
         </p>
       )}
     </section>

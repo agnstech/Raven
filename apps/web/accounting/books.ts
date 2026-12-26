@@ -1,3 +1,7 @@
+import type { Voucher, VoucherAccount, VoucherCommand } from "./vouchers.ts";
+import type { StockItem, InventoryCommand } from "./inventory.ts";
+import type { Reconciliation, ReconciliationCommand } from "./reconciliation.ts";
+
 // Browser and local server wire contract. All amounts are integer paise (INR).
 export interface Template {
   logo?: string; // PNG/JPEG data URI for edits, or a logo key in stored invoices
@@ -21,6 +25,7 @@ export interface Details {
 export interface Company extends Details {
   id: string;
   prefix: string;
+  lockedThrough?: string;
   template: Template;
 }
 export interface Party extends Details {
@@ -28,6 +33,7 @@ export interface Party extends Details {
   role: "customer" | "supplier" | "both";
 }
 export interface Item {
+  itemId?: string;
   hsn?: string;
   unit?: string;
   description: string;
@@ -70,7 +76,8 @@ export interface Payment {
 }
 export interface Posting {
   id: string; // unique line
-  groupId: string; // journal event
+  groupId: string;
+  voucherId?: string; // journal event
   invoiceId: string;
   partyId: string;
   date: string;
@@ -82,12 +89,22 @@ export interface Posting {
     | "Purchases"
     | "Input tax"
     | "Output tax"
-    | "Cash"
-    | "Bank";
+    | VoucherAccount;
   debit: number;
   credit: number;
 }
+export interface AuditEvent {
+  revision: number;
+  created: string;
+  action: string;
+  target: string;
+  detail: string;
+}
 export interface Books {
+  audit: AuditEvent[];
+  stockItems: StockItem[];
+  vouchers: Voucher[];
+  reconciliations: Reconciliation[];
   // Frozen logos are indexed once per company, even across many invoices.
   logos?: Record<string, string>;
   companies: { id: string; name: string }[];
@@ -99,6 +116,11 @@ export interface Books {
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | VoucherCommand
+  | InventoryCommand
+  | ReconciliationCommand
+  | { type: "setPeriodLock"; through: string; reason: string }
+  | { type: "importParties"; parties: Omit<Party, "id">[] }
   | { type: "createCompany"; details: Details; prefix: string }
   | { type: "updateCompany"; details: Details; prefix: string }
   | { type: "saveTemplate"; template: Template }
@@ -167,6 +189,8 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | { page: "banking" | "ageing" | "audit" | "import" }
+  | { page: "vouchers" | "inventory"; id?: string; create?: boolean }
   | {
       page: "home" | "contacts" | "ledger" | "reports" | "settings" | "template";
     }

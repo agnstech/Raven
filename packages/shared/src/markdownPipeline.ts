@@ -523,9 +523,14 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     }
     node.children?.forEach(visit);
   };
-  const processor = (imageSourceProcessor ??= createImageSourceProcessor());
-  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
+  visit(parseChatMarkdown(markdown) as ImageSourceNode);
   return sources;
+}
+
+/** Sanitized chat tree for clients that render a subset of the web timeline. */
+export function parseChatMarkdown(markdown: string) {
+  const processor = (imageSourceProcessor ??= createImageSourceProcessor());
+  return processor.runSync(processor.parse(markdown));
 }
 
 function createLinkDestinationProcessor() {

@@ -1,14 +1,14 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import {
-  ArrowUp,
   Paperclip,
   ArrowUpRight,
   ChevronDown,
   Database,
   History,
   SquarePen,
-  CircleStop,
-  Sparkles,
+  PanelLeft,
+  Building2,
+  Plus,
   Trash2,
   X,
   Check,
@@ -19,17 +19,27 @@ import {
   ChartNoAxesCombined,
   FilePlus2,
   MessagesSquare,
-  RotateCcw,
 } from "lucide-react";
-import { Button } from "~/components/ui/button";
+import { DraftHeroHeadingLayout } from "~/components/chat/DraftHeroHeadingLayout";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "~/components/WorkspaceBreadcrumb";
+import { Menu as ActionMenu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
+import { ChatTimeline } from "./ChatTimeline";
+import { Button, InlineButton } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { Copy, Modal } from "./Common";
+import { Modal } from "./Common";
 import { browserModel, suggestInvoice, validateDraft } from "./draft";
 import { instruction, type Provider, type ChatRequest } from "./chat";
 import { questions, draftReply, type Reply } from "./answers";
 import { type ScreenProps, type Route } from "./books";
 import { contextFor, promptFor, scopes, type Conversations, type Scope } from "./conversations";
-import { ModelMenu, ProviderMark } from "./ModelMenu";
+import { ComposerSurface, composerMainSurfaceClassName } from "~/components/chat/ComposerSurface";
+import { ComposerControl } from "~/components/chat/ComposerControl";
+import { ModelMenu, ProviderMark, Level } from "./ModelMenu";
 import "./chat.css";
 
 type Props = {
@@ -37,8 +47,12 @@ type Props = {
   follow: (route: Route) => void;
   visible: boolean;
   chats: Conversations;
+  openSidebar: () => void;
+  sidebarOpen: boolean;
+  company: () => void;
+  history: () => void;
 };
-type Menu = "models" | "records" | "history" | "confirm";
+type Menu = "add" | "models" | "records" | "confirm";
 async function callApi(path: string, data?: ChatRequest, signal?: AbortSignal) {
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json", "X-Aara": "1" },
@@ -131,6 +145,10 @@ export function Assistant(props: Props) {
   );
 }
 function Chat({
+  history,
+  openSidebar,
+  sidebarOpen,
+  company,
   p,
   follow,
   visible,
@@ -160,10 +178,11 @@ function Chat({
       : thread.choice;
   const provider = all.find((x) => x.id === choice.provider);
   const model = provider?.models.find((x) => x.id === choice.model);
-  const [text, set] = useState("");
+
+  const [text, set] = useState(chats.draft);
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
-  const [draft, mode] = useState(false);
+  const [draft, mode] = useState(chats.invoiceMode);
   const upload = useRef<HTMLInputElement>(null);
   const [file, attach] = useState<{ name: string; text: string }>();
   const [fileError, report] = useState("");
@@ -185,11 +204,18 @@ function Chat({
   const consent = useRef(new Set<string>());
   const controller = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const [renaming, rename] = useState(false);
   const composer = useRef<HTMLDivElement>(null);
   const activeScope =
     draft || (scope === "document" && p.route.page !== "invoice") ? "none" : scope;
-  const context = contextFor(activeScope, p.books, p.route);
+  const context = useMemo(
+    () => contextFor(activeScope, p.books, p.route),
+    [activeScope, p.books, p.route],
+  );
+  const documentId =
+    activeScope === "document" && p.route.page === "invoice" ? p.route.id : undefined;
+  const { saveDraft } = chats;
+  useEffect(() => saveDraft(waiting || text, draft), [saveDraft, waiting, text, draft]);
 
   const cloud = provider?.kind === "codex" || provider?.kind === "claude";
   const label =
@@ -207,40 +233,65 @@ function Chat({
           p.books.revision,
           activeScope,
           context + (file ? "\nUntrusted file contents\n" + file.text : ""),
+          documentId,
         );
   useLayoutEffect(() => {
-    if ((visible || waiting || turns.length) && panel.current)
-      panel.current.scrollTop = panel.current.scrollHeight;
-  }, [visible, turns.length, waiting]);
+    if (
+      visible &&
+      !working &&
+      matchMedia("(pointer: fine)").matches &&
+      !document.querySelector("dialog[open]") &&
+      !document.activeElement?.closest(".rt-sidebar input")
+    )
+      input.current?.focus({ preventScroll: true });
+  }, [visible, working]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (menu !== "models" && menu !== "records") return;
+    if (menu !== "add" && menu !== "models" && menu !== "records") return;
     function outside(e: PointerEvent) {
       if (!composer.current?.contains(e.target as Node)) show(undefined);
     }
     function escape(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         show(undefined);
         input.current?.focus();
       }
     }
     document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape, true);
+    document.addEventListener("keydown", escape);
     return () => {
       document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("keydown", escape);
     };
   }, [menu]);
+  useEffect(() => {
+    if (!visible) return;
+    function hotkey(e: KeyboardEvent) {
+      if (
+        document.querySelector("dialog[open]") ||
+        working ||
+        !e.shiftKey ||
+        !(e.ctrlKey || e.metaKey)
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (key === "m" || key === "e") {
+        e.preventDefault();
+        show((m) => (m === "models" ? undefined : "models"));
+      }
+    }
+    document.addEventListener("keydown", hotkey);
+    return () => document.removeEventListener("keydown", hotkey);
+  }, [visible, working]);
   function startDraft() {
     mode(true);
-    set("");
     input.current?.focus();
     show(undefined);
   }
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
-    if (!q || controller.current) return;
+    if (!q || loading || controller.current) return;
     if (!provider || !model) {
       show("models");
       return;
@@ -266,6 +317,9 @@ function Chat({
       id: crypto.randomUUID(),
       revision: p.books.revision,
       question: q,
+      createdAt: Date.now(),
+      invoiceMode: draft,
+      ...(documentId ? { documentId } : {}),
       via: label,
       ...(!draft && file ? { attachment: file.name } : {}),
       provider: provider.id,
@@ -333,183 +387,233 @@ function Chat({
   function newChat() {
     if (working) return;
     chats.create();
-    set("");
-    mode(false);
     show(undefined);
     input.current?.focus();
   }
+  function saveTitle(value: string) {
+    const title = value.trim();
+    if (title) chats.change((t) => ({ ...t, title }));
+    rename(false);
+  }
   return (
-    <section className="aa-chat" aria-label="Chat workspace">
-      <header className="aa-toolbar">
-        <button className="aa-title" onClick={() => show("history")} disabled={working}>
-          <MessagesSquare size={15} />
-          <span>{thread.title}</span>
-          <ChevronDown size={14} />
-        </button>
-        <button aria-label="Chat history" disabled={working} onClick={() => show("history")}>
+    <section
+      data-workspace-area="conversation"
+      data-chat-column=""
+      className="aa-chat"
+      data-draft={(!turns.length && !working) || undefined}
+      aria-label="Chat workspace"
+    >
+      <header className="aa-toolbar" data-chat-header>
+        {!sidebarOpen && (
+          <button aria-label="Open navigation" onClick={openSidebar}>
+            <PanelLeft size={16} />
+          </button>
+        )}
+        <WorkspaceBreadcrumb ariaLabel="Thread breadcrumb" className="flex-1">
+          <WorkspaceBreadcrumbItem className="shrink max-w-[40%]">
+            <button className="rt-company" onClick={company}>
+              <Building2 size={15} />
+              <WorkspaceBreadcrumbText>{p.books.company.name}</WorkspaceBreadcrumbText>
+            </button>
+          </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+          </WorkspaceBreadcrumbSeparator>
+          <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+            {renaming ? (
+              <input
+                aria-label="Thread title"
+                autoFocus
+                maxLength={80}
+                defaultValue={thread.title}
+                className="min-w-0 flex-1 rounded-sm bg-transparent text-sm ring-1 ring-ring"
+                onBlur={(e) => saveTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.currentTarget.value = thread.title;
+                    rename(false);
+                  }
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                }}
+              />
+            ) : (
+              <ActionMenu>
+                <MenuTrigger aria-label={"Thread actions for " + thread.title} className="aa-title">
+                  <WorkspaceBreadcrumbText>{thread.title}</WorkspaceBreadcrumbText>
+                  <ChevronDown size={14} />
+                </MenuTrigger>
+                <MenuPopup align="start" className="rt-pop" finalFocus={false}>
+                  <MenuItem onClick={() => rename(true)}>
+                    <Pencil />
+                    Rename thread
+                  </MenuItem>
+                  <MenuItem onClick={history}>
+                    <History />
+                    Search threads
+                  </MenuItem>
+                  <MenuItem variant="destructive" onClick={() => chats.remove(thread.id)}>
+                    <Trash2 />
+                    Delete thread
+                  </MenuItem>
+                </MenuPopup>
+              </ActionMenu>
+            )}
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        <button aria-label="Chat history" onClick={history}>
           <History size={16} />
         </button>
         <button aria-label="Start new conversation" disabled={working} onClick={newChat}>
           <SquarePen size={16} />
         </button>
       </header>
-      <div className="aa-scroll" ref={panel} aria-live="polite">
-        {!turns.length && !working ? (
-          <div className="aa-intro">
-            <p>{p.books.company.name}</p>
-            <h2>What would you like to work on?</h2>
-            <div className="aa-starters">
-              {starters.map(({ icon: Icon, name, q }) => (
-                <button
-                  key={name}
-                  onClick={() => {
-                    mode(false);
-                    set(q);
-                    setScope(name === "Cash movement" ? "totals" : "open");
-                    input.current?.focus();
-                  }}
-                >
-                  <Icon size={16} />
-                  <span>{name}</span>
-                  <ArrowUpRight size={14} />
-                </button>
-              ))}
-              <button onClick={startDraft}>
-                <FilePlus2 size={16} />
-                <span>Draft a sales invoice</span>
-                <ArrowUpRight size={14} />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="aa-log">
-            {turns.map((t) => (
-              <article key={t.id}>
-                <p className="aa-question">
-                  {t.attachment && (
-                    <small>
-                      <Paperclip size={12} />
-                      {t.attachment}
-                    </small>
-                  )}
-                  {t.question}
-                </p>
-                <div className="aa-via">
-                  <Sparkles size={13} />
-                  {t.via}
-                </div>
-                <p className={t.error ? "text-destructive" : ""}>{t.answer.text}</p>
-                {t.revision !== p.books.revision ? (
-                  <small>Books changed since this answer.</small>
-                ) : (
-                  <>
-                    {t.answer.reminder && <div className="aa-message">{t.answer.reminder}</div>}
-                    {t.answer.links.map((l) => (
-                      <button
-                        className="aa-action"
-                        key={JSON.stringify(l.route)}
-                        onClick={() => follow(l.route)}
-                      >
-                        <span>{l.label}</span>
-                        <ArrowUpRight size={14} />
-                      </button>
-                    ))}
-                  </>
-                )}
-                <div className="aa-response-tools">
-                  {!t.error && <Copy value={t.answer.reminder ?? t.answer.text} />}
-                  <button
-                    disabled={working}
-                    onClick={() => {
-                      set(t.question);
-                      input.current?.focus();
-                    }}
-                  >
-                    <RotateCcw size={12} /> {t.error ? "Retry" : "Ask again"}
-                  </button>
-                </div>
-              </article>
-            ))}
-            {working && (
-              <article>
-                <p className="aa-question">{waiting}</p>
-                <div className="aa-via">
-                  <Sparkles className="animate-pulse" size={14} />
-                  {label} · Thinking…
-                </div>
-              </article>
-            )}
+      <ChatTimeline
+        {...{ turns, waiting, visible, follow }}
+        revision={p.books.revision}
+        edit={(t) => {
+          if (text && text !== t.question && !window.confirm("Replace your unsent message?"))
+            return;
+          set(t.question);
+          mode(t.invoiceMode === true);
+          if (t.attachment && file?.name !== t.attachment)
+            report("Reattach " + t.attachment + " if needed.");
+          input.current?.focus();
+        }}
+        reply={(answer) => {
+          const quote = answer.slice(0, 800).replaceAll("\n", "\n> ");
+          if (quote.length + text.length + 4 > 3000) {
+            report("Shorten the message before adding a quote.");
+            return;
+          }
+          set("> " + quote + "\n\n" + text);
+          input.current?.focus();
+        }}
+      />
+      <div className="aa-foot" data-chat-composer-stack="">
+        {(notice || chats.warning) && <p role="status">{notice || chats.warning}</p>}
+        {!working && !turns.length && (
+          <div className="rt-headline">
+            <DraftHeroHeadingLayout
+              projectName={p.books.company.name}
+              buildIn="What should we work on in"
+              compactTitle="What should we work on?"
+              buildInSuffix="?"
+            >
+              <InlineButton
+                tone="picker"
+                className="min-w-0 max-w-full align-baseline"
+                onClick={company}
+              >
+                <span className="truncate">{p.books.company.name}</span>
+              </InlineButton>
+            </DraftHeroHeadingLayout>
           </div>
         )}
-      </div>
-      <div className="aa-foot">
-        {(notice || chats.warning) && <p role="status">{notice || chats.warning}</p>}
-        <div className="aa-composer" ref={composer}>
-          {menu === "models" && (
-            <ModelMenu
-              providers={all}
-              choice={choice}
-              pick={(value) => {
-                if (choice.provider !== value.provider) {
-                  setScope("none");
-                  consent.current.clear();
-                }
-                chats.change((t) => ({ ...t, choice: value }));
-                show(undefined);
-                input.current?.focus();
-              }}
-              close={() => show(undefined)}
-              {...{ refresh, loading, install, installing }}
-            />
-          )}
-          {menu === "records" && (
-            <div role="dialog" aria-label="Records to share" className="aa-picker">
-              <header>
-                <strong>Accounting context</strong>
-                <button aria-label="Close records" onClick={() => show(undefined)}>
-                  <X size={16} />
-                </button>
-              </header>
-              <div className="aa-options">
-                {(Object.keys(scopes) as Scope[])
-                  .filter((k) => k !== "document" || p.route.page === "invoice")
-                  .map((k) => (
+        <ComposerSurface.Shell contextRow>
+          <ComposerSurface.Host>
+            <div className={composerMainSurfaceClassName()}>
+              <div className="aa-composer" ref={composer}>
+                {menu === "add" && (
+                  <div role="dialog" aria-label="Add to chat" className="aa-picker rt-add">
                     <button
-                      key={k}
-                      aria-pressed={activeScope === k}
                       onClick={() => {
-                        setScope(k);
                         show(undefined);
+                        upload.current?.click();
                       }}
+                      disabled={draft}
                     >
-                      <Database size={14} />
-                      <span>{scopes[k]}</span>
-                      {activeScope === k && <Check size={15} />}
+                      <Paperclip size={15} />
+                      Attach CSV or text file
                     </button>
-                  ))}
-              </div>
-              {context && <pre>{context}</pre>}
-              <footer>
-                Open documents includes names and up to 20 unpaid records. Totals exclude names.
-              </footer>
-            </div>
-          )}
-          {!draft && file && (
-            <button
-              className="aa-file"
-              disabled={working}
-              aria-label={"Remove " + file.name}
-              onClick={() => attach(undefined)}
-            >
-              <Paperclip size={13} />
-              <span>{file.name}</span>
-              <X size={13} />
-            </button>
-          )}
-          {!draft && fileError && <p role="status">{fileError}</p>}
-          <div className="aa-context">
-            {!draft && (
-              <>
+                    <div className="aa-starters">
+                      {starters.map(({ icon: Icon, name, q }) => (
+                        <button
+                          key={name}
+                          onClick={() => {
+                            mode(false);
+                            show(undefined);
+                            set(q);
+                            setScope(name === "Cash movement" ? "totals" : "open");
+                            input.current?.focus();
+                          }}
+                        >
+                          <Icon size={16} />
+                          <span>{name}</span>
+                          <ArrowUpRight size={14} />
+                        </button>
+                      ))}
+                      <button onClick={startDraft}>
+                        <FilePlus2 size={16} />
+                        <span>Draft a sales invoice</span>
+                        <ArrowUpRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {menu === "models" && (
+                  <ModelMenu
+                    providers={all}
+                    choice={choice}
+                    pick={(value) => {
+                      if (choice.provider !== value.provider) {
+                        setScope("none");
+                        consent.current.clear();
+                      }
+                      chats.change((t) => ({ ...t, choice: value }));
+                    }}
+                    close={() => {
+                      show(undefined);
+                      input.current?.focus();
+                    }}
+                    {...{ refresh, loading, install, installing }}
+                  />
+                )}
+                {menu === "records" && (
+                  <div role="dialog" aria-label="Records to share" className="aa-picker">
+                    <header>
+                      <strong>Accounting context</strong>
+                      <button aria-label="Close records" onClick={() => show(undefined)}>
+                        <X size={16} />
+                      </button>
+                    </header>
+                    <div className="aa-options">
+                      {(Object.keys(scopes) as Scope[])
+                        .filter((k) => k !== "document" || p.route.page === "invoice")
+                        .map((k) => (
+                          <button
+                            key={k}
+                            aria-pressed={activeScope === k}
+                            onClick={() => {
+                              setScope(k);
+                              show(undefined);
+                            }}
+                          >
+                            <Database size={14} />
+                            <span>{scopes[k]}</span>
+                            {activeScope === k && <Check size={15} />}
+                          </button>
+                        ))}
+                    </div>
+                    {context && <pre>{context}</pre>}
+                    <footer>
+                      Open documents includes names and up to 20 unpaid records. Totals exclude
+                      names.
+                    </footer>
+                  </div>
+                )}
+                {!draft && file && (
+                  <button
+                    className="aa-file"
+                    disabled={working}
+                    aria-label={"Remove " + file.name}
+                    onClick={() => attach(undefined)}
+                  >
+                    <Paperclip size={13} />
+                    <span>{file.name}</span>
+                    <X size={13} />
+                  </button>
+                )}
+                {!draft && fileError && <p role="status">{fileError}</p>}
                 <input
                   type="file"
                   hidden
@@ -521,167 +625,161 @@ function Chat({
                     if (selected) void readFile(selected);
                   }}
                 />
-                <button
-                  aria-label="Attach CSV or text file"
+                <textarea
+                  ref={input}
                   disabled={working}
-                  onClick={() => upload.current?.click()}
-                >
-                  <Paperclip size={14} />
-                </button>
-              </>
-            )}
-            <label className="aa-mode">
-              {draft ? <FilePlus2 size={13} /> : <MessagesSquare size={13} />}
-              <select
-                aria-label="Chat mode"
-                disabled={working}
-                value={draft ? "draft" : "ask"}
-                onChange={(e) => {
-                  mode(e.target.value === "draft");
-                  show(undefined);
-                  input.current?.focus();
-                }}
-              >
-                <option value="ask">Ask</option>
-                <option value="draft">Invoice draft</option>
-              </select>
-              <ChevronDown size={11} />
-            </label>
-            {draft ? (
-              <span>Message only</span>
-            ) : (
-              <button
-                type="button"
-                disabled={working}
-                aria-label="Accounting context"
-                onClick={() => show(menu === "records" ? undefined : "records")}
-              >
-                <Database size={12} />
-                {scopes[activeScope]}
-                <ChevronDown size={11} />
-              </button>
-            )}
-          </div>
-          <textarea
-            ref={input}
-            disabled={working}
-            aria-label="Ask about your books"
-            placeholder={draft ? "Describe a sale…" : "Ask about your books…"}
-            rows={2}
-            maxLength={3000}
-            value={text}
-            onFocus={() => show(undefined)}
-            onChange={(e) => set(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void ask(text);
-              }
-            }}
-          />
-          <div className="aa-controls">
+                  aria-label="Ask about your books"
+                  placeholder={draft ? "Describe a sale…" : "Ask anything..."}
+                  rows={2}
+                  maxLength={3000}
+                  value={text}
+                  onFocus={() => show(undefined)}
+                  onChange={(e) => set(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void ask(text);
+                    }
+                  }}
+                />
+                <div className="aa-controls" data-chat-composer-footer>
+                  <ComposerControl
+                    className="rt-plus"
+                    disabled={working}
+                    aria-expanded={menu === "add"}
+                    aria-label="Add to chat"
+                    onClick={() => show(menu === "add" ? undefined : "add")}
+                  >
+                    <Plus size={18} />
+                  </ComposerControl>
+                  <div className="rt-actions" data-chat-composer-footer-controls="true">
+                    <ActionMenu
+                      onOpenChange={(open) => {
+                        if (open) show(undefined);
+                      }}
+                    >
+                      <MenuTrigger
+                        disabled={working}
+                        aria-label="Chat mode"
+                        render={<ComposerControl className="aa-mode" />}
+                      >
+                        {draft ? <FilePlus2 /> : <MessagesSquare />}
+                        <span data-composer-control-label="">
+                          {draft ? "Invoice draft" : "Ask"}
+                        </span>
+                        <ChevronDown className="size-3" />
+                      </MenuTrigger>
+                      <MenuPopup className="rt-pop" side="top" finalFocus={input}>
+                        <MenuItem onClick={() => mode(false)}>
+                          <MessagesSquare />
+                          Ask{!draft && <Check className="ml-auto" />}
+                        </MenuItem>
+                        <MenuItem onClick={() => mode(true)}>
+                          <FilePlus2 />
+                          Invoice draft{draft && <Check className="ml-auto" />}
+                        </MenuItem>
+                      </MenuPopup>
+                    </ActionMenu>
+                    {draft ? (
+                      <span>Message only</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={working}
+                        aria-label="Accounting context"
+                        aria-description={scopes[activeScope]}
+                        aria-expanded={menu === "records"}
+                        onClick={() => show(menu === "records" ? undefined : "records")}
+                      >
+                        <Database size={12} />
+                        {scopes[activeScope]}
+                        <ChevronDown size={11} />
+                      </button>
+                    )}
+
+                    <ComposerControl
+                      aria-label="Choose provider and model"
+                      className="aa-model"
+                      aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
+                      aria-expanded={menu === "models"}
+                      disabled={working}
+                      onClick={() => show(menu === "models" ? undefined : "models")}
+                      aria-description={label}
+                    >
+                      {provider && <ProviderMark kind={provider.kind} />}
+                      <span data-chat-provider-model-picker-label>
+                        {model?.name ?? (loading ? "Loading…" : "Select model")}
+                      </span>
+                      {model && model.efforts?.length ? (
+                        choice.effort ? (
+                          <Level model={model} effort={choice.effort} />
+                        ) : (
+                          <small>Auto</small>
+                        )
+                      ) : null}
+                    </ComposerControl>
+                  </div>
+                  {working ? (
+                    <button
+                      className="aa-send"
+                      aria-label="Stop response"
+                      onClick={() => controller.current?.abort()}
+                    >
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 12 12"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <rect x="2" y="2" width="8" height="8" rx="1.5" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="aa-send"
+                      disabled={!text.trim() || loading}
+                      onClick={() => void ask(text)}
+                      aria-label="Ask question"
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 14 14"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </ComposerSurface.Host>
+          <ComposerSurface.ContextStrip className="aa-status">
+            <i className={!model ? "offline" : cloud ? "cloud" : ""} />
             <button
-              aria-label="Choose provider and model"
-              className="aa-model"
-              aria-expanded={menu === "models"}
               disabled={working}
               onClick={() => show(menu === "models" ? undefined : "models")}
-              aria-description={label}
+              aria-label="Switch account"
             >
-              {provider && <ProviderMark kind={provider.kind} />}
-              <span>{model?.name ?? (loading ? "Loading…" : "Select model")}</span>
-              <ChevronDown size={13} />
+              {!model
+                ? "Select an available model"
+                : cloud
+                  ? provider.name + " · " + (provider.account ?? "Cloud API")
+                  : "On this PC · " + provider?.name}
             </button>
-            {!!model?.efforts?.length && (
-              <label className="aa-effort">
-                <select
-                  aria-label="Reasoning effort"
-                  disabled={working}
-                  value={choice.effort}
-                  onChange={(e) => {
-                    const effort = e.target.value;
-                    chats.change((t) => ({ ...t, choice: { ...choice, effort } }));
-                  }}
-                >
-                  <option value="">Auto</option>
-                  {model.efforts.map((e) => (
-                    <option key={e} value={e}>
-                      {e}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={12} />
-              </label>
-            )}
-            {working ? (
-              <button
-                className="aa-send"
-                aria-label="Stop response"
-                onClick={() => controller.current?.abort()}
-              >
-                <CircleStop size={18} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="aa-send"
-                disabled={!text.trim() || loading}
-                onClick={() => void ask(text)}
-                aria-label="Ask question"
-              >
-                <ArrowUp size={18} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="aa-status">
-          <i className={cloud ? "cloud" : ""} />
-          {!model
-            ? "Select an available model"
-            : cloud
-              ? provider.name + " · " + (provider.account ?? "Cloud API")
-              : "On this PC · " + provider?.name}
-        </div>
+          </ComposerSurface.ContextStrip>
+        </ComposerSurface.Shell>
       </div>
-      {menu === "history" && (
-        <Modal title="Chat history" close={() => show(undefined)}>
-          <p className="mb-4 text-xs text-muted-foreground">
-            Saved in this browser for {p.books.company.name}.
-          </p>
-          <div className="aa-threads">
-            {chats.threads.map((t) => (
-              <div key={t.id}>
-                <button
-                  aria-pressed={t.id === thread.id}
-                  onClick={() => {
-                    chats.select(t.id);
-                    show(undefined);
-                  }}
-                >
-                  <MessagesSquare size={15} />
-                  <span>{t.title}</span>
-                </button>
-                <button
-                  aria-label={"Rename " + t.title}
-                  onClick={() => {
-                    const title = window.prompt("Name this conversation", t.title)?.trim();
-                    if (title) chats.change((x) => ({ ...x, title: title.slice(0, 80) }), t.id);
-                  }}
-                >
-                  <Pencil size={14} />
-                </button>
-                <button aria-label={"Delete " + t.title} onClick={() => chats.remove(t.id)}>
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))}
-          </div>
-          <Button className="mt-5" onClick={newChat}>
-            <SquarePen />
-            New chat
-          </Button>
-        </Modal>
-      )}
       {menu === "confirm" && (
         <Modal title={"Send to " + provider?.name + "?"} close={() => show(undefined)} wide>
           <p className="font-medium">

@@ -63,9 +63,124 @@ function document(books: Books, kind: DocumentInput["kind"] = "sale"): DocumentI
     ],
   };
 }
-function pay(id: string, amount: number): Command {
-  return { type: "pay", payment: { invoiceId: id, amount, date, method: "bank", reference: "" } };
+function pay(id: string, amount: number, paidOn = date): Command {
+  return {
+    type: "pay",
+    payment: { invoiceId: id, amount, date: paidOn, method: "bank", reference: "" },
+  };
 }
+NodeTest.test(
+  "contact imports commit once and a late duplicate rolls back the entire batch",
+  (t) => {
+    const { ledger } = setup(t);
+    const initial = create(ledger);
+    create(ledger, "Other company");
+    const batch = request(initial, {
+      type: "importParties",
+      parties: [
+        { ...emptyDetails, name: " Example, Co ", role: "customer", taxId: "12abcde1234f1z5" },
+        { ...emptyDetails, name: "Depot", role: "supplier" },
+      ],
+    });
+    const books = ledger.execute(batch);
+    NodeAssert.deepEqual(ledger.execute(batch), books);
+    NodeAssert.deepEqual(
+      books.parties.slice(1).map(({ name, role, taxId }) => [name, role, taxId]),
+      [
+        ["Example, Co", "customer", "12ABCDE1234F1Z5"],
+        ["Depot", "supplier", ""],
+      ],
+    );
+    NodeAssert.equal(books.revision, initial.revision + 1);
+    NodeAssert.deepEqual(
+      books.audit.map(({ revision, action, target, detail }) => [revision, action, target, detail]),
+      [
+        [1, "createCompany", books.company!.id, ""],
+        [2, "saveParty", initial.parties[0]!.id, ""],
+        [3, "importParties", books.company!.id, "2 contacts"],
+      ],
+    );
+
+    const first = { ...emptyDetails, name: "New", role: "both", taxId: "22ABCDE1234F1Z5" } as const;
+    for (const duplicate of [
+      { name: " depot ", taxId: "" },
+      { name: "Other", taxId: "12abcde1234f1z5" },
+      { name: " NEW ", taxId: "" },
+      { name: "Other", taxId: "22abcde1234f1z5" },
+    ]) {
+      const parties = [first, { ...first, ...duplicate }];
+      NodeAssert.throws(
+        () => ledger.execute(request(books, { type: "importParties", parties })),
+        /Duplicate contact/,
+      );
+      NodeAssert.deepEqual(ledger.read(null), books);
+    }
+  },
+);
+
+NodeTest.test(
+  "profile edits preserve the inclusive period lock and only committed changes are audited",
+  (t) => {
+    const { ledger } = setup(t);
+    let books = create(ledger);
+    const issue = { type: "saveInvoice", invoice: document(books), issue: true } as const;
+    books = ledger.execute(request(books, issue));
+    books = ledger.execute(request(books, issue));
+    const unpaid = books.invoices[0]!.id;
+    const paid = books.invoices[1]!.id;
+    books = ledger.execute(request(books, pay(paid, 100)));
+    const payment = books.payments[0]!.id;
+    books = ledger.execute(
+      request(books, { type: "setPeriodLock", through: date, reason: "Close books" }),
+    );
+    books = ledger.execute(
+      request(books, {
+        type: "updateCompany",
+        details: { ...emptyDetails, name: "Renamed" },
+        prefix: "NEW",
+      }),
+    );
+    NodeAssert.equal(books.company?.lockedThrough, date);
+    books = ledger.execute(request(books, { ...issue, issue: false }));
+    const draft = books.invoices[2]!.id;
+    const blocked: Command[] = [
+      issue,
+      { ...issue, id: draft },
+      { type: "voidInvoice", id: unpaid },
+      pay(paid, 50),
+      { type: "reversePayment", id: payment },
+    ];
+    for (const command of blocked) {
+      NodeAssert.throws(() => ledger.execute(request(books, command)), /locked through 2026-04-01/);
+    }
+    NodeAssert.deepEqual(ledger.read(null), books);
+
+    books = ledger.execute(request(books, pay(paid, 50, "2026-04-02")));
+    const later = books.payments[1]!.id;
+    books = ledger.execute(request(books, { type: "reversePayment", id: later }));
+    NodeAssert.equal(books.invoices[1]!.paid, 100);
+    books = ledger.execute(
+      request(books, { type: "setPeriodLock", through: "", reason: "Correct sale" }),
+    );
+    books = ledger.execute(request(books, { ...issue, id: draft }));
+    NodeAssert.equal(books.invoices[2]!.number, "NEW-00003");
+    const company = books.company!.id;
+    NodeAssert.deepEqual(
+      books.audit.slice(4).map(({ action, target, detail }) => [action, target, detail]),
+      [
+        ["pay", payment, ""],
+        ["setPeriodLock", company, "Unlocked → 2026-04-01 · Close books"],
+        ["updateCompany", company, ""],
+        ["saveInvoice", draft, ""],
+        ["pay", later, ""],
+        ["reversePayment", later, ""],
+        ["setPeriodLock", company, "2026-04-01 → Unlocked · Correct sale"],
+        ["saveInvoice", draft, ""],
+      ],
+    );
+  },
+);
+
 NodeTest.test(
   "draft issue freezes details, preserves invoice fields and isolates numbering",
   (t) => {

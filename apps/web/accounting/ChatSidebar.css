@@ -1,0 +1,234 @@
+.rt-sidebar {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-width: calc(100vw - 40rem);
+  min-width: 13rem;
+  height: 100%;
+  background: #0b0b0c;
+  color: #a6a6af;
+  font-size: 14px;
+  line-height: 20px;
+}
+.rail-shade .rt-sidebar {
+  width: min(20rem, 88vw);
+  max-width: 100%;
+  min-width: 0;
+}
+.rt-sidebar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  border-radius: 6px;
+  height: 28px;
+  min-width: 28px;
+  outline-offset: -2px;
+}
+.rt-sidebar button:hover,
+.rt-sidebar .rc-input:is(:hover, :focus-within) {
+  color: #f4f4f5;
+  background: #ffffff0f;
+}
+.rc-head,
+.rc-search,
+.rc-input,
+.rt-sidebar footer {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-inline: 8px;
+}
+.rc-head {
+  height: var(--workspace-topbar-height, 52px);
+  gap: 6px;
+}
+.rc-head button:first-child {
+  width: 32px;
+  height: 32px;
+}
+.rc-home .brand {
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #eeeef0;
+  letter-spacing: -0.025em;
+}
+.rc-home svg {
+  height: 18px;
+  width: 18px;
+}
+.rc-search {
+  padding-block: 8px;
+}
+.rc-input {
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  gap: 8px;
+  border-radius: 6px;
+  margin-right: 4px;
+}
+.rc-input:focus-within {
+  box-shadow: inset 0 0 0 1px #ff8156b3;
+}
+.rc-input input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  font-weight: 500;
+}
+.rc-input input::placeholder {
+  color: #aaaab0;
+}
+.rc-input input::-webkit-search-cancel-button {
+  display: none;
+}
+.rc-input button {
+  min-width: 20px;
+  height: 20px;
+}
+.rc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  overflow-anchor: none;
+}
+.rc-item {
+  position: relative;
+  padding-block: 2px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 78px;
+}
+.rt-sidebar .rt-thread {
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  gap: 0;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: start;
+}
+.rc-item:hover .rt-thread {
+  background: #ffffff0f;
+}
+.rt-sidebar .rt-thread[aria-current="page"] {
+  background: #ffffff1c;
+}
+.rc-item[data-draft] .rt-thread {
+  min-height: 78px;
+  justify-content: start;
+}
+.rc-item[data-draft] .rt-thread:not([aria-current]) {
+  background: #ff943412;
+}
+.rt-sidebar .rt-thread[data-highlighted] {
+  box-shadow: inset 0 0 0 1px #ff8156b3;
+}
+.rc-project,
+.rc-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #a8a8b1;
+  font-size: 12px;
+}
+.rc-project {
+  height: 20px;
+}
+.rc-project time,
+.rc-project span.text-destructive,
+.rc-meta .aa-provider {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.rc-title {
+  height: 20px;
+  margin-top: 4px;
+  color: #eeeef0;
+  font-weight: 500;
+}
+.rc-meta {
+  margin-top: 2px;
+  line-height: 16px;
+}
+.rc-tools {
+  display: flex;
+  position: absolute;
+  top: 9px;
+  right: 8px;
+}
+.rc-tools button {
+  height: 22px;
+  min-width: 24px;
+}
+.rc-item:is(:hover, :focus-within) .rc-project {
+  padding-right: 48px;
+}
+.rc-item:is(:hover, :focus-within) .rc-project :is(time, .text-destructive) {
+  display: none;
+}
+.rc-item:not(:hover, :focus-within) .rc-tools {
+  opacity: 0;
+  pointer-events: none;
+}
+.rc-rename {
+  position: absolute;
+  inset: 33px 8px auto;
+  height: 22px;
+  width: calc(100% - 16px);
+  padding: 0 2px;
+  border-radius: 3px;
+  color: #f4f4f5;
+  background: #222224;
+}
+.rt-sidebar footer {
+  gap: 4px;
+  padding-block: 4px 8px;
+}
+.rt-sidebar footer button {
+  min-width: 32px;
+  height: 32px;
+}
+.rt-sidebar .rc-back {
+  justify-content: start;
+  padding-inline: 10px;
+  flex: 1;
+}
+.rt-sidebar .rc-resize {
+  position: absolute;
+  z-index: 1;
+  inset: 0 -3px 0 auto;
+  min-width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rt-sidebar .rc-resize:hover,
+.rt-sidebar .rc-resize:active {
+  background: linear-gradient(90deg, transparent 2px, #56565d 2px 4px, transparent 4px);
+}
+@media (pointer: coarse) {
+  .rt-sidebar button:not(.rt-thread, .rc-resize) {
+    height: 40px;
+    min-width: 40px;
+  }
+  .rc-item:not(:hover, :focus-within) .rc-tools,
+  .rc-item .rc-tools {
+    opacity: 1;
+    pointer-events: auto;
+    top: 2px;
+    right: 2px;
+  }
+  .rc-item:is(:hover, :focus-within) .rc-project,
+  .rc-item .rc-project {
+    padding-right: 78px;
+  }
+  .rc-item .rc-project :is(time, .text-destructive) {
+    display: none;
+  }
+}

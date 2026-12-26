@@ -3,7 +3,7 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { useRender } from "@base-ui/react/use-render";
 import type { ComponentType, SVGProps } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn } from "~/lib/cn";
 
 export type ComposerControlSize = "sm" | "xs";
 

@@ -6,13 +6,11 @@ import { mSource, msg } from "gt-react";
 import { DraftId } from "../composerDraftStore";
 import type { MessageResolver } from "../i18n/messages";
 
+import { isWindowsPlatform } from "./windowsPlatform";
+
 export { cn } from "./cn";
 
-export { isMacPlatform, normalizeSearchText };
-
-export function isWindowsPlatform(platform: string): boolean {
-  return /^win(dows)?/i.test(platform);
-}
+export { isMacPlatform, isWindowsPlatform, normalizeSearchText };
 
 export function getLocalFileManagerName(
   platform: string,

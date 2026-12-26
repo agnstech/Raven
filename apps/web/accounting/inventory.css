@@ -1,0 +1,34 @@
+.inv {
+  overflow-wrap: anywhere;
+}
+.inv .ac-tag {
+  text-transform: none;
+}
+.inv .inv-ok {
+  background: #122d20;
+  color: #6ee5b0;
+}
+.inv .inv-low {
+  background: #3e2b1c;
+  color: #ffbe76;
+}
+.inv .inv-out {
+  background: #381d20;
+  color: #ff8981;
+}
+.inv .ac-grid td {
+  padding-block: 11px;
+  min-width: 84px;
+}
+.inv .ac-grid td.ac-num small {
+  white-space: normal;
+  display: inline-block;
+  max-width: 90px;
+  vertical-align: top;
+}
+.inv .ac-person {
+  color: var(--ink);
+}
+.inv .ac-person:hover {
+  color: var(--violet);
+}

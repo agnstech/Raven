@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 
 import { isElectron } from "~/env";
 
-import { isMacPlatform, isWindowsPlatform } from "./utils";
+import { isWindowsPlatform } from "./windowsPlatform";
+import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
 
 const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";

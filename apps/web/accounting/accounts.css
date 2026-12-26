@@ -200,6 +200,18 @@
 .ac-grid .ac-memo {
   min-width: 180px;
 }
+.ac-source {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 145px;
+}
+.ac-source .ac-link {
+  overflow-wrap: anywhere;
+}
+.ac-source small {
+  font-size: 12px;
+}
 .ac-grid .ac-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -387,4 +399,15 @@
 }
 .ac-statement .ac-num {
   font-variant-numeric: tabular-nums;
+}
+.ac-statement .ac-grid td:first-child {
+  white-space: normal;
+}
+.ac-statement .ac-grid td {
+  padding-block: 10px;
+}
+.ac-statement .ac-total:last-child td {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
 }

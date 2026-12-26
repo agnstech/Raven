@@ -1,3 +1,27 @@
+# Raven
+
+Raven is a Windows desktop accounting workspace built on [T3 Code](https://github.com/pingdotgg/t3code). Run it locally in your browser, with company books in SQLite and daily backups on your PC. Each company has its own contacts, invoice designs, documents, stock and ledger. Chat uses T3’s interface components and lets you select a provider and model.
+
+**Pilot release for a single trusted user.** Start with a copy of your records. Read the [accounting guide and limitations](apps/web/accounting/README.md) and [backup and recovery guide](apps/web/accounting/server/RECOVERY.md) before using real data.
+
+## Run Raven from source
+
+Use Node.js 26.15.1 and Vite+ from the repository root.
+
+```sh
+vp install
+vp run build:accounting
+vp run start:accounting
+```
+
+Open [Raven on this PC](http://127.0.0.1:43771). After building, you can also use the [Windows launcher](apps/web/accounting/Start%20Raven.cmd). The [accounting source](apps/web/accounting) includes the local service, UI, tests and an optional [read-only MCP adapter](apps/web/accounting/assistant/README.md).
+
+---
+
+## Upstream T3 Code
+
+The following download links and instructions are for the original T3 Code project.
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />

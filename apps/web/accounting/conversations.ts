@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { trialBalance, formatPaise } from "./financialStatements";
+import { stockBalances } from "./inventory";
 import type { Reply } from "./answers";
 import { initialSelection, type Selection } from "./chat";
 import { today, money, type Books, type Route } from "./books";
@@ -21,6 +23,9 @@ export interface Turn {
   scope: Scope;
   error?: boolean;
   attachment?: string;
+  documentId?: string;
+  invoiceMode?: boolean;
+  createdAt?: number;
 }
 export interface Thread {
   id: string;
@@ -34,26 +39,101 @@ export interface Store {
 }
 function empty(choice: Selection = initialSelection): Thread {
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- This identifier stays in the local browser.
-  return { id: crypto.randomUUID(), title: "New chat", turns: [], choice };
+  return { id: crypto.randomUUID(), title: "New thread", turns: [], choice };
 }
-function read(key: string): Store {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) || "null");
-    if (data?.threads?.some((x: Thread) => x.id === data.current)) return data;
-  } catch {
-    /* Start a clean conversation when the browser storage is unavailable. */
-  }
+function validThread(t: Thread) {
+  return (
+    typeof t?.id === "string" &&
+    typeof t.title === "string" &&
+    typeof t.choice?.provider === "string" &&
+    typeof t.choice.model === "string" &&
+    typeof t.choice.effort === "string" &&
+    Array.isArray(t.turns) &&
+    t.turns.every(
+      (turn) =>
+        typeof turn?.id === "string" &&
+        typeof turn.question === "string" &&
+        typeof turn.answer?.text === "string" &&
+        Array.isArray(turn.answer.links) &&
+        turn.answer.links.every(
+          (link) => typeof link?.label === "string" && typeof link.route?.page === "string",
+        ),
+    )
+  );
+}
+function read(key: string): { store: Store; raw: string | null | undefined } {
   const t = empty();
-  return { current: t.id, threads: [t] };
+  const store = { current: t.id, threads: [t] };
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return { store, raw };
+    const data: Store = JSON.parse(raw);
+    if (Array.isArray(data?.threads) && data.threads.length && data.threads.every(validThread)) {
+      if (!data.threads.some((x) => x.id === data.current)) data.current = data.threads[0]!.id;
+      return { store: data, raw };
+    }
+  } catch {
+    // A corrupted or inaccessible history must never be replaced with an empty one.
+  }
+  return { store, raw: undefined };
+}
+function readDraft(key: string) {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (typeof value?.draft === "string") {
+      return { draft: value.draft as string, invoiceMode: value.invoiceMode === true };
+    }
+  } catch {
+    // Drafts are optional and are never recovered from a different thread.
+  }
+  return { draft: "", invoiceMode: false };
 }
 export function useConversations(company: string) {
   const key = "aara.chat.v2." + company;
-  const [store, set] = useState(() => read(key));
+  const [initial] = useState(() => read(key));
+  const lastSaved = useRef(initial.raw);
+  const [store, set] = useState(initial.store);
   const [warning, warn] = useState("");
+  const [draftWarning, warnDraft] = useState("");
   const current = store.threads.find((t) => t.id === store.current)!;
+  const draftPrefix = key + ".draft.";
+  const draftKey = draftPrefix + current.id;
+  const restored = useMemo(() => readDraft(draftKey), [draftKey]);
+  function getDraft(id: string) {
+    return readDraft(draftPrefix + id).draft;
+  }
+  const saveDraft = useCallback(
+    (draft: string, invoiceMode: boolean) => {
+      try {
+        if (draft || invoiceMode)
+          sessionStorage.setItem(draftKey, JSON.stringify({ draft, invoiceMode }));
+        else sessionStorage.removeItem(draftKey);
+        warnDraft("");
+      } catch {
+        warnDraft("This tab cannot save your unsent draft. Copy it before leaving.");
+      }
+    },
+    [draftKey],
+  );
   useEffect(() => {
+    if (lastSaved.current === undefined) {
+      queueMicrotask(() => warn("Chat history could not be read. New messages are temporary."));
+      return;
+    }
     try {
-      localStorage.setItem(key, JSON.stringify(store));
+      const raw = JSON.stringify(store);
+      if (raw === lastSaved.current) return;
+      if (localStorage.getItem(key) !== lastSaved.current) {
+        queueMicrotask(() =>
+          warn(
+            "Another tab changed chat history. Copy unsaved messages and reload to continue saving.",
+          ),
+        );
+        return;
+      }
+      localStorage.setItem(key, raw);
+      lastSaved.current = raw;
+      queueMicrotask(() => warn(""));
     } catch {
       queueMicrotask(() =>
         warn(
@@ -63,10 +143,10 @@ export function useConversations(company: string) {
     }
   }, [key, store]);
   function select(id: string) {
-    set((prev) => ({ ...prev, current: id }));
+    set((prev) => (prev.threads.some((t) => t.id === id) ? { ...prev, current: id } : prev));
   }
   function create() {
-    const existing = store.threads.find((t) => !t.turns.length);
+    const existing = store.threads.find((t) => !t.turns.length && !getDraft(t.id));
     if (existing) {
       select(existing.id);
       return;
@@ -83,7 +163,10 @@ export function useConversations(company: string) {
       if (!target) return prev;
       const updated = {
         ...target,
-        title: target.turns.length ? target.title : turn.question.slice(0, 64),
+        title:
+          target.turns.length || target.title !== "New thread"
+            ? target.title
+            : turn.question.slice(0, 64),
         turns: [...target.turns, turn],
       };
       return { ...prev, threads: [updated, ...prev.threads.filter((t) => t !== target)] };
@@ -96,12 +179,31 @@ export function useConversations(company: string) {
       )
     )
       return;
-    const threads = store.threads.filter((t) => t.id !== id);
-    if (!threads.length) threads.push(empty());
-    set({ threads, current: id === store.current ? threads[0]!.id : store.current });
-    warn("");
+    try {
+      sessionStorage.removeItem(draftPrefix + id);
+    } catch {
+      warnDraft("This browser cannot clear the draft. Close this tab to discard it.");
+    }
+    const replacement = empty(current.choice);
+    set((prev) => {
+      const threads = prev.threads.filter((t) => t.id !== id);
+      if (!threads.length) threads.push(replacement);
+      return { threads, current: id === prev.current ? threads[0]!.id : prev.current };
+    });
   }
-  return { current, threads: store.threads, change, append, select, create, remove, warning };
+  return {
+    current,
+    threads: store.threads,
+    change,
+    append,
+    select,
+    create,
+    remove,
+    warning: warning || draftWarning,
+    ...restored,
+    getDraft,
+    saveDraft,
+  };
 }
 export type Conversations = ReturnType<typeof useConversations>;
 export function contextFor(scope: Scope, books: Books, route: Route) {
@@ -131,6 +233,8 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
   const sales = rows.filter((i) => i.kind === "sale");
   const bills = rows.filter((i) => i.kind === "purchase");
   const cash = cashData(books);
+  const balances = trialBalance(books.postings, { from: "", to: "" });
+  const inventory = Array.from(stockBalances(books).values());
   const open = rows
     .filter((i) => outstanding(i) > 0)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -142,8 +246,15 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
       purchasesIncludingTax: money(bills.reduce((s, i) => s + i.total, 0)),
       receivable: money(sumOpen(sales)),
       payable: money(sumOpen(bills)),
-      receipts: money(cash.reduce((s, i) => s + (i.sale ? i.amount : 0), 0)),
-      payments: money(cash.reduce((s, i) => s + (i.sale ? 0 : i.amount), 0)),
+      receipts: formatPaise(cash.receipts),
+      payments: formatPaise(cash.payments),
+      cashFlowBasis: "Excludes opening balances and internal transfers. Includes capital paid in.",
+      cashLedgerBalance: formatPaise(balances.get("Cash")?.closing ?? 0n),
+      bankLedgerBalance: formatPaise(balances.get("Bank")?.closing ?? 0n),
+      expenses: formatPaise(balances.get("Expenses")?.closing ?? 0n),
+      otherIncome: formatPaise(-(balances.get("Other income")?.closing ?? 0n)),
+      stockItems: inventory.length,
+      atOrBelowReorder: inventory.filter((b) => b.onHand <= b.item.reorderLevel).length,
       overdueReceivable: money(sumOpen(sales.filter((i) => i.dueDate < today()))),
       overduePayable: money(sumOpen(bills.filter((i) => i.dueDate < today()))),
       openCount: open.length,
@@ -169,12 +280,17 @@ export function promptFor(
   revision: number,
   scope: Scope,
   context: string,
+  documentId?: string,
 ) {
   const previous = thread.turns
     .filter(
       (t) =>
         !t.error &&
         !t.attachment &&
+        !t.invoiceMode &&
+        // Older invoice suggestions predate the invoiceMode field.
+        !t.answer.links.some((link) => link.route.page === "compose") &&
+        (scope !== "document" || (!!documentId && t.documentId === documentId)) &&
         t.provider === thread.choice.provider &&
         t.scope === scope &&
         t.revision === revision,

@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn } from "~/lib/cn";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { usePortalContainer } from "./portal-container";
 

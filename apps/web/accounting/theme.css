@@ -1,5 +1,13 @@
 @import "tailwindcss" source(none);
 @source "./*.tsx";
+@source "../src/components/ui/menu.tsx";
+@source "../src/components/ui/tooltip.tsx";
+@source "../src/components/WorkspaceBreadcrumb.tsx";
+@source "../src/components/chat/DraftHeroHeadingLayout.tsx";
+@source "../src/components/ui/combobox.tsx";
+@source "../src/components/chat/ComposerSurface.tsx";
+@source "../src/components/chat/ComposerControl.tsx";
+@custom-variant dark (&:where(.dark, .dark *));
 @source "../src/components/ui/button.tsx";
 @source "../src/components/ui/input.tsx";
 @utility scrollbar-gutter-both {

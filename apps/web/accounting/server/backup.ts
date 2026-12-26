@@ -24,7 +24,7 @@ function validate(file: string) {
     if (
       db
         .prepare(
-          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos')",
+          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems')",
         )
         .get() ||
       db
