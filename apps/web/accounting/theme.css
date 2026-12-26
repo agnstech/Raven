@@ -18,7 +18,9 @@
   --color-foreground: #191b2a;
   --color-muted-foreground: #686f82;
   --color-placeholder: #858c9d;
-  --color-primary: #5848ed;
+  --color-primary: #5046d6;
+  --color-destructive: #bc3636;
+  --color-destructive-foreground: #ac3030;
   --color-ring: #7461fd;
   --color-primary-foreground: white;
   --color-background: white;
@@ -35,7 +37,7 @@
 }
 @layer base {
   :root {
-    --control-radius: 9px;
+    --control-radius: 8px;
     --contrast-muted-foreground: #646b7e;
     color-scheme: light;
   }

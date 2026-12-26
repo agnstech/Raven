@@ -1,0 +1,119 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone SQLite service and its tests run directly under Node without an Effect runtime.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import type { Ledger } from "./ledger.ts";
+
+function validate(file: string) {
+  const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF");
+    const tables = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+      .all();
+    if (
+      tables.map((row) => row.name).join() !== "audit,companies,entries" ||
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view')").get() ||
+      db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
+      db.prepare("PRAGMA foreign_key_check").get()
+    )
+      throw new Error("Invalid Aara backup or damaged database");
+    db.prepare(
+      "SELECT request,digest,company,revision,action,target,created FROM audit LIMIT 0",
+    ).get();
+    if (
+      db
+        .prepare(
+          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos')",
+        )
+        .get() ||
+      db
+        .prepare("SELECT id,revision,sales,purchases FROM companies WHERE NOT json_valid(profile)")
+        .get()
+    )
+      throw new Error("Invalid Aara records");
+  } finally {
+    db.close();
+  }
+}
+
+// Publish only a complete, checked file. A hard link fails if the destination exists.
+async function publish(directory: string, name: string, write: (path: string) => Promise<unknown>) {
+  const stage = NodeFS.mkdtempSync(NodePath.join(directory, ".pending-"));
+  try {
+    const file = NodePath.join(stage, "snapshot.sqlite");
+    await write(file);
+    validate(file);
+    NodeFS.linkSync(file, NodePath.join(directory, name));
+  } finally {
+    NodeFS.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+export function dailyBackups(directory: string, ledger: Ledger) {
+  const folder = NodePath.join(directory, "backups");
+  const reader = new NodeSqlite.DatabaseSync(NodePath.join(directory, "books.sqlite"), {
+    readOnly: true,
+  });
+  const hasData = reader.prepare("SELECT 1 FROM companies LIMIT 1");
+  let completed = "";
+  let pending: Promise<void> | undefined;
+  async function check(now: Date) {
+    const day = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+    if (day === completed || !hasData.get()) return;
+    NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const name = "books-" + day + ".sqlite";
+    const path = NodePath.join(folder, name);
+    if (NodeFS.existsSync(path)) validate(path);
+    else
+      await publish(folder, name, async (file) => {
+        await ledger.backup(file);
+        // Keep the snapshot standalone even when opened for validation on later startups.
+        const snapshot = new NodeSqlite.DatabaseSync(file);
+        try {
+          snapshot.exec("PRAGMA journal_mode=DELETE");
+        } finally {
+          snapshot.close();
+        }
+      });
+    completed = day;
+  }
+  function run(now = new Date()) {
+    return (pending ??= check(now)
+      .catch((error) => console.error("Aara daily backup failed", folder, error))
+      .finally(() => {
+        pending = undefined;
+      }));
+  }
+  const timer = setInterval(run, 60_000);
+  timer.unref();
+  return {
+    run,
+    async stop() {
+      clearInterval(timer);
+      await pending;
+      reader.close();
+    },
+  };
+}
+
+export async function restore(source: string, directory: string) {
+  if (["-wal", "-journal", "-shm"].some((suffix) => NodeFS.existsSync(source + suffix)))
+    throw new Error("Choose a standalone backup with no SQLite sidecar files");
+  NodeFS.mkdirSync(directory, { mode: 0o700 });
+  await publish(directory, "books.sqlite", async (file) =>
+    NodeFS.copyFileSync(source, file, NodeFS.constants.COPYFILE_EXCL),
+  );
+}
+
+if (import.meta.main) {
+  const [, , command, source, directory] = process.argv;
+  if (command !== "restore" || !source || !directory || process.argv.length !== 5)
+    throw new Error("Usage: node backup.ts restore <backup.sqlite> <new-directory>");
+  await restore(NodePath.resolve(source), NodePath.resolve(directory));
+  console.log("Restored Aara books to", NodePath.resolve(directory));
+}

@@ -1,0 +1,48 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone SQLite service and its tests run directly under Node without an Effect runtime.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { dailyBackups } from "./backup.ts";
+import { createApp } from "./http.ts";
+import { Ledger } from "./ledger.ts";
+
+const port = Number(process.env.AARA_PORT ?? 43771);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid AARA_PORT");
+// oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone Node launcher selects the user data directory before opening SQLite.
+const platform = NodeOS.platform();
+const appData =
+  platform === "win32"
+    ? process.env.LOCALAPPDATA || NodePath.join(NodeOS.homedir(), "AppData", "Local")
+    : platform === "darwin"
+      ? NodePath.join(NodeOS.homedir(), "Library", "Application Support")
+      : process.env.XDG_DATA_HOME || NodePath.join(NodeOS.homedir(), ".local", "share");
+const url = "http://127.0.0.1:" + port;
+const launch = process.argv.includes("--open") && platform === "win32";
+function openBrowser() {
+  NodeChildProcess.execFile("explorer.exe", [url], { windowsHide: true }, () => {});
+}
+if (launch) {
+  const running = await fetch(url + "/api/health", {
+    redirect: "error",
+    signal: AbortSignal.timeout(1000),
+  })
+    .then(async (r) => r.ok && (await r.text()) === '"aara-local"')
+    .catch(() => false);
+  if (running) {
+    openBrowser();
+    process.exit(0);
+  }
+}
+const directory = process.env.AARA_DATA_DIR || NodePath.join(appData, "Aara");
+NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
+const backups = dailyBackups(directory, ledger);
+await backups.run();
+const server = createApp(ledger);
+server.listen(port, "127.0.0.1", () => {
+  console.log("Aara running at " + url + "\nKeep this window open. Press Ctrl+C to stop Aara.");
+  if (launch) openBrowser();
+});
+server.once("close", () => void backups.stop().finally(() => ledger.close()));
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => server.close());

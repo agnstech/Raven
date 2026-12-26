@@ -1,0 +1,875 @@
+import { useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Download,
+  Plus,
+  Search,
+  BookOpen,
+  Pencil,
+} from "lucide-react";
+import {
+  displayDate,
+  money,
+  type ScreenProps,
+  type Invoice,
+  type Party,
+  type Posting,
+} from "./books";
+import "./accounts.css";
+
+type Cell = string | number;
+function Export({ name, rows }: { name: string; rows: Cell[][] }) {
+  function download() {
+    const data = rows
+      .map((row) =>
+        row
+          .map((value) => {
+            const s =
+              typeof value === "number"
+                ? (value / 100).toFixed(2)
+                : /^[\s\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value)
+                  ? "'" + value
+                  : value;
+            return '"' + s.replaceAll('"', '""') + '"';
+          })
+          .join(","),
+      )
+      .join("\r\n");
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(new Blob(["\ufeff", data], { type: "text/csv;charset=utf-8" }));
+    a.href = url;
+    a.download = name + ".csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  return (
+    <button className="ac-btn" onClick={download} disabled={rows.length < 2}>
+      <Download size={15} />
+      Export CSV
+    </button>
+  );
+}
+function Heading({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <header className="ac-row">
+      <h1>{title}</h1>
+      <div className="ac-tools">{children}</div>
+    </header>
+  );
+}
+function Tabs({
+  options,
+  value,
+  onChange,
+}: {
+  options: string[];
+  value: string;
+  onChange: (s: string) => void;
+}) {
+  return (
+    <div className="ac-tabs">
+      {options.map((x) => (
+        <button key={x} aria-pressed={x === value} onClick={() => onChange(x)}>
+          {x}
+        </button>
+      ))}
+    </div>
+  );
+}
+function Find({ label, value, set }: { label: string; value: string; set: (s: string) => void }) {
+  return (
+    <label className="ac-search">
+      <Search size={16} />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  );
+}
+function Empty({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="ac-empty">
+      <BookOpen size={24} />
+      <h2>{title}</h2>
+      <p>{detail}</p>
+      <div className="ac-tools">{children}</div>
+    </div>
+  );
+}
+function Grid({
+  headers,
+  children,
+  numeric = [],
+}: {
+  headers: string[];
+  children: ReactNode;
+  numeric?: string[];
+}) {
+  return (
+    <div className="ac-grid" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>
+            {headers.map((h) => (
+              <th key={h} className={numeric.includes(h) ? "ac-num" : ""} scope="col">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+function usePeriod(month?: string) {
+  const [from, start] = useState(month ? month + "-01" : ""),
+    [to, end] = useState(() => {
+      if (!month) return "";
+      const date = new Date(month + "-01T00:00:00Z");
+      date.setUTCMonth(date.getUTCMonth() + 1, 0);
+      return date.toISOString().slice(0, 10);
+    });
+  const reset = () => {
+    start("");
+    end("");
+  };
+  const invalid = !!(from && to && from > to);
+  return {
+    from,
+    to,
+    reset,
+    invalid,
+    includes: ({ date }: { date: string }) => (!from || date >= from) && (!to || date <= to),
+    controls: (
+      <div className="ac-tools">
+        <label>
+          From <input type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
+        </label>
+        <label>
+          To <input type="date" min={from} value={to} onChange={(e) => end(e.target.value)} />
+        </label>
+        {(from || to) && (
+          <button className="ac-link" onClick={reset}>
+            All dates
+          </button>
+        )}
+        {invalid && <span role="alert">End date must be on or after start date.</span>}
+      </div>
+    ),
+  };
+}
+function matches(q: string, ...fields: string[]) {
+  return fields.join(" ").toLowerCase().includes(q.trim().toLowerCase());
+}
+function byDate(a: { date: string }, b: { date: string }) {
+  return a.date.localeCompare(b.date);
+}
+function due(i: Invoice) {
+  return i.status === "issued" ? i.total - i.paid : 0;
+}
+function balances(invoices: Invoice[]) {
+  const totals = new Map<string, { sale: number; purchase: number }>();
+  for (const i of invoices) {
+    const b = totals.get(i.partyId) ?? { sale: 0, purchase: 0 };
+    b[i.kind] += due(i);
+    totals.set(i.partyId, b);
+  }
+  return (id: string) => totals.get(id) ?? { sale: 0, purchase: 0 };
+}
+function links({ books, go }: ScreenProps) {
+  const parties = new Map(books.parties.map((p) => [p.id, p.name])),
+    numbers = new Map(books.invoices.map((i) => [i.id, i.number]));
+  const party = (id: string) => parties.get(id) ?? "Unknown contact";
+  const number = (id: string) => numbers.get(id) ?? "—";
+  return {
+    party,
+    number,
+    contact: (id: string) => (
+      <button className="ac-link" onClick={() => go({ page: "party", id })}>
+        {party(id)}
+      </button>
+    ),
+    invoice: (id: string) => (
+      <button className="ac-link" onClick={() => go({ page: "invoice", id })}>
+        {number(id)}
+      </button>
+    ),
+  };
+}
+function NewInvoice({ p, party }: { p: ScreenProps; party?: Party | undefined }) {
+  return (
+    <>
+      {(["sale", "purchase"] as const).map((kind) =>
+        party?.role === (kind === "sale" ? "supplier" : "customer") ? null : (
+          <button
+            key={kind}
+            className="ac-btn primary"
+            onClick={() => p.go({ page: "compose", kind, ...(party ? { partyId: party.id } : {}) })}
+          >
+            <Plus size={15} />
+            New {kind}
+          </button>
+        ),
+      )}
+    </>
+  );
+}
+function Contacts(p: ScreenProps) {
+  const [q, set] = useState(""),
+    [tab, change] = useState("All");
+  const balance = balances(p.books.invoices);
+  const role = tab === "Customers" ? "customer" : tab === "Suppliers" ? "supplier" : undefined;
+  const rows = p.books.parties
+    .filter(
+      (x) =>
+        (!role || x.role === "both" || x.role === role) &&
+        matches(q, x.name, x.phone, x.email, x.taxId),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const add = (
+    <button className="ac-btn primary" onClick={() => p.editParty(undefined, undefined, role)}>
+      <Plus size={16} />
+      Add contact
+    </button>
+  );
+  return (
+    <>
+      <Heading title="Contacts">
+        <Export
+          name="contacts"
+          rows={[
+            ["Name", "Role", "Phone", "Email", "Tax ID", "Address", "Receivable", "Payable"],
+            ...rows.map((x) => [
+              x.name,
+              x.role,
+              x.phone,
+              x.email,
+              x.taxId,
+              x.address,
+              balance(x.id).sale,
+              balance(x.id).purchase,
+            ]),
+          ]}
+        />
+        {add}
+      </Heading>
+      <div className="ac-row">
+        <Tabs options={["All", "Customers", "Suppliers"]} value={tab} onChange={change} />
+        <Find label="Search contacts" value={q} set={set} />
+      </div>
+      {rows.length ? (
+        <Grid
+          headers={["Name", "Type", "Phone", "Receivable", "Payable"]}
+          numeric={["Receivable", "Payable"]}
+        >
+          {rows.map((x) => (
+            <tr key={x.id}>
+              <td>
+                <button className="ac-person" onClick={() => p.go({ page: "party", id: x.id })}>
+                  <span>{Array.from(x.name)[0]?.toUpperCase()}</span>
+                  <div>
+                    {x.name}
+                    <small>{x.email}</small>
+                  </div>
+                </button>
+              </td>
+              <td>
+                <span className="ac-tag">{x.role}</span>
+              </td>
+              <td>{x.phone || "—"}</td>
+              <td className="ac-num">{money(balance(x.id).sale)}</td>
+              <td className="ac-num">{money(balance(x.id).purchase)}</td>
+            </tr>
+          ))}
+        </Grid>
+      ) : q ? (
+        <Empty title="No matching contacts" detail="Try a different name, phone number or email.">
+          <button className="ac-btn" onClick={() => set("")}>
+            Clear search
+          </button>
+        </Empty>
+      ) : (
+        <Empty
+          title={role ? "No " + tab.toLowerCase() + " yet" : "Add your first contact"}
+          detail="Keep invoices, payment history and balances together for each contact."
+        >
+          {add}
+        </Empty>
+      )}
+    </>
+  );
+}
+function Profile({ p, party }: { p: ScreenProps; party: Party }) {
+  const [tab, change] = useState("Invoices");
+  const period = usePeriod();
+  const invoices = p.books.invoices.filter((i) => i.partyId === party.id);
+  const rows = invoices.filter(period.includes).sort(byDate).reverse();
+  const b = balances(invoices)(party.id);
+  return (
+    <>
+      <button className="ac-link" onClick={() => p.go({ page: "contacts" })}>
+        <ArrowLeft size={14} />
+        Contacts
+      </button>
+      <Heading title={party.name}>
+        <button className="ac-btn" onClick={() => p.editParty(party)}>
+          <Pencil size={14} />
+          Edit contact
+        </button>
+        <NewInvoice p={p} party={party} />
+      </Heading>
+      <div className="ac-profile">
+        <div>
+          <span className="ac-tag">{party.role}</span>
+          {Object.entries({
+            email: party.email,
+            phone: party.phone,
+            tax: party.taxId && "GSTIN · " + party.taxId,
+            address: party.address,
+          }).map(([name, value]) => (value ? <p key={name}>{value}</p> : null))}
+        </div>
+        <div>
+          <span>
+            <ArrowDownLeft size={16} />
+            To receive
+          </span>
+          <strong>{money(b.sale)}</strong>
+        </div>
+        <div>
+          <span>
+            <ArrowUpRight size={16} />
+            To pay
+          </span>
+          <strong>{money(b.purchase)}</strong>
+        </div>
+      </div>
+      <div className="ac-row">
+        <Tabs options={["Invoices", "Statement"]} value={tab} onChange={change} />
+        {period.controls}
+      </div>
+      {!period.invalid &&
+        (tab === "Statement" ? (
+          <Entries p={p} party={party} period={period} />
+        ) : rows.length ? (
+          <>
+            <div className="ac-row">
+              <h2>Invoice history</h2>
+              <Export
+                name="invoice-history"
+                rows={[
+                  ["Date", "Number", "Type", "Status", "Total", "Paid", "Outstanding"],
+                  ...rows.map((i) => [i.date, i.number, i.kind, i.status, i.total, i.paid, due(i)]),
+                ]}
+              />
+            </div>
+            <Grid
+              headers={["Date", "Invoice", "Type", "Status", "Total", "Outstanding", "Action"]}
+              numeric={["Total", "Outstanding"]}
+            >
+              {rows.map((i) => (
+                <tr key={i.id}>
+                  <td>{displayDate(i.date)}</td>
+                  <td>
+                    <button className="ac-link" onClick={() => p.go({ page: "invoice", id: i.id })}>
+                      {i.number || "Draft"}
+                    </button>
+                  </td>
+                  <td className="capitalize">{i.kind}</td>
+                  <td>
+                    <span className="ac-tag">
+                      {i.status === "issued"
+                        ? due(i)
+                          ? i.paid
+                            ? "Part paid"
+                            : "Unpaid"
+                          : "Paid"
+                        : i.status}
+                    </span>
+                  </td>
+                  <td className="ac-num">{money(i.total)}</td>
+                  <td className="ac-num">{money(due(i))}</td>
+                  <td>
+                    {due(i) > 0 && (
+                      <button className="ac-link" disabled={p.busy} onClick={() => p.pay(i)}>
+                        {i.kind === "sale" ? "Receive" : "Pay"}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </Grid>
+          </>
+        ) : (
+          <Empty
+            title="No invoices in this period"
+            detail="New sales and purchases for this contact appear here."
+          >
+            {period.from || period.to ? (
+              <button className="ac-btn" onClick={period.reset}>
+                All dates
+              </button>
+            ) : (
+              <NewInvoice p={p} party={party} />
+            )}
+          </Empty>
+        ))}
+    </>
+  );
+}
+function signed(value: number) {
+  return money(Math.abs(value)) + (value > 0 ? " Dr" : value < 0 ? " Cr" : "");
+}
+function net(line: Posting) {
+  return line.debit - line.credit;
+}
+type Period = ReturnType<typeof usePeriod>;
+function Entries({
+  p,
+  party,
+  account,
+  period,
+}: {
+  p: ScreenProps;
+  party?: Party | undefined;
+  account?: string | undefined;
+  period: Period;
+}) {
+  const l = links(p);
+  const running = !!(account || party);
+  const lines = p.books.postings.filter((x) =>
+    party
+      ? x.partyId === party.id && (x.account === "Receivables" || x.account === "Payables")
+      : !account || x.account === account,
+  );
+  const opening = lines.reduce((sum, x) => (x.date < period.from ? sum + net(x) : sum), 0);
+  const rows: (Posting & { balance: number })[] = [];
+  let closing = opening,
+    debit = 0,
+    credit = 0;
+  for (const x of lines.filter(period.includes).sort(byDate)) {
+    closing += net(x);
+    debit += x.debit;
+    credit += x.credit;
+    rows.push({ ...x, balance: closing });
+  }
+  const headers = [
+    "Date",
+    "Invoice",
+    ...(party ? [] : ["Contact"]),
+    ...(account ? [] : ["Account"]),
+    "Memo",
+    "Debit",
+    "Credit",
+    ...(running ? ["Balance"] : []),
+  ];
+  const edge = (label: string, value: number) => (
+    <tr className="ac-total">
+      <td colSpan={headers.length - 3}>{label}</td>
+      <td className="ac-num">{label === "Closing balance" && money(debit)}</td>
+      <td className="ac-num">{label === "Closing balance" && money(credit)}</td>
+      <td className="ac-num">{signed(value)}</td>
+    </tr>
+  );
+  const csvEdge = (label: string, value: number) => [
+    label,
+    ...Array<string>(headers.length - 2).fill(""),
+    value,
+  ];
+  if (!rows.length && !(running && lines.some((x) => x.date < period.from)))
+    return <NoEntries p={p} party={party} period={period} />;
+  return (
+    <>
+      <div className="ac-row">
+        <div>
+          <h2>{party ? "Statement" : account || "Journal entries"}</h2>
+          {running && (
+            <small>
+              {party ? "Dr means they owe you. Cr means you owe them. " : ""}CSV shows credits as
+              negative balances.
+            </small>
+          )}
+        </div>
+        <Export
+          name={party ? "statement" : account || "journal"}
+          rows={[
+            [running ? "Contact or account" : "Event", ...headers],
+            ...(running
+              ? [[party?.name ?? account ?? "", ...csvEdge("Opening balance", opening)]]
+              : []),
+            ...rows.map((x) => [
+              party?.name ?? account ?? x.groupId,
+              x.date,
+              l.number(x.invoiceId),
+              ...(party ? [] : [l.party(x.partyId)]),
+              ...(account ? [] : [x.account]),
+              x.memo,
+              x.debit,
+              x.credit,
+              ...(running ? [x.balance] : []),
+            ]),
+            ...(running
+              ? [[party?.name ?? account ?? "", ...csvEdge("Closing balance", closing)]]
+              : []),
+          ]}
+        />
+      </div>
+      <Grid headers={headers} numeric={["Debit", "Credit", "Balance"]}>
+        {running && edge("Opening balance", opening)}
+        {rows.map((x, index) => (
+          <tr
+            key={x.id}
+            className={!running && index && rows[index - 1]?.groupId === x.groupId ? "ac-sub" : ""}
+          >
+            <td>{displayDate(x.date)}</td>
+            <td>{l.invoice(x.invoiceId)}</td>
+            {!party && <td>{l.contact(x.partyId)}</td>}
+            {!account && <td>{x.account}</td>}
+            <td className="ac-memo">{x.memo}</td>
+            <td className="ac-num">{x.debit ? money(x.debit) : "—"}</td>
+            <td className="ac-num">{x.credit ? money(x.credit) : "—"}</td>
+            {running && <td className="ac-num">{signed(x.balance)}</td>}
+          </tr>
+        ))}
+        {running ? (
+          edge("Closing balance", closing)
+        ) : (
+          <tr className="ac-total">
+            <td colSpan={headers.length - 2}>Period totals</td>
+            <td className="ac-num">{money(debit)}</td>
+            <td className="ac-num">{money(credit)}</td>
+          </tr>
+        )}
+      </Grid>
+    </>
+  );
+}
+function NoEntries({
+  p,
+  party,
+  period,
+}: {
+  p: ScreenProps;
+  party?: Party | undefined;
+  period: Period;
+}) {
+  return (
+    <Empty
+      title="No ledger entries"
+      detail="Issued invoices and recorded payments create entries automatically."
+    >
+      {period.from || period.to ? (
+        <button className="ac-btn" onClick={period.reset}>
+          All dates
+        </button>
+      ) : (
+        <NewInvoice p={p} party={party} />
+      )}
+    </Empty>
+  );
+}
+function Trial({
+  p,
+  period,
+  select,
+}: {
+  p: ScreenProps;
+  period: Period;
+  select: (account: string) => void;
+}) {
+  const sums = new Map<string, { opening: number; debit: number; credit: number }>();
+  for (const x of p.books.postings) {
+    if (period.to && x.date > period.to) continue;
+    const s = sums.get(x.account) ?? { opening: 0, debit: 0, credit: 0 };
+    if (x.date < period.from) s.opening += net(x);
+    else {
+      s.debit += x.debit;
+      s.credit += x.credit;
+    }
+    sums.set(x.account, s);
+  }
+  const rows = Array.from(sums, ([account, s]) => {
+    const close = s.opening + s.debit - s.credit;
+    return {
+      account,
+      values: [s.opening, s.debit, s.credit, Math.max(close, 0), Math.max(-close, 0)],
+    };
+  }).sort((a, b) => a.account.localeCompare(b.account));
+  const headers = [
+    "Account",
+    "Opening",
+    "Period debit",
+    "Period credit",
+    "Closing Dr",
+    "Closing Cr",
+  ];
+  const totals = headers
+    .slice(1)
+    .map((_, i) => rows.reduce((sum, r) => sum + (r.values[i] ?? 0), 0));
+  if (!rows.length) return <NoEntries p={p} period={period} />;
+  return (
+    <>
+      <div className="ac-row">
+        <small>
+          Choose an account to inspect its entries. Opening credits export as negative amounts.
+        </small>
+        <Export
+          name="trial-balance"
+          rows={[headers, ...rows.map((r) => [r.account, ...r.values]), ["Totals", ...totals]]}
+        />
+      </div>
+      <Grid headers={headers} numeric={headers.slice(1)}>
+        {[...rows, { account: "Totals", values: totals }].map((r) => (
+          <tr key={r.account} className={r.account === "Totals" ? "ac-total" : ""}>
+            <td>
+              {r.account === "Totals" ? (
+                r.account
+              ) : (
+                <button className="ac-link" onClick={() => select(r.account)}>
+                  {r.account}
+                </button>
+              )}
+            </td>
+            {r.values.map((v, i) => (
+              <td className="ac-num" key={headers[i + 1]}>
+                {i ? money(v) : signed(v)}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </Grid>
+    </>
+  );
+}
+function Ledger(p: ScreenProps) {
+  const [tab, change] = useState("Journal"),
+    [account, set] = useState("");
+  const period = usePeriod();
+  const accounts = [...new Set(p.books.postings.map((x) => x.account))].sort();
+  const current = accounts.find((x) => x === account) ?? accounts[0];
+  return (
+    <>
+      <Heading title="Ledger">{period.controls}</Heading>
+      <div className="ac-row">
+        <Tabs
+          options={["Journal", "Account ledger", "Trial balance"]}
+          value={tab}
+          onChange={change}
+        />
+        {tab === "Account ledger" && current && (
+          <select aria-label="Ledger account" value={current} onChange={(e) => set(e.target.value)}>
+            {accounts.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      {!period.invalid &&
+        (tab === "Trial balance" ? (
+          <Trial
+            p={p}
+            period={period}
+            select={(x) => {
+              set(x);
+              change("Account ledger");
+            }}
+          />
+        ) : (
+          <Entries p={p} period={period} account={tab === "Journal" ? undefined : current} />
+        ))}
+    </>
+  );
+}
+function Payments(p: ScreenProps) {
+  const [tab, change] = useState("All"),
+    [q, set] = useState(""),
+    [adding, toggle] = useState(false);
+  const period = usePeriod(p.route.page === "payments" ? p.route.month : undefined),
+    l = links(p);
+  const invoices = new Map(p.books.invoices.map((i) => [i.id, i]));
+  const [choice, choose] = useState("");
+  const selected = invoices.get(choice);
+  const open = p.books.invoices.filter((i) => due(i) > 0).sort(byDate);
+  const rows = p.books.payments
+    .filter((x) => !x.reversed && period.includes(x))
+    .map((x) => ({ ...x, type: invoices.get(x.invoiceId)?.kind === "sale" ? "Received" : "Paid" }))
+    .filter(
+      (x) =>
+        (tab === "All" || x.type === tab) &&
+        matches(q, l.party(x.partyId), l.number(x.invoiceId), x.reference, x.method),
+    )
+    .sort(byDate)
+    .reverse();
+  const headers = ["Date", "Contact", "Invoice", "Direction", "Account", "Reference", "Amount"];
+  return (
+    <>
+      <Heading title="Payments">
+        <Export
+          name="payments"
+          rows={[
+            headers,
+            ...rows.map((x) => [
+              x.date,
+              l.party(x.partyId),
+              l.number(x.invoiceId),
+              x.type,
+              x.method,
+              x.reference,
+              x.amount,
+            ]),
+          ]}
+        />
+        <button className="ac-btn primary" aria-expanded={adding} onClick={() => toggle(!adding)}>
+          {adding ? (
+            "Cancel"
+          ) : (
+            <>
+              <Plus size={16} />
+              New payment
+            </>
+          )}
+        </button>
+      </Heading>
+      {adding &&
+        (open.length ? (
+          <div className="ac-picker">
+            <label>
+              Choose an outstanding invoice
+              <select
+                value={selected && due(selected) > 0 ? choice : ""}
+                disabled={p.busy}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="" disabled>
+                  Select invoice…
+                </option>
+                {open.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.kind === "sale" ? "Receive" : "Pay"} · {i.number} · {l.party(i.partyId)} ·{" "}
+                    {money(due(i))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="ac-btn primary"
+              disabled={p.busy || !selected || due(selected) <= 0}
+              onClick={() => {
+                if (selected && due(selected) > 0) {
+                  toggle(false);
+                  choose("");
+                  p.pay(selected);
+                }
+              }}
+            >
+              Continue
+            </button>
+          </div>
+        ) : (
+          <Empty
+            title="No outstanding invoices"
+            detail="Issue a sale or purchase before recording a payment."
+          >
+            <NewInvoice p={p} />
+          </Empty>
+        ))}
+      <div className="ac-row">
+        <Tabs options={["All", "Received", "Paid"]} value={tab} onChange={change} />
+        <Find label="Search payments" value={q} set={set} />
+      </div>
+      {period.controls}
+      {!period.invalid &&
+        (rows.length ? (
+          <Grid headers={headers} numeric={["Amount"]}>
+            {rows.map((x) => (
+              <tr key={x.id}>
+                <td>{displayDate(x.date)}</td>
+                <td>{l.contact(x.partyId)}</td>
+                <td>{l.invoice(x.invoiceId)}</td>
+                <td>
+                  <span className={"ac-tag " + x.type}>
+                    {x.type === "Received" ? (
+                      <ArrowDownLeft size={14} />
+                    ) : (
+                      <ArrowUpRight size={14} />
+                    )}
+                    {x.type}
+                  </span>
+                </td>
+                <td className="capitalize">{x.method}</td>
+                <td>{x.reference || "—"}</td>
+                <td className="ac-num">{money(x.amount)}</td>
+              </tr>
+            ))}
+          </Grid>
+        ) : q || tab !== "All" || period.from || period.to ? (
+          <Empty title="No matching payments" detail="Try another period or clear the filters.">
+            <button
+              className="ac-btn"
+              onClick={() => {
+                period.reset();
+                change("All");
+                set("");
+              }}
+            >
+              Clear filters
+            </button>
+          </Empty>
+        ) : (
+          !adding && (
+            <Empty
+              title="No payments yet"
+              detail="Track money received from customers and paid to suppliers."
+            >
+              {open.length ? (
+                <button className="ac-btn" onClick={() => toggle(true)}>
+                  Choose invoice
+                </button>
+              ) : (
+                <NewInvoice p={p} />
+              )}
+            </Empty>
+          )
+        ))}
+    </>
+  );
+}
+export function Accounts(p: ScreenProps) {
+  const route = p.route;
+  const party = route.page === "party" ? p.books.parties.find((x) => x.id === route.id) : undefined;
+  return (
+    <section className="ac" key={p.books.company.id}>
+      {route.page === "contacts" ? (
+        <Contacts {...p} />
+      ) : route.page === "party" ? (
+        party ? (
+          <Profile key={party.id} p={p} party={party} />
+        ) : (
+          <Empty title="Contact unavailable" detail="Choose another contact from your directory.">
+            <button className="ac-btn" onClick={() => p.go({ page: "contacts" })}>
+              View contacts
+            </button>
+          </Empty>
+        )
+      ) : route.page === "ledger" ? (
+        <Ledger {...p} />
+      ) : route.page === "payments" ? (
+        <Payments key={route.month} {...p} />
+      ) : null}
+    </section>
+  );
+}

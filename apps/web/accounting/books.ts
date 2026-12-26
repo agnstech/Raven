@@ -1,0 +1,192 @@
+// Browser and local server wire contract. All amounts are integer paise (INR).
+export interface Template {
+  logo?: string; // PNG/JPEG data URI for edits, or a logo key in stored invoices
+  upiId?: string;
+  bankDetails?: string;
+  extra?: string;
+  layout: "modern" | "classic" | "minimal";
+  accent: string; // #rrggbb
+  title: string;
+  footer: string;
+  terms: string;
+  showTax: boolean; // hide column only for zero tax
+}
+export interface Details {
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  taxId: string;
+}
+export interface Company extends Details {
+  id: string;
+  prefix: string;
+  template: Template;
+}
+export interface Party extends Details {
+  id: string;
+  role: "customer" | "supplier" | "both";
+}
+export interface Item {
+  hsn?: string;
+  unit?: string;
+  description: string;
+  quantity: number; // positive integer units
+  rate: number; // paise, nonnegative
+  taxBps: number; // 1800 = 18%
+}
+export interface DocumentInput {
+  taxMode?: "local" | "interstate" | "none";
+  placeOfSupply?: string;
+  shipTo?: string;
+  kind: "sale" | "purchase";
+  partyId: string;
+  date: string; // YYYY-MM-DD
+  dueDate: string;
+  reference: string; // optional vendor number or PO
+  notes: string;
+  items: Item[];
+}
+export interface Invoice extends DocumentInput {
+  id: string;
+  number: string;
+  status: "draft" | "issued" | "void";
+  subtotal: number;
+  tax: number;
+  total: number;
+  paid: number;
+  company: Company; // frozen when issued
+  party: Party;
+}
+export interface Payment {
+  reversed?: boolean;
+  id: string;
+  invoiceId: string;
+  partyId: string;
+  date: string;
+  amount: number;
+  method: "bank" | "cash";
+  reference: string;
+}
+export interface Posting {
+  id: string; // unique line
+  groupId: string; // journal event
+  invoiceId: string;
+  partyId: string;
+  date: string;
+  memo: string;
+  account:
+    | "Receivables"
+    | "Payables"
+    | "Sales"
+    | "Purchases"
+    | "Input tax"
+    | "Output tax"
+    | "Cash"
+    | "Bank";
+  debit: number;
+  credit: number;
+}
+export interface Books {
+  // Frozen logos are indexed once per company, even across many invoices.
+  logos?: Record<string, string>;
+  companies: { id: string; name: string }[];
+  company: Company | null;
+  revision: number; // per company, 0 on creation request
+  parties: Party[];
+  invoices: Invoice[];
+  payments: Payment[];
+  postings: Posting[]; // oldest insertion first
+}
+export type Command =
+  | { type: "createCompany"; details: Details; prefix: string }
+  | { type: "updateCompany"; details: Details; prefix: string }
+  | { type: "saveTemplate"; template: Template }
+  | { type: "saveParty"; id?: string; party: Omit<Party, "id"> }
+  | { type: "saveInvoice"; id?: string; invoice: DocumentInput; issue: boolean }
+  | { type: "voidInvoice"; id: string }
+  | { type: "deleteDraft"; id: string }
+  | { type: "reversePayment"; id: string }
+  | { type: "pay"; payment: Omit<Payment, "id" | "partyId" | "reversed"> };
+
+export const defaultTemplate: Template = {
+  layout: "modern",
+  accent: "#5046d6",
+  title: "Invoice",
+  footer: "Thank you for your business.",
+  terms: "",
+  showTax: true,
+};
+export const emptyDetails: Details = { name: "", phone: "", email: "", address: "", taxId: "" };
+// Half-up tax per line, fail closed on unsafe intermediate or aggregate values.
+export function totals(items: Item[]) {
+  let subtotal = 0,
+    tax = 0;
+  for (const item of items) {
+    if (
+      !Number.isSafeInteger(item.quantity) ||
+      item.quantity <= 0 ||
+      !Number.isSafeInteger(item.rate) ||
+      item.rate < 0 ||
+      !Number.isSafeInteger(item.taxBps) ||
+      item.taxBps < 0 ||
+      item.taxBps > 10000
+    )
+      throw new Error("Check the quantity, rate and tax on each line.");
+    const value = item.rate * item.quantity;
+    if (!Number.isSafeInteger(value)) throw new Error("Amount is too large.");
+    subtotal += value;
+    tax += Number((BigInt(value) * BigInt(item.taxBps) + 5000n) / 10000n);
+    if (!Number.isSafeInteger(subtotal + tax)) throw new Error("Total is too large.");
+  }
+  return { subtotal, tax, total: subtotal + tax };
+}
+export function money(paise: number) {
+  return (
+    (paise < 0 ? "−" : "") +
+    "₹" +
+    (Math.abs(paise) / 100).toLocaleString("en-IN", {
+      minimumFractionDigits: paise % 100 ? 2 : 0,
+      maximumFractionDigits: 2,
+    })
+  );
+}
+export function today() {
+  const date = new Date();
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+export function displayDate(value: string) {
+  return new Date(value + "T00:00:00").toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+export type Route =
+  | {
+      page: "home" | "contacts" | "ledger" | "settings" | "template";
+    }
+  | { page: "sales" | "purchases"; filter?: "Open" | "Overdue" }
+  | { page: "payments"; month?: string }
+  | { page: "party"; id: string }
+  | { page: "invoice"; id: string }
+  | {
+      page: "compose";
+      kind: "sale" | "purchase";
+      id?: string;
+      partyId?: string;
+      suggestion?: { item: Item; customer: string };
+    };
+export interface ScreenProps {
+  books: Books & { company: Company };
+  route: Route;
+  go: (route: Route) => void;
+  save: (command: Command) => Promise<Books>; // updates parent, throws Error on failure, new records appended
+  busy: boolean;
+  editParty: (party?: Party, onSaved?: (party: Party) => void, role?: Party["role"]) => void;
+  pay: (invoice: Invoice) => void;
+}
