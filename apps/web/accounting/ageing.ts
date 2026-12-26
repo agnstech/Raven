@@ -1,4 +1,5 @@
 import { displayDate, money, type Books, type Invoice, type Party } from "./books";
+import { outstanding } from "./financialStatements";
 
 export const bands = ["Not due", "1–30 days", "31–60 days", "61–90 days", "90+ days"] as const;
 
@@ -28,8 +29,7 @@ export function ageingReport(
   const now = Date.parse(asOf);
   for (const invoice of books.invoices) {
     if (invoice.kind !== kind || invoice.status !== "issued" || invoice.date > asOf) continue;
-    // Paid already reflects allocations and reversals. Never subtract ledger entries again.
-    const balance = invoice.total - invoice.paid;
+    const balance = outstanding(invoice);
     if (balance <= 0) continue;
     const party = contacts.get(invoice.partyId) ?? invoice.party;
     if (
@@ -111,7 +111,8 @@ export function ageingCsv(report: ReturnType<typeof ageingReport>) {
       "Days overdue",
       "Ageing",
       "Total (INR)",
-      "Paid / credited (INR)",
+      "Paid (INR)",
+      report.kind === "sale" ? "Credit notes (INR)" : "Debit notes (INR)",
       "Outstanding (INR)",
     ]),
   ];
@@ -127,7 +128,9 @@ export function ageingCsv(report: ReturnType<typeof ageingReport>) {
           invoice.dueDate,
           String(days),
           bands[bandFor(days)],
-          ...[invoice.total, invoice.paid, balance].map((value) => (value / 100).toFixed(2)),
+          ...[invoice.total, invoice.paid, invoice.credited ?? 0, balance].map((value) =>
+            (value / 100).toFixed(2),
+          ),
         ]),
       );
     }

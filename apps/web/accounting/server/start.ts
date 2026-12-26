@@ -3,7 +3,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { dailyBackups } from "./backup.ts";
+import { backupBeforeUpgrade, dailyBackups } from "./backup.ts";
+import { LocalAccess } from "./access.ts";
 import { createApp } from "./http.ts";
 import { Ledger } from "./ledger.ts";
 
@@ -20,7 +21,25 @@ const appData =
 const url = "http://127.0.0.1:" + port;
 const launch = process.argv.includes("--open") && platform === "win32";
 function openBrowser() {
-  NodeChildProcess.execFile("explorer.exe", [url], { windowsHide: true }, () => {});
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of [
+    "SystemRoot",
+    "WINDIR",
+    "SystemDrive",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+  ]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  NodeChildProcess.execFile(
+    NodePath.join(env.SystemRoot || "C:\\Windows", "explorer.exe"),
+    [url],
+    { windowsHide: true, env },
+    () => {},
+  );
 }
 if (launch) {
   const running = await fetch(url + "/api/health", {
@@ -37,10 +56,13 @@ if (launch) {
 const directory =
   process.env.RAVEN_DATA_DIR || process.env.AARA_DATA_DIR || NodePath.join(appData, "Aara");
 NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+await backupBeforeUpgrade(directory);
 const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
 const backups = dailyBackups(directory, ledger);
 await backups.run();
-const server = createApp(ledger);
+const access = new LocalAccess(NodePath.join(directory, "access.sqlite"));
+const server = createApp(ledger, undefined, undefined, access);
+server.once("close", () => access.close());
 server.listen(port, "127.0.0.1", () => {
   console.log("Raven running at " + url + "\nKeep this window open. Press Ctrl+C to stop Raven.");
   if (launch) openBrowser();

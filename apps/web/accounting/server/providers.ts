@@ -12,11 +12,20 @@ import {
   type ChatRequest,
 } from "../chat.ts";
 import { Problem } from "./ledger.ts";
+import { styleAnswer, styleInstruction, styleRequest, type StyleImage } from "./style.ts";
 
 interface Connection {
   provider: Provider;
   home?: string;
   binary?: string;
+  compatible?: { endpoint: string; key: string };
+}
+interface Generation {
+  model: string;
+  effort: string;
+  system: string;
+  prompt: string;
+  image?: StyleImage;
 }
 const ollama = "http://127.0.0.1:11434/api";
 const claude = "https://api.anthropic.com/v1";
@@ -117,6 +126,85 @@ export async function codexAccounts(
     });
   return accounts;
 }
+export function compatibleConnection(): Connection {
+  const provider: Provider = {
+    id: "compatible",
+    kind: "compatible",
+    name: "OpenAI-compatible",
+    models: [],
+  };
+  const unavailable = (setup: string) => ({ provider: { ...provider, setup } });
+  const base = process.env.RAVEN_AI_BASE_URL?.trim();
+  const key = process.env.RAVEN_AI_API_KEY?.trim();
+  const models = process.env.RAVEN_AI_MODELS?.trim();
+  if (!base || !key || !models)
+    return unavailable(
+      "Set RAVEN_AI_BASE_URL, RAVEN_AI_API_KEY and RAVEN_AI_MODELS on the Raven server, then restart.",
+    );
+  const url = URL.parse(base);
+  if (
+    !url ||
+    !/^https?:\/\/[^/]/i.test(base) ||
+    /[\\?#\s]/.test(base) ||
+    url.username ||
+    url.password ||
+    (url.protocol === "http:" &&
+      url.hostname !== "localhost" &&
+      url.hostname !== "[::1]" &&
+      !/^127\.\d+\.\d+\.\d+$/.test(url.hostname))
+  )
+    return unavailable(
+      "Use an HTTPS base URL without credentials, query or fragment. HTTP is allowed only on loopback.",
+    );
+  if (/\/chat\/completions\/*$/i.test(url.pathname))
+    return unavailable("Remove /chat/completions from RAVEN_AI_BASE_URL and restart Raven.");
+  if (!/^[!-~]+$/.test(key))
+    return unavailable("Check RAVEN_AI_API_KEY for spaces or line breaks, then restart Raven.");
+  const ids = [...new Set(models.split(",").map((id) => id.trim()))];
+  if (ids.some((id) => !/^\w[\w./:@+-]{0,159}$/.test(id) || id.includes("://") || id.includes(key)))
+    return unavailable(
+      "Check RAVEN_AI_MODELS. Use comma-separated model IDs up to 160 characters each, without spaces or secrets.",
+    );
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/chat/completions";
+  provider.models = ids.map((id) => ({ id, name: id }));
+  return { provider, compatible: { endpoint: url.href, key } };
+}
+
+async function runCompatible(connection: Connection, request: Generation, signal: AbortSignal) {
+  const config = connection.compatible;
+  if (!config || request.image) throw new Problem("Select a configured text model.");
+  const response = await fetch(config.endpoint, {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.key },
+    body: JSON.stringify({
+      model: request.model,
+      stream: false,
+      messages: [
+        { role: "system", content: request.system },
+        { role: "user", content: request.prompt },
+      ],
+    }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 401 || response.status === 403)
+      throw new Problem("Check RAVEN_AI_API_KEY and model access on the Raven server.", 502);
+    if (response.status === 429)
+      throw new Problem("Provider limit reached. Check your quota or try again later.", 429);
+    throw new Problem(
+      "Check the provider’s base URL and Chat Completions model ID, then retry.",
+      502,
+    );
+  }
+  const data = await response.json();
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== "string" || !text.trim() || text.includes(config.key))
+    throw new Problem("The provider returned no usable text. Try another chat model.", 502);
+  return text;
+}
+
 function claudeHeaders() {
   return { "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" };
 }
@@ -150,7 +238,7 @@ async function discover(kind: "ollama" | "claude"): Promise<Connection> {
   return { provider };
 }
 
-export function codexArgs(model: string, effort: string) {
+export function codexArgs(model: string, effort: string, imagePath?: string) {
   return [
     "exec",
     "--ephemeral",
@@ -169,6 +257,7 @@ export function codexArgs(model: string, effort: string) {
     "--json",
     ...(model === "default" ? [] : ["--model", model]),
     ...(effort ? ["--effort", effort] : []),
+    ...(imagePath ? ["--image", imagePath] : []),
     "-",
   ];
 }
@@ -186,15 +275,23 @@ export function codexAnswer(stdout: string) {
   }
   return text;
 }
-async function runCodex(
-  connection: Connection,
-  request: ChatRequest,
-  input: string,
-  signal: AbortSignal,
-) {
+async function runCodex(connection: Connection, request: Generation, signal: AbortSignal) {
   if (!connection.binary || !connection.home) throw new Problem("Codex unavailable.");
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "aara-chat-"));
   try {
+    let imagePath: string | undefined;
+    if (request.image) {
+      imagePath = NodePath.join(
+        directory,
+        request.image.mime === "image/png" ? "reference.png" : "reference.jpg",
+      );
+      await NodeFSP.writeFile(imagePath, request.image.base64, {
+        encoding: "base64",
+        flag: "wx",
+        mode: 0o600,
+        signal,
+      });
+    }
     const env: Record<string, string> = { CODEX_HOME: connection.home };
     for (const key of [
       "PATH",
@@ -217,24 +314,57 @@ async function runCodex(
     const output = await new Promise<string>((resolve, reject) => {
       const proc = NodeChildProcess.execFile(
         connection.binary!,
-        codexArgs(request.model, request.effort),
+        codexArgs(request.model, request.effort, imagePath),
         { env, cwd: directory, windowsHide: true, signal, maxBuffer: 2_000_000, encoding: "utf8" },
         (error, stdout) => (error ? reject(new Error("Codex failed")) : resolve(stdout)),
       );
       proc.stdin?.on("error", () => {});
-      proc.stdin?.end(input);
+      proc.stdin?.end(request.system + "\n\n" + request.prompt);
     });
     return codexAnswer(output);
   } finally {
-    await NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    await NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }
 }
-async function generate(connection: Connection, request: ChatRequest, signal: AbortSignal) {
-  const system = request.draft ? draftInstruction : instruction;
-  if (connection.provider.kind === "codex")
-    return runCodex(connection, request, system + "\n\n" + request.prompt, signal);
+async function requireLocalVision(model: string, signal: AbortSignal) {
+  const response = await fetch(ollama + "/show", {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+    signal,
+  });
+  if (!response.ok) throw new Error();
+  const info = await response.json();
+  if (
+    info.remote_host ||
+    info.remote_model ||
+    !Array.isArray(info.capabilities) ||
+    !info.capabilities.includes("vision")
+  )
+    throw new Problem("Select a local Ollama model with vision support.");
+}
+
+async function generate(connection: Connection, request: Generation, signal: AbortSignal) {
+  const { system, prompt, image } = request;
+  if (connection.provider.kind === "codex") return runCodex(connection, request, signal);
+  if (connection.provider.kind === "compatible") return runCompatible(connection, request, signal);
   const cloud = connection.provider.kind === "claude";
-  const message = { role: "user", content: request.prompt };
+  if (image && !cloud) await requireLocalVision(request.model, signal);
+  const message = {
+    role: "user",
+    content:
+      cloud && image
+        ? [
+            {
+              type: "image",
+              source: { type: "base64", media_type: image.mime, data: image.base64 },
+            },
+            { type: "text", text: prompt },
+          ]
+        : prompt,
+    ...(!cloud && image ? { images: [image.base64] } : {}),
+  };
   const res = await fetch(cloud ? claude + "/messages" : ollama + "/chat", {
     method: "POST",
     redirect: "error",
@@ -244,7 +374,11 @@ async function generate(connection: Connection, request: ChatRequest, signal: Ab
       model: request.model,
       ...(cloud
         ? { system, max_tokens: 1500, messages: [message] }
-        : { stream: false, messages: [{ role: "system", content: system }, message] }),
+        : {
+            stream: false,
+            ...(image ? { format: "json" } : {}),
+            messages: [{ role: "system", content: system }, message],
+          }),
     }),
   });
   if (!res.ok) throw new Error();
@@ -271,7 +405,7 @@ async function catalog() {
     discover("ollama"),
     discover("claude"),
   ]);
-  return [...accounts, local, cloud];
+  return [...accounts, local, cloud, compatibleConnection()];
 }
 export function providerService(discoverAll = catalog, run = generate) {
   let known: Connection[] = [];
@@ -300,18 +434,61 @@ export function providerService(discoverAll = catalog, run = generate) {
       (request.effort !== "" && !model.efforts?.includes(request.effort))
     )
       throw new Problem("Check the provider, model, effort and message length.");
+    const text = await execute(
+      connection,
+      {
+        model: request.model,
+        effort: request.effort,
+        system: request.draft ? draftInstruction : instruction,
+        prompt: request.prompt,
+      },
+      cancel,
+    );
+    return { text: text.slice(0, 16000) };
+  }
+  async function style(value: unknown, cancel: AbortSignal) {
+    const request = styleRequest(value);
+    if (!known.length) await list();
+    const connection = known.find((c) => c.provider.id === request.provider);
+    if (
+      !connection ||
+      connection.provider.kind === "browser" ||
+      connection.provider.kind === "compatible" ||
+      !connection.provider.models.some((m) => m.id === request.model)
+    )
+      throw new Problem("Select an available vision provider and model.");
+    const text = await execute(
+      connection,
+      {
+        model: request.model,
+        effort: "",
+        system: styleInstruction,
+        prompt: "Visual preferences (JSON string): " + JSON.stringify(request.preferences),
+        image: request.image,
+      },
+      cancel,
+    );
+    return styleAnswer(text);
+  }
+  async function execute(connection: Connection, request: Generation, cancel: AbortSignal) {
     if (active >= 3) throw new Problem("Three requests are running. Wait or stop one.", 429);
     active++;
     const signal = AbortSignal.any([cancel, AbortSignal.timeout(120000)]);
     try {
+      signal.throwIfAborted();
       const output = await run(connection, request, signal);
+      signal.throwIfAborted();
       if (typeof output !== "string" || !output.trim()) throw new Error();
-      return { text: output.trim().slice(0, 16000) };
-    } catch {
+      return output.trim();
+    } catch (error) {
+      if (!signal.aborted && error instanceof Problem) throw error;
       throw new Problem(
         signal.aborted
           ? "Request stopped or timed out."
-          : connection.provider.name +
+          : request.image
+            ? connection.provider.name +
+              " could not analyze the reference. Check vision support, sign-in and quota."
+            : connection.provider.name +
               " could not respond. Check sign-in, model access and quota, then retry.",
         502,
       );
@@ -319,5 +496,5 @@ export function providerService(discoverAll = catalog, run = generate) {
       active--;
     }
   }
-  return { list, ask };
+  return { list, ask, style };
 }

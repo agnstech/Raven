@@ -1,0 +1,302 @@
+import { totals, type Books, type Invoice } from "./books.ts";
+import { formatPaise } from "./financialStatements.ts";
+import type { Note } from "./notes.ts";
+
+type Register = Pick<Books, "invoices" | "notes" | "postings">;
+export const checks = [
+  "GSTIN",
+  "HSN / SAC",
+  "Place of supply",
+  "Address",
+  "Document",
+  "Tax",
+  "Posting",
+] as const;
+type Check = (typeof checks)[number];
+type Flag = { check: Check; message: string };
+
+const modes = { local: "Intra-state", interstate: "Inter-state", none: "No tax" };
+const gstin = /^\d{2}[A-Z0-9]{13}$/i;
+
+function split(mode: Invoice["taxMode"], tax: bigint, localShare?: bigint) {
+  // Match Raven's printed document, including the spare paise on local tax.
+  const cgst = mode === "local" ? (localShare ?? tax / 2n) : 0n;
+  const sgst = mode === "local" ? tax - cgst : 0n;
+  const igst = mode === "interstate" ? tax : 0n;
+  return { cgst, sgst, igst, unallocated: tax - cgst - sgst - igst };
+}
+
+function summary() {
+  return {
+    count: 0,
+    notes: 0,
+    subtotal: 0n,
+    tax: 0n,
+    ...split(undefined, 0n),
+    ledgerBase: 0n,
+    ledgerTax: 0n,
+  };
+}
+
+type Journal = { group: string; date: string; base: bigint; tax: bigint; conflict: boolean };
+
+function journal(books: Register, month: string) {
+  const sale = summary();
+  const purchase = summary();
+  const entries = new Map<string, Journal>();
+  const notes = new Set(books.notes.map((n) => n.id));
+  const months = new Set<string>();
+  for (const p of books.postings) {
+    const outward = p.account === "Sales" || p.account === "Output tax";
+    if (!outward && p.account !== "Purchases" && p.account !== "Input tax") continue;
+    months.add(p.date.slice(0, 7));
+    const amount = (BigInt(p.credit) - BigInt(p.debit)) * (outward ? 1n : -1n);
+    const tax = p.account === "Input tax" || p.account === "Output tax";
+    if (p.date.startsWith(month)) {
+      const side = outward ? sale : purchase;
+      if (tax) side.ledgerTax += amount;
+      else side.ledgerBase += amount;
+    }
+
+    // The first revenue/cost group is the issue. Notes use their own IDs.
+    // Later void/reversal groups still count in the independent ledger totals.
+    const key = notes.has(p.groupId) ? p.groupId : p.invoiceId;
+    const entry = entries.get(key) ?? {
+      group: p.groupId,
+      date: p.date,
+      base: 0n,
+      tax: 0n,
+      conflict: false,
+    };
+    if (entry.group !== p.groupId) continue;
+    if (entry.date !== p.date) entry.conflict = true;
+    if (tax) {
+      entry.tax += amount;
+      entry.date = p.date;
+    } else entry.base += amount;
+    entries.set(key, entry);
+  }
+  return { sale, purchase, entries, months };
+}
+
+function invoiceLine(item: Invoice["items"][number], index: number) {
+  const line = { item, quantity: item.quantity, index };
+  try {
+    return { ...line, ...totals([item]) };
+  } catch {
+    return { ...line, subtotal: null, tax: null };
+  }
+}
+
+function review(invoice: Invoice, note: Note | undefined, entry: Journal | undefined) {
+  const doc = note ?? invoice;
+  const sign = note ? -1n : 1n;
+  const subtotal = sign * BigInt(doc.subtotal);
+  const tax = sign * BigInt(doc.tax);
+  const flags: Flag[] = [];
+  const flag = (check: Check, message: string) => flags.push({ check, message });
+  const { company, party, taxMode, items } = invoice;
+  const place = invoice.placeOfSupply?.trim() ?? "";
+  const sale = invoice.kind === "sale";
+  for (const [role, id] of [
+    ["Company", company.taxId],
+    [sale ? "Customer" : "Supplier", party.taxId],
+  ] as const) {
+    if (!id.trim()) flag("GSTIN", role + " GSTIN missing. Confirm registration status.");
+    else if (!gstin.test(id))
+      flag("GSTIN", "Check the format of the " + role.toLowerCase() + " tax ID.");
+  }
+  if (!place) flag("Place of supply", "Confirm the place of supply on the source document.");
+  if (sale && (!company.address.trim() || !party.address.trim()))
+    flag("Address", "Seller or buyer address missing. Confirm the address if e-invoicing applies.");
+  const supplier = sale ? company : party;
+  const code = /^(\d{2})\b/.exec(place)?.[1];
+  if (
+    code &&
+    gstin.test(supplier.taxId) &&
+    (taxMode === "local" || taxMode === "interstate") &&
+    (code === supplier.taxId.slice(0, 2)) !== (taxMode === "local")
+  )
+    flag(
+      "Place of supply",
+      "Check the supplier state code and place against the selected tax mode, including any special treatment.",
+    );
+  if (!taxMode) flag("Tax", "Confirm the missing tax mode before allocating tax.");
+  if (sale && !/^[a-z0-9/-]{1,16}$/i.test(doc.number))
+    flag("Document", "Check the document number, length and characters.");
+  if (!sale && !invoice.reference.trim())
+    flag("Document", "Match the bill to the supplier’s invoice number.");
+  if (note && (note.date < invoice.date || note.kind !== (sale ? "credit" : "debit")))
+    flag("Document", "Check the note date and type against its original document.");
+
+  // Returned quantities use frozen note amounts. Recomputing their tax would lose
+  // differences carried from partial returns on the same line.
+  const lines = note
+    ? note.lines.map((line) => ({ ...line, item: items[line.index] }))
+    : items.map(invoiceLine);
+  if (lines.some((line) => !/^(?:\d{4}|\d{6}|\d{8})$/.test(line.item?.hsn?.trim() ?? "")))
+    flag("HSN / SAC", "Check missing or unusual HSN / SAC codes on the lines below.");
+  if (taxMode === "none" && (tax || lines.some((line) => line.item?.taxBps)))
+    flag("Tax", "Tax or a rate is recorded on a no-tax document.");
+  if (
+    !lines.length ||
+    lines.some((line) => !line.item || line.item.rate * line.quantity !== line.subtotal) ||
+    lines.reduce((sum, line) => sum + BigInt(line.subtotal ?? 0), 0n) !== BigInt(doc.subtotal) ||
+    lines.reduce((sum, line) => sum + BigInt(line.tax ?? 0), 0n) !== BigInt(doc.tax) ||
+    doc.subtotal + doc.tax !== doc.total
+  )
+    flag("Tax", "Reconcile the saved lines, pre-tax amount, tax and total.");
+  if (!entry) flag("Posting", "No posting found. The document date is used for review.");
+  else {
+    if (entry.date !== doc.date || entry.conflict)
+      flag("Posting", "Compare the document date with the dates in the ledger.");
+    if (entry.base !== subtotal || entry.tax !== tax)
+      flag("Posting", "Check pre-tax and tax postings against the saved amounts.");
+  }
+  return {
+    invoice,
+    note,
+    lines,
+    flags,
+    place,
+    subtotal,
+    tax,
+    ...split(taxMode, tax, note?.cgst === undefined ? undefined : -BigInt(note.cgst)),
+    total: sign * BigInt(doc.total),
+    date: entry?.date ?? doc.date,
+    posted: !!entry,
+    mode: taxMode ? modes[taxMode] : "Unspecified",
+    type: note
+      ? note.kind === "credit"
+        ? "Credit note"
+        : "Debit note"
+      : sale
+        ? "Invoice"
+        : "Bill",
+    doc,
+  };
+}
+
+export type GstRow = ReturnType<typeof review>;
+
+export function gstReport(books: Register, month = "") {
+  const { sale, purchase, entries, months } = journal(books, month);
+  const invoices = new Map<string, Invoice>();
+  const rows: GstRow[] = [];
+  function add(invoice: Invoice, note?: Note) {
+    const doc = note ?? invoice;
+    const entry = entries.get(doc.id);
+    const date = entry?.date ?? doc.date;
+    months.add(date.slice(0, 7));
+    if (!date.startsWith(month)) return;
+    const row = review(invoice, note, entry);
+    rows.push(row);
+    const side = invoice.kind === "sale" ? sale : purchase;
+    side.count++;
+    if (note) side.notes++;
+    for (const key of ["subtotal", "tax", "cgst", "sgst", "igst", "unallocated"] as const)
+      side[key] += row[key];
+  }
+  for (const invoice of books.invoices) {
+    if (invoice.status !== "issued") continue;
+    invoices.set(invoice.id, invoice);
+    add(invoice);
+  }
+  for (const note of books.notes) {
+    const invoice = invoices.get(note.invoiceId);
+    if (invoice && !note.reversed) add(invoice, note);
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date) || a.doc.number.localeCompare(b.doc.number));
+  return { sale, purchase, rows, months: [...months].sort().reverse() };
+}
+
+export function filterGst(rows: GstRow[], side: string, check: string, search: string) {
+  const query = search.trim().toLowerCase();
+  return rows.filter(
+    ({ invoice, doc, flags, lines, place }) =>
+      (!side || invoice.kind === side) &&
+      (!check || flags.some((flag) => check === "any" || flag.check === check)) &&
+      (!query ||
+        [
+          doc.number,
+          invoice.number,
+          invoice.reference,
+          invoice.party.name,
+          invoice.party.taxId,
+          invoice.company.taxId,
+          place,
+        ].some((s) => s.toLowerCase().includes(query)) ||
+        lines.some((l) => l.item?.hsn?.includes(query))),
+  );
+}
+
+function csvLine(cells: (string | bigint)[]) {
+  return cells
+    .map((cell) => {
+      if (typeof cell === "bigint") return '"' + formatPaise(cell, "csv") + '"';
+      const safe = /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(cell) ? "'" + cell : cell;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    })
+    .join(",");
+}
+
+export function gstCsv(rows: GstRow[]) {
+  const output = [
+    csvLine([
+      "Posting date",
+      "Document date",
+      "Register",
+      "Type",
+      "Number",
+      "Original document",
+      "Reference",
+      "Company",
+      "Company GSTIN",
+      "Party",
+      "Party GSTIN",
+      "Place of supply",
+      "Tax mode",
+      "HSN / SAC",
+      "Rates (%)",
+      "Pre-tax (INR)",
+      "CGST (INR)",
+      "SGST (INR)",
+      "IGST (INR)",
+      "Unallocated (INR)",
+      "Recorded tax (INR)",
+      "Total (INR)",
+      "Review flags",
+    ]),
+  ];
+  for (const r of rows) {
+    const { invoice: i, doc } = r;
+    output.push(
+      csvLine([
+        r.posted ? r.date : "",
+        doc.date,
+        i.kind === "sale" ? "Sales" : "Purchases",
+        r.type,
+        doc.number,
+        r.note ? i.number : "",
+        i.reference,
+        i.company.name,
+        i.company.taxId,
+        i.party.name,
+        i.party.taxId,
+        r.place,
+        r.mode,
+        r.lines.map((l) => l.item?.hsn || "—").join(" | "),
+        r.lines.map((l) => (l.item ? l.item.taxBps / 100 : "—")).join(" | "),
+        r.subtotal,
+        r.cgst,
+        r.sgst,
+        r.igst,
+        r.unallocated,
+        r.tax,
+        r.total,
+        r.flags.map((f) => f.message).join(" | "),
+      ]),
+    );
+  }
+  return "\ufeff" + output.join("\r\n");
+}

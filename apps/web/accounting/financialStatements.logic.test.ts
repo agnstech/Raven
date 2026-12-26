@@ -81,6 +81,38 @@ it("keeps same-day reversals in turnover and the running ledger without overstat
   ).toBe(-125n);
 });
 
+it("uses note posting dates for GST, profit and party balances, including same-day reversals", () => {
+  const lines = [
+    ...entry("2026-01-01", { Receivables: 11800, Sales: -10000, "Output tax": -1800 }),
+    ...entry("2026-01-03", { Payables: -5900, Purchases: 5000, "Input tax": 900 }),
+    ...entry(period.from, { Receivables: -3540, Sales: 3000, "Output tax": 540 }),
+    ...entry(period.from, { Payables: 1180, Purchases: -1000, "Input tax": -180 }),
+    ...entry(period.to, { Receivables: -590, Sales: 500, "Output tax": 90 }),
+    ...entry(period.to, { Receivables: 590, Sales: -500, "Output tax": -90 }),
+    ...entry("2026-03-01", { Bank: 8260, Receivables: -8260 }),
+  ];
+  const party = ledgerEntries(
+    lines.filter((line) => line.account === "Receivables" || line.account === "Payables"),
+    period,
+  );
+  expect(party.opening).toBe(5900n);
+  expect(party.rows.map((line) => line.balance)).toEqual([2360n, 3540n, 2950n, 3540n]);
+  expect(Object.fromEntries(statementRows(lines, period, "GST summary"))).toEqual({
+    "Output tax on sales": -540n,
+    "Input tax on purchases": -180n,
+    Difference: -360n,
+  });
+  expect(Object.fromEntries(statementRows(lines, period, "Profit & loss"))).toMatchObject({
+    "Net profit / loss": -2000n,
+  });
+  expect(Object.fromEntries(statementRows(lines, period, "Balance sheet"))).toMatchObject({
+    Receivables: 8260n,
+    Payables: 4720n,
+    "Total assets": 8980n,
+    "Total liabilities and equity": 8980n,
+  });
+});
+
 it("preserves exact paise across large turnover, reversals and signed exports", () => {
   const large = Number.MAX_SAFE_INTEGER;
   const lines = [

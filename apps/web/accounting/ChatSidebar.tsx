@@ -1,28 +1,8 @@
 import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 
-import {
-  ArrowLeft,
-  Building2,
-  CircleHelp,
-  ListFilter,
-  Monitor,
-  PanelLeft,
-  Pencil,
-  Search,
-  Settings,
-  SquarePen,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
-  clampThreadSidebarWidth,
-  resolveInitialThreadSidebarWidth,
-  resolveThreadSidebarMaximumWidth,
-  resolveThreadSidebarMinimumWidth,
-} from "~/components/threadSidebarWidth";
+import { ArrowLeft, Building2, Monitor, Pencil, Search, SquarePen, Trash2, X } from "lucide-react";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { Brand } from "./Common";
 import type { Conversations, Thread } from "./conversations";
 import { ProviderMark } from "./ModelMenu";
 import "./ChatSidebar.css";
@@ -30,16 +10,8 @@ import "./ChatSidebar.css";
 interface Props {
   chats: Conversations;
   company: string;
-  backLabel: string;
-  mobile: boolean;
-  registerSearch: (node: HTMLInputElement | null) => void;
-  closeDrawer: () => void;
-  toggle: () => void;
-  overview: () => void;
-  back: () => void;
-  switchCompany: () => void;
-  settings: () => void;
-  help: () => void;
+  working: boolean;
+  close: () => void;
 }
 
 function Utility({ tip, ...button }: ComponentProps<"button"> & { tip: string }) {
@@ -51,16 +23,6 @@ function Utility({ tip, ...button }: ComponentProps<"button"> & { tip: string })
       </TooltipPopup>
     </Tooltip>
   );
-}
-
-const widthKey = "raven.threadSidebarWidth";
-function savedWidth() {
-  try {
-    const width = Number(localStorage.getItem(widthKey));
-    return resolveInitialThreadSidebarWidth(Number.isFinite(width) && width > 0 ? width : null);
-  } catch {
-    return resolveInitialThreadSidebarWidth(null);
-  }
 }
 
 function ThreadTime({ timestamp }: { timestamp: number }) {
@@ -92,6 +54,7 @@ function ThreadCard({
   company,
   select,
   highlighted,
+  working,
 }: {
   thread: Thread;
   preview: string;
@@ -99,6 +62,7 @@ function ThreadCard({
   company: string;
   select: () => void;
   highlighted: boolean;
+  working: boolean;
 }) {
   const last = thread.turns.at(-1);
   const provider = last?.provider ?? thread.choice.provider;
@@ -123,6 +87,7 @@ function ThreadCard({
         data-highlighted={highlighted || undefined}
         className="rt-thread"
         aria-current={current ? "page" : undefined}
+        disabled={working && !current}
         aria-label={"Open " + preview}
         aria-description={last?.via}
         onClick={select}
@@ -150,9 +115,11 @@ function ThreadCard({
           <span className="rc-meta">
             <Monitor size={14} />
             This PC
-            {(kind === "codex" || kind === "claude" || kind === "ollama" || kind === "browser") && (
-              <ProviderMark kind={kind} />
-            )}
+            {(kind === "codex" ||
+              kind === "claude" ||
+              kind === "ollama" ||
+              kind === "browser" ||
+              kind === "compatible") && <ProviderMark kind={kind} />}
           </span>
         )}
       </button>
@@ -179,7 +146,11 @@ function ThreadCard({
         <button aria-label={"Rename " + preview} aria-keyshortcuts="F2" onClick={() => edit(true)}>
           <Pencil size={13} />
         </button>
-        <button aria-label={"Delete " + preview} onClick={() => chats.remove(thread.id)}>
+        <button
+          aria-label={"Delete " + preview}
+          disabled={working && current}
+          onClick={() => chats.remove(thread.id)}
+        >
           <Trash2 size={13} />
         </button>
       </span>
@@ -187,10 +158,8 @@ function ThreadCard({
   );
 }
 
-// T3's fixed search header, default card layout and utility footer, scoped to one company.
 export default function ChatSidebar(props: Props) {
-  const { chats, company, mobile } = props;
-  const [width, setWidth] = useState(savedWidth);
+  const { chats, company, working } = props;
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const q = query.trim().toLowerCase();
@@ -217,56 +186,48 @@ export default function ChatSidebar(props: Props) {
     setIndex(0);
   }
   function open(thread?: Thread) {
+    if (working && thread?.id !== chats.current.id) return;
     if (thread) chats.select(thread.id);
     else chats.create();
     search("");
-    props.closeDrawer();
-  }
-  const min = resolveThreadSidebarMinimumWidth(0, 16);
-  function resize(value: number) {
-    setWidth(
-      clampThreadSidebarWidth(value, min, resolveThreadSidebarMaximumWidth(window.innerWidth)),
-    );
-  }
-  function saveWidth(value: number) {
-    try {
-      localStorage.setItem(widthKey, String(value));
-    } catch {
-      // The sidebar remains resizable when preference storage is full.
-    }
-  }
-  function resetWidth() {
-    const value = resolveInitialThreadSidebarWidth(null);
-    resize(value);
-    saveWidth(value);
+    props.close();
   }
   return (
     <aside
       className="rt-sidebar"
-      data-slot="sidebar-inner"
-      aria-label="Navigation"
-      style={mobile ? undefined : { width }}
+      aria-label="Conversation history"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented) props.close();
+      }}
     >
       <div className="rc-head">
-        <Utility
-          tip="Collapse sidebar (Ctrl+B)"
-          aria-label="Collapse sidebar"
-          onClick={props.toggle}
-        >
-          <PanelLeft size={16} />
+        <Utility aria-label="Back to chat" tip="Back to chat" onClick={props.close}>
+          <ArrowLeft size={16} />
         </Utility>
-        <Utility className="rc-home" aria-label="Overview" tip="Overview" onClick={props.overview}>
-          <Brand />
+        <strong>Conversations</strong>
+        <Utility
+          className="ml-auto"
+          aria-label="New thread"
+          tip="New thread"
+          disabled={working}
+          onClick={() => open()}
+        >
+          <SquarePen size={16} />
         </Utility>
       </div>
+      {working && (
+        <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+          Wait for the response or return to chat and stop it before switching threads.
+        </p>
+      )}
       <div className="rc-search">
         <div className="rc-input">
           <Search size={16} />
           <input
-            ref={props.registerSearch}
+            autoFocus
             type="search"
             dir="auto"
-            placeholder="Search"
+            placeholder="Search conversations"
             aria-label="Search threads"
             aria-controls="thread-results"
             aria-activedescendant={
@@ -303,16 +264,6 @@ export default function ChatSidebar(props: Props) {
             </button>
           )}
         </div>
-        <Utility
-          aria-label={"Switch company, " + company}
-          tip={"Switch company · " + company}
-          onClick={props.switchCompany}
-        >
-          <ListFilter size={16} />
-        </Utility>
-        <Utility aria-label="New thread" tip="New thread" onClick={() => open()}>
-          <SquarePen size={16} />
-        </Utility>
       </div>
       <div className="rc-scroll">
         <ul id="thread-results" aria-label="Threads">
@@ -322,6 +273,7 @@ export default function ChatSidebar(props: Props) {
               thread={thread}
               preview={preview}
               company={company}
+              working={working}
               chats={chats}
               highlighted={!!q && i === active}
               select={() => open(thread)}
@@ -334,45 +286,6 @@ export default function ChatSidebar(props: Props) {
           </p>
         )}
       </div>
-      <footer data-slot="sidebar-footer">
-        <Utility
-          className="rc-back"
-          onClick={props.back}
-          tip={"Back to " + props.backLabel + " (Ctrl+J)"}
-        >
-          <ArrowLeft size={16} />
-          <span className="truncate">Back to {props.backLabel.toLowerCase()}</span>
-        </Utility>
-        <Utility tip="Help & shortcuts" aria-label="Help & shortcuts" onClick={props.help}>
-          <CircleHelp size={16} />
-        </Utility>
-        <Utility tip="Settings" aria-label="Settings" onClick={props.settings}>
-          <Settings size={16} />
-        </Utility>
-      </footer>
-      {!mobile && (
-        <button
-          className="rc-resize"
-          aria-label="Resize sidebar"
-          aria-description="Drag or use left and right arrows to resize. Double-click to reset."
-          onPointerDown={(event) => {
-            if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) resize(event.clientX);
-          }}
-          onLostPointerCapture={() => saveWidth(width)}
-          onDoubleClick={resetWidth}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === "Home") resetWidth();
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            const current = event.currentTarget.parentElement?.offsetWidth ?? width;
-            resize(current + (event.key === "ArrowRight" ? 16 : -16));
-          }}
-          onBlur={() => saveWidth(width)}
-        />
-      )}
     </aside>
   );
 }

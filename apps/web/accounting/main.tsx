@@ -7,6 +7,10 @@ import {
   Landmark,
   ScrollText,
   FileInput,
+  FileCheck2,
+  FileMinus2,
+  ListChecks,
+  PanelRight,
   Clock3,
   MessagesSquare,
   ArrowUpRight,
@@ -32,6 +36,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { AccessGate } from "./AccessPanel";
 import { Accounts } from "./Accounts";
 import { useConversations } from "./conversations";
 
@@ -61,7 +66,11 @@ import "./workspace.css";
 const Assistant = lazy(() =>
   import("./Assistant").then((module) => ({ default: module.Assistant })),
 );
-const ChatSidebar = lazy(() => import("./ChatSidebar"));
+const GstPage = lazy(() => import("./GstPage").then((m) => ({ default: m.GstPage })));
+const NotesPage = lazy(() => import("./NotesPage").then((m) => ({ default: m.NotesPage })));
+const QuotationsPage = lazy(() =>
+  import("./QuotationsPage").then((m) => ({ default: m.QuotationsPage })),
+);
 const InventoryPage = lazy(() =>
   import("./InventoryPage").then((m) => ({ default: m.InventoryPage })),
 );
@@ -76,8 +85,10 @@ const AuditPage = lazy(() => import("./AuditPage").then((m) => ({ default: m.Aud
 const ImportPage = lazy(() => import("./ImportPage").then((m) => ({ default: m.ImportPage })));
 const navigation = [
   ["home", "Overview", LayoutDashboard],
+  ["quotations", "Quotations", FileCheck2],
   ["sales", "Sales invoices", FileText],
   ["purchases", "Purchase bills", ReceiptText],
+  ["notes", "Credit & debit notes", FileMinus2],
   ["payments", "Payments", ArrowLeftRight],
   ["vouchers", "Vouchers", ScrollText],
   ["banking", "Bank reconciliation", Landmark],
@@ -85,10 +96,11 @@ const navigation = [
   ["inventory", "Inventory", Boxes],
   ["ledger", "General ledger", BookOpen],
   ["reports", "Financial reports", ChartNoAxesCombined],
+  ["gst", "GST review", ListChecks],
   ["ageing", "Outstanding ageing", Clock3],
   ["audit", "Audit & locks", History],
   ["import", "Import contacts", FileInput],
-  ["template", "Invoice design", Palette],
+  ["template", "Invoice style", Palette],
   ["settings", "Settings", Settings2],
 ] as const;
 const home: Route = { page: "home" };
@@ -116,10 +128,13 @@ function Find({
   const [query, set] = useState("");
   const q = query.trim().toLowerCase();
   const options = [
+    commandLink("New quotation", { page: "quotations", create: true }),
     commandLink("New sales invoice", { page: "compose", kind: "sale" }),
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
     commandLink("New voucher or expense", { page: "vouchers", create: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
+    commandLink("AI providers and MCP", { page: "settings", section: "providers" }),
+    commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
   ];
   const matches = q
@@ -138,6 +153,21 @@ function Find({
           .reverse()
           .slice(0, 12)
           .map((x) => commandLink(x.memo + " · " + x.kind, { page: "vouchers", id: x.id })),
+        ...books.notes
+          .filter((n) => [n.number, n.reason].join(" ").toLowerCase().includes(q))
+          .reverse()
+          .slice(0, 12)
+          .map((n) => commandLink(n.number + " · " + money(n.total), { page: "notes", id: n.id })),
+        ...books.quotations
+          .filter((d) => [d.number, d.party.name, d.reference].join(" ").toLowerCase().includes(q))
+          .reverse()
+          .slice(0, 15)
+          .map((d) =>
+            commandLink(d.number + " · " + d.party.name + " · " + money(d.total), {
+              page: "quotations",
+              id: d.id,
+            }),
+          ),
         ...books.invoices
           .filter((d) => invoiceMatches(d, q))
           .reverse()
@@ -186,6 +216,13 @@ function Find({
   );
 }
 
+function preference(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 function Shell({
   books,
   busy,
@@ -200,29 +237,35 @@ function Shell({
   const [route, navigate] = useState<Route>(home);
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
-  const [side, showSide] = useState(() => localStorage.getItem("aara.sidebar") !== "hidden");
+  const [side, showSide] = useState(() => preference("aara.sidebar") !== "hidden");
   const chats = useConversations(books.company.id);
   const [chat, showAsk] = useState<boolean>();
   const ask = chat === true;
 
-  const mobile = useMediaQuery({ max: 900 });
-  const threadSearch = useRef<HTMLInputElement | null>(null);
-  const focusWhenOpen = useRef(false);
-  const registerSearch = useStableCallback((node: HTMLInputElement | null) => {
-    threadSearch.current = node;
-    if (node && focusWhenOpen.current) {
-      focusWhenOpen.current = false;
-      node.focus();
+  const narrow = useMediaQuery({ max: 900 });
+  const compact = useMediaQuery({ max: 1290 });
+  const mobile = narrow || (ask && compact);
+  const [chatWidth, setChatWidth] = useState(() => {
+    try {
+      return Math.min(720, Math.max(370, Number(localStorage.getItem("raven.chatWidth")) || 424));
+    } catch {
+      return 424;
     }
   });
-  function searchThreads() {
-    if (threadSearch.current) {
-      threadSearch.current.focus();
-      threadSearch.current.select();
-    } else {
-      focusWhenOpen.current = true;
-      toggle();
+  function resize(width: number) {
+    const value = Math.round(
+      Math.max(370, Math.min(width, 720, window.innerWidth - (mobile || !side ? 640 : 865))),
+    );
+    setChatWidth(value);
+    try {
+      localStorage.setItem("raven.chatWidth", String(value));
+    } catch {
+      /* Tab only. */
     }
+  }
+  function toggleChat() {
+    showAsk(!ask);
+    showDrawer(false);
   }
   const content = useRef<HTMLElement>(null);
   const overdue = books.invoices.filter((d) => d.kind === "sale" && status(d) === "Overdue").length;
@@ -247,13 +290,16 @@ function Shell({
     navigate(next);
     showDrawer(false);
     setModal(undefined);
-    if (ask) showAsk(false);
   }
   function toggle() {
     if (mobile) {
       showDrawer(!drawer);
     } else {
-      localStorage.setItem("aara.sidebar", side ? "hidden" : "open");
+      try {
+        localStorage.setItem("aara.sidebar", side ? "hidden" : "open");
+      } catch {
+        /* Retain the choice for this tab. */
+      }
       showSide(!side);
     }
   }
@@ -287,8 +333,7 @@ function Shell({
     const k = e.key.toLowerCase();
     if (k === "j") {
       e.preventDefault();
-      showAsk(!ask);
-      showDrawer(false);
+      toggleChat();
       return;
     }
     if (k === "k") {
@@ -306,29 +351,9 @@ function Shell({
   }, [shortcut]);
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
-    document.title = company.name + " · " + (ask ? "Chat" : (label ?? route.page)) + " · Raven";
-  }, [ask, route, company.name, label]);
-  const sidebar = ask ? (
-    <Suspense>
-      <ChatSidebar
-        chats={chats}
-        company={company.name}
-        backLabel={label ?? "books"}
-        mobile={mobile}
-        registerSearch={registerSearch}
-        closeDrawer={() => showDrawer(false)}
-        toggle={toggle}
-        overview={() => go(home)}
-        back={() => {
-          showAsk(false);
-          showDrawer(false);
-        }}
-        switchCompany={() => setModal("company")}
-        settings={() => go({ page: "settings" })}
-        help={() => setModal("help")}
-      />
-    </Suspense>
-  ) : (
+    document.title = company.name + " · " + (label ?? route.page) + " · Raven";
+  }, [route, company.name, label]);
+  const sidebar = (
     <aside className="rail" aria-label="Navigation">
       <div className="rail-brand">
         <Brand />
@@ -342,21 +367,12 @@ function Shell({
           <LayoutDashboard />
           Overview
         </button>
-        <button
-          onClick={() => {
-            showAsk(true);
-            showDrawer(false);
-          }}
-        >
-          <MessagesSquare />
-          Chat<kbd>Ctrl J</kbd>
-        </button>
-        {navigation.slice(1).map(([page, title, Icon]) => (
+        {navigation.slice(1, -1).map(([page, title, Icon]) => (
           <div key={page}>
-            {page === "sales" && <h3>Accounting</h3>}
+            {page === "quotations" && <h3>Accounting</h3>}
             {page === "ledger" && <h3>Reports</h3>}
             {page === "contacts" && <h3>Business</h3>}
-            {page === "import" && <h3>Preferences</h3>}
+
             <button
               aria-current={active === page ? "page" : undefined}
               onClick={() => go({ page })}
@@ -368,6 +384,14 @@ function Shell({
           </div>
         ))}
       </div>
+      <button
+        className="rail-prefs"
+        aria-current={active === "settings" ? "page" : undefined}
+        onClick={() => go({ page: "settings" })}
+      >
+        <Settings2 />
+        Settings
+      </button>
       <button className="rail-help" onClick={() => setModal("help")}>
         <CircleHelp />
         Help & shortcuts
@@ -387,11 +411,7 @@ function Shell({
     </aside>
   );
   return (
-    <div
-      className={ask ? "workspace rt-workspace dark" : "workspace"}
-      inert={busy}
-      aria-busy={busy}
-    >
+    <div className="workspace dark" data-chat-open={ask || undefined} inert={busy} aria-busy={busy}>
       {!mobile && side && sidebar}
       {mobile && drawer && (
         <div
@@ -404,51 +424,77 @@ function Shell({
         </div>
       )}
       <div className="desk" inert={mobile && drawer}>
-        {!ask && (
-          <header className="desk-top">
-            {(mobile || !side) && (
-              <button aria-label="Open navigation" onClick={toggle} className="icon-btn">
-                <PanelLeft size={17} />
-              </button>
-            )}
-            <div className="crumbs">
-              <button onClick={() => setModal("company")}>
-                <Building2 size={14} />
-                <span>{company.name}</span>
-              </button>
-              <ChevronRight />
-              <span className="crumb-section">
-                {active === "home"
-                  ? "Workspace"
-                  : ["ledger", "reports", "ageing", "audit"].includes(active)
-                    ? "Reports"
-                    : ["settings", "template", "import"].includes(active)
-                      ? "Preferences"
-                      : ["contacts", "inventory"].includes(active)
-                        ? "Business"
-                        : "Accounting"}
-              </span>
-              <ChevronRight className="crumb-section" />
-              <strong>{label}</strong>
-            </div>
-            <button className="desk-search" aria-label="Search" onClick={() => setModal("search")}>
-              <Search size={14} />
-              <span>Search</span>
-              <kbd>Ctrl K</kbd>
+        <header className="desk-top">
+          {(mobile || !side) && (
+            <button aria-label="Open navigation" onClick={toggle} className="icon-btn">
+              <PanelLeft size={17} />
             </button>
-            <button
-              aria-label="Quick create"
-              className="icon-btn quick"
-              onClick={() => setModal("create")}
-            >
-              <Plus size={16} />
+          )}
+          <div className="crumbs">
+            <button onClick={() => setModal("company")}>
+              <Building2 size={14} />
+              <span>{company.name}</span>
             </button>
-          </header>
-        )}
-        <main className="@container scrollbar-gutter-both book-pane" hidden={ask} ref={content}>
+            <ChevronRight />
+            <span className="crumb-section">
+              {active === "home"
+                ? "Workspace"
+                : ["ledger", "reports", "ageing", "audit", "gst"].includes(active)
+                  ? "Reports"
+                  : ["settings", "template", "import"].includes(active)
+                    ? "Preferences"
+                    : ["contacts", "inventory"].includes(active)
+                      ? "Business"
+                      : "Accounting"}
+            </span>
+            <ChevronRight className="crumb-section" />
+            <strong>{label}</strong>
+          </div>
+          <button className="desk-search" aria-label="Search" onClick={() => setModal("search")}>
+            <Search size={14} />
+            <span>Search</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            aria-label="Quick create"
+            className="icon-btn quick"
+            onClick={() => setModal("create")}
+          >
+            <Plus size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn assistant-toggle"
+            onClick={toggleChat}
+            aria-label={ask ? "Hide chat panel" : "Open chat panel"}
+            aria-expanded={ask}
+            aria-controls="raven-chat"
+            aria-description="Toggle chat (Ctrl J)"
+            aria-keyshortcuts="Control+J"
+          >
+            {ask ? <PanelRight size={16} /> : <MessagesSquare size={16} />}
+            <span>Chat</span>
+          </button>
+        </header>
+        <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">
             <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
-              {route.page === "inventory" ? (
+              {route.page === "gst" ? (
+                <GstPage {...p} />
+              ) : route.page === "notes" ? (
+                <NotesPage
+                  key={route.id ?? route.invoiceId ?? (route.create ? "create" : "browse")}
+                  {...p}
+                />
+              ) : route.page === "quotations" ? (
+                <QuotationsPage
+                  key={
+                    route.id ??
+                    (route.create ? JSON.stringify(route.suggestion ?? "create") : "browse")
+                  }
+                  {...p}
+                />
+              ) : route.page === "inventory" ? (
                 <InventoryPage key={route.create ? "create" : "browse"} {...p} />
               ) : route.page === "vouchers" ? (
                 <VouchersPage key={route.create ? "create" : "browse"} {...p} />
@@ -476,24 +522,45 @@ function Shell({
             </Suspense>
           </div>
         </main>
-        <div className="chat-pane" hidden={!ask}>
-          {chat !== undefined && (
-            <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
-              <Assistant
-                openSidebar={toggle}
-                sidebarOpen={mobile ? drawer : side}
-                history={searchThreads}
-                company={() => setModal("company")}
-                p={p}
-                chats={chats}
-                visible={ask}
-                follow={go}
-              />
-            </Suspense>
-          )}
-        </div>
       </div>
-
+      <aside
+        id="raven-chat"
+        className="chat-pane rt-workspace"
+        aria-label="Raven assistant"
+        hidden={!ask}
+        style={{ width: chatWidth }}
+      >
+        {ask && (
+          <button
+            className="chat-resize"
+            aria-label="Resize chat panel"
+            aria-description="Drag or use arrow keys to resize. Double-click to reset."
+            onPointerDown={(e) => {
+              if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId))
+                resize(window.innerWidth - e.clientX);
+            }}
+            onDoubleClick={() => resize(424)}
+            onKeyDown={(e) => {
+              if (e.key === "Home" || e.key === "Enter") resize(424);
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                resize(
+                  (e.currentTarget.parentElement?.offsetWidth ?? chatWidth) +
+                    (e.key === "ArrowLeft" ? 24 : -24),
+                );
+              }
+            }}
+          />
+        )}
+        {chat !== undefined && (
+          <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
+            <Assistant close={toggleChat} p={p} chats={chats} visible={ask} follow={go} />
+          </Suspense>
+        )}
+      </aside>
       {modal === "search" && <Find books={books} go={go} close={close} />}
       {modal === "help" && (
         <Modal title="Getting around" close={close}>
@@ -508,7 +575,8 @@ function Shell({
             </p>
             <p>
               Ctrl J opens Chat. Select a provider, account and model in the composer. Preview what
-              goes to a cloud provider before sending. Download your backup in Settings.
+              goes to a cloud provider before sending. Choose Settings → Access & backups to
+              download a backup.
             </p>
             <p>
               <b>Ctrl K</b> searches the company. <b>Ctrl B</b> toggles navigation. <b>Alt N</b>{" "}
@@ -551,6 +619,11 @@ function Shell({
       {modal === "create" && (
         <Modal title="Create new" close={close}>
           {[
+            {
+              label: "Quotation",
+              icon: FileCheck2,
+              action: () => go({ page: "quotations", create: true }),
+            },
             {
               label: "Sales invoice",
               icon: FileText,
@@ -615,7 +688,12 @@ async function request(path: string, body?: string): Promise<Books> {
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || "Unable to open your books.");
   const books: Books = value;
-  if (!Array.isArray(books.vouchers) || !Array.isArray(books.audit))
+  if (
+    !Array.isArray(books.vouchers) ||
+    !Array.isArray(books.audit) ||
+    !Array.isArray(books.quotations) ||
+    !Array.isArray(books.notes)
+  )
     throw new Error(
       "An older Raven server is running. Close its console and reopen Start Raven to load the updated books.",
     );
@@ -656,7 +734,7 @@ function App() {
       setBusy(false);
     }
   }
-  const initialLoad = useStableCallback(() => load(localStorage.getItem("aara.company")));
+  const initialLoad = useStableCallback(() => load(preference("aara.company")));
   useEffect(() => {
     void initialLoad();
   }, [initialLoad]);
@@ -713,6 +791,8 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <AccessGate>
+      <App />
+    </AccessGate>
   </StrictMode>,
 );

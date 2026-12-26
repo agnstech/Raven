@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { ageingCsv, ageingReport, reminder } from "./ageing";
 import { defaultTemplate, emptyDetails, type Invoice, type Party } from "./books";
+import { invoiceSummary } from "./financialStatements";
 
 const party: Party = { ...emptyDetails, id: "p", role: "both", name: "Example" };
 const asOf = "2024-04-01";
@@ -37,8 +38,10 @@ it("ages only the unpaid portion of issued invoices once across the leap-day bou
     invoice("void", { status: "void" }),
     invoice("future", { date: "2024-04-02", dueDate: "2024-04-02" }),
     invoice("settled", { paid: 1000 }),
+    invoice("credited", { paid: 0, credited: 1000 }),
+    invoice("mixed", { paid: 499, credited: 501 }),
     invoice("excess", { paid: 1050 }),
-    invoice("purchase", { kind: "purchase", paid: 100 }),
+    invoice("purchase", { kind: "purchase", paid: 100, credited: 200 }),
   );
   const books = { invoices, parties: [party] };
   const report = ageingReport(books, "sale", asOf);
@@ -47,7 +50,24 @@ it("ages only the unpaid portion of issued invoices once across the leap-day bou
   expect(report.rows[0]!.amounts).toEqual(report.amounts);
   expect(report.total).toBe(4509);
   expect(report.overdue).toBe(3507);
-  expect(ageingReport(books, "purchase", asOf).total).toBe(900);
+  const payables = ageingReport(books, "purchase", asOf);
+  expect(payables.total).toBe(700);
+  expect(ageingCsv(payables)).toContain('"10.00","1.00","2.00","7.00"');
+});
+
+it("reconciles sales by invoice month without treating credit notes as cash collected", () => {
+  const invoices = [
+    invoice("mixed", { paid: 200, credited: 300, dueDate: "2024-03-31" }),
+    invoice("settled", { paid: 0, credited: 1000 }),
+    invoice("legacy", { paid: 400 }),
+    invoice("draft", { status: "draft" }),
+    invoice("void", { status: "void" }),
+  ];
+  const report = ageingReport({ invoices, parties: [party] }, "sale", asOf);
+  const totals = invoiceSummary(invoices, asOf);
+  expect(totals).toEqual({ net: 1700, paid: 600, credited: 1300, open: 1100, overdue: 500 });
+  expect(report.total).toBe(totals.open);
+  expect(report.overdue).toBe(totals.overdue);
 });
 
 it("keeps contacts with the same display name separate in totals and reminders", () => {
@@ -74,16 +94,16 @@ it("keeps contacts with the same display name separate in totals and reminders",
 it("keeps filtered reminders and CSV in sync and escapes spreadsheet formulas", () => {
   const books = {
     parties: [{ ...party, name: '  =1+2,"Shop"' }],
-    invoices: [invoice("1", { reference: "\t+ORDER" }), invoice("2")],
+    invoices: [invoice("1", { reference: "\t+ORDER", credited: 150 }), invoice("2")],
   };
   const report = ageingReport(books, "sale", asOf, "order");
   const csv = ageingCsv(report);
   expect(csv).toContain('"\'  =1+2,""Shop"""');
   expect(csv).toContain('"\'\t+ORDER"');
-  expect(csv).toContain('"10.00","4.99","5.01"');
+  expect(csv).toContain('"10.00","4.99","1.50","3.51"');
   expect(csv).not.toContain("INV-2");
   const draft = reminder(report.rows[0]!, "Company", asOf);
   expect(draft).toContain("INV-1");
   expect(draft).not.toContain("INV-2");
-  expect(draft).toContain("₹5.01");
+  expect(draft).toContain("₹3.51");
 });

@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, type RefObject } from "react";
 import {
   Paperclip,
   ArrowUpRight,
@@ -6,8 +6,8 @@ import {
   Database,
   History,
   SquarePen,
-  PanelLeft,
-  Building2,
+  FileCheck2,
+  Palette,
   Plus,
   Trash2,
   X,
@@ -20,19 +20,13 @@ import {
   FilePlus2,
   MessagesSquare,
 } from "lucide-react";
-import { DraftHeroHeadingLayout } from "~/components/chat/DraftHeroHeadingLayout";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "~/components/WorkspaceBreadcrumb";
+import ChatSidebar from "./ChatSidebar";
 import { Menu as ActionMenu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
 import { ChatTimeline } from "./ChatTimeline";
-import { Button, InlineButton } from "~/components/ui/button";
+import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { Modal } from "./Common";
-import { browserModel, suggestInvoice, validateDraft } from "./draft";
+import { Modal, useConfirmation } from "./Common";
+import { browserModel, parseInvoice, suggestInvoice, validateDraft } from "./draft";
 import { instruction, type Provider, type ChatRequest } from "./chat";
 import { questions, draftReply, type Reply } from "./answers";
 import { type ScreenProps, type Route } from "./books";
@@ -47,10 +41,7 @@ type Props = {
   follow: (route: Route) => void;
   visible: boolean;
   chats: Conversations;
-  openSidebar: () => void;
-  sidebarOpen: boolean;
-  company: () => void;
-  history: () => void;
+  close: () => void;
 };
 type Menu = "add" | "models" | "records" | "confirm";
 async function callApi(path: string, data?: ChatRequest, signal?: AbortSignal) {
@@ -70,6 +61,31 @@ const starters = [
   { icon: ReceiptText, name: "Payment reminder", q: questions[4]! },
 ];
 export function Assistant(props: Props) {
+  const { request, dialog } = useConfirmation();
+  const [history, showHistory] = useState(false);
+  const [waiting, wait] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  if (!props.visible && history) showHistory(false);
+  useLayoutEffect(() => {
+    if (!props.visible) {
+      const previous = returnFocus.current;
+      returnFocus.current = null;
+      const active = document.activeElement;
+      if (previous?.isConnected && (active === document.body || active?.closest(".chat-pane")))
+        previous.focus({ preventScroll: true });
+      return;
+    }
+    if (document.querySelector("dialog[open]")) return;
+    const previous = document.activeElement;
+    if (!(previous instanceof HTMLElement) || previous.closest(".chat-pane")) return;
+    returnFocus.current = previous;
+    if (
+      matchMedia("(pointer: fine)").matches ||
+      previous.matches("input, textarea, [contenteditable]")
+    )
+      input.current?.focus({ preventScroll: true });
+  }, [props.visible]);
   const [others, providers] = useState<Provider[]>([]);
   const [device, setDevice] = useState<Awaited<ReturnType<typeof browserModel>>>();
   const [loading, setLoading] = useState(false);
@@ -91,13 +107,17 @@ export function Assistant(props: Props) {
   useEffect(() => {
     if (props.visible) void refresh();
   }, [props.visible, refresh]);
-  async function install() {
-    if (
-      !device ||
-      installing ||
-      !window.confirm("Your browser may download several GB for on-device AI. Continue?")
-    )
-      return;
+  function install() {
+    if (!device || installing) return;
+    request({
+      title: "Download on-device AI?",
+      description: "Your browser may download several GB of model data to this device.",
+      action: "Download model",
+      onConfirm: installConfirmed,
+    });
+  }
+  async function installConfirmed() {
+    if (!device || installing) return;
     setInstalling(true);
     setNotice("Preparing model…");
     try {
@@ -132,23 +152,37 @@ export function Assistant(props: Props) {
       : {}),
   };
   const all = [
-    ...others.filter((x) => x.kind === "codex" || x.kind === "claude"),
+    ...others.filter((x) => x.kind === "codex" || x.kind === "claude" || x.kind === "compatible"),
     ...others.filter((x) => x.kind === "ollama"),
     browser,
   ];
   return (
-    <Chat
-      key={props.chats.current.id}
-      {...props}
-      {...{ device, notice, installing, install, loading, refresh, all }}
-    />
+    <>
+      {dialog}
+      {props.chats.removeDialog}
+      {history && props.visible && (
+        <ChatSidebar
+          chats={props.chats}
+          company={props.p.books.company.name}
+          working={!!waiting}
+          close={() => showHistory(false)}
+        />
+      )}
+      <div hidden={history} className="chat-body">
+        <Chat
+          key={props.chats.current.id}
+          {...props}
+          visible={props.visible && !history}
+          history={() => showHistory(true)}
+          {...{ device, notice, installing, install, loading, refresh, all, waiting, wait, input }}
+        />
+      </div>
+    </>
   );
 }
 function Chat({
   history,
-  openSidebar,
-  sidebarOpen,
-  company,
+  close,
   p,
   follow,
   visible,
@@ -160,7 +194,11 @@ function Chat({
   loading,
   refresh,
   all,
+  waiting,
+  wait,
+  input,
 }: Props & {
+  history: () => void;
   device: Awaited<ReturnType<typeof browserModel>>;
   notice: string;
   installing: boolean;
@@ -168,10 +206,16 @@ function Chat({
   loading: boolean;
   refresh: () => void;
   all: Provider[];
+  waiting: string;
+  wait: (question: string) => void;
+  input: RefObject<HTMLTextAreaElement | null>;
 }) {
   const thread = chats.current;
+  const { request, dialog } = useConfirmation();
+  const threadActions = useRef<HTMLButtonElement>(null);
   const { turns } = thread;
-  const first = all.find((x) => x.models.length);
+  const first =
+    all.find((x) => x.kind !== "compatible" && x.models.length) ?? all.find((x) => x.models.length);
   const choice =
     (!thread.choice.provider || thread.choice.provider === "local") && first
       ? { provider: first.id, model: first.models[0]!.id, effort: "" }
@@ -199,15 +243,16 @@ function Chat({
       report("Choose a non-empty UTF-8 CSV or text file up to 12 KB.");
     }
   }
-  const [waiting, wait] = useState("");
   const [confirming, confirm] = useState("");
   const consent = useRef(new Set<string>());
   const controller = useRef<AbortController | null>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
   const [renaming, rename] = useState(false);
   const composer = useRef<HTMLDivElement>(null);
+  const [attachedId, setAttachedId] = useState<string>();
   const activeScope =
-    draft || (scope === "document" && p.route.page !== "invoice") ? "none" : scope;
+    draft || (scope === "document" && (p.route.page !== "invoice" || attachedId !== p.route.id))
+      ? "none"
+      : scope;
   const context = useMemo(
     () => contextFor(activeScope, p.books, p.route),
     [activeScope, p.books, p.route],
@@ -217,7 +262,8 @@ function Chat({
   const { saveDraft } = chats;
   useEffect(() => saveDraft(waiting || text, draft), [saveDraft, waiting, text, draft]);
 
-  const cloud = provider?.kind === "codex" || provider?.kind === "claude";
+  const cloud =
+    provider?.kind === "codex" || provider?.kind === "claude" || provider?.kind === "compatible";
   const label =
     provider && model
       ? provider.name + " · " + model.name + (choice.effort ? " · " + choice.effort : "")
@@ -239,19 +285,27 @@ function Chat({
     if (
       visible &&
       !working &&
+      (document.activeElement === document.body ||
+        document.activeElement?.closest(".chat-pane, .assistant-toggle")) &&
       matchMedia("(pointer: fine)").matches &&
       !document.querySelector("dialog[open]") &&
       !document.activeElement?.closest(".rt-sidebar input")
     )
       input.current?.focus({ preventScroll: true });
-  }, [visible, working]);
+  }, [visible, working, input]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (menu !== "add" && menu !== "models" && menu !== "records") return;
     function outside(e: PointerEvent) {
-      if (!composer.current?.contains(e.target as Node)) show(undefined);
+      if (document.querySelector("dialog[open]")) return;
+      if (
+        !composer.current?.contains(e.target as Node) &&
+        !(e.target instanceof Element && e.target.closest(".control-positioner"))
+      )
+        show(undefined);
     }
     function escape(e: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         show(undefined);
@@ -264,7 +318,7 @@ function Chat({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [menu]);
+  }, [input, menu]);
   useEffect(() => {
     if (!visible) return;
     function hotkey(e: KeyboardEvent) {
@@ -291,7 +345,34 @@ function Chat({
   }
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
-    if (!q || loading || controller.current) return;
+    if (!q || controller.current) return;
+    if (!file && activeScope === "none" && !approved) {
+      try {
+        const normalized = q.replace(/^(?:create (?:a )?)?(?:quote|quotation)\s+/i, "Invoice ");
+        const local = parseInvoice(normalized);
+        if (local) {
+          chats.append({
+            // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local message identity.
+            id: crypto.randomUUID(),
+            revision: p.books.revision,
+            createdAt: Date.now(),
+            question: q,
+            scope: "none",
+            provider: "offline",
+            via: "On this PC",
+            invoiceMode: true,
+            answer: draftReply(p, local, false, normalized !== q),
+          });
+          set("");
+          show(undefined);
+          return;
+        }
+      } catch (e) {
+        report(e instanceof Error ? e.message : "Check the invoice details.");
+        return;
+      }
+    }
+    if (loading) return;
     if (!provider || !model) {
       show("models");
       return;
@@ -299,7 +380,7 @@ function Chat({
     if (choice !== thread.choice) chats.change((t) => ({ ...t, choice }));
     if (
       !approved &&
-      ((!draft && file) || (cloud && (activeScope !== "none" || !consent.current.has(consentKey))))
+      ((!draft && file) || activeScope !== "none" || (cloud && !consent.current.has(consentKey)))
     ) {
       confirm(q);
       show("confirm");
@@ -381,7 +462,8 @@ function Chat({
       if (ctrl.signal.aborted) set(q);
       controller.current = null;
       wait("");
-      input.current?.focus();
+      if (document.activeElement === document.body || document.activeElement?.closest(".chat-pane"))
+        input.current?.focus();
     }
   }
   function newChat() {
@@ -403,81 +485,118 @@ function Chat({
       data-draft={(!turns.length && !working) || undefined}
       aria-label="Chat workspace"
     >
+      {dialog}
       <header className="aa-toolbar" data-chat-header>
-        {!sidebarOpen && (
-          <button aria-label="Open navigation" onClick={openSidebar}>
-            <PanelLeft size={16} />
-          </button>
-        )}
-        <WorkspaceBreadcrumb ariaLabel="Thread breadcrumb" className="flex-1">
-          <WorkspaceBreadcrumbItem className="shrink max-w-[40%]">
-            <button className="rt-company" onClick={company}>
-              <Building2 size={15} />
-              <WorkspaceBreadcrumbText>{p.books.company.name}</WorkspaceBreadcrumbText>
-            </button>
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator>
-            <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-          </WorkspaceBreadcrumbSeparator>
-          <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
-            {renaming ? (
-              <input
-                aria-label="Thread title"
-                autoFocus
-                maxLength={80}
-                defaultValue={thread.title}
-                className="min-w-0 flex-1 rounded-sm bg-transparent text-sm ring-1 ring-ring"
-                onBlur={(e) => saveTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.currentTarget.value = thread.title;
-                    rename(false);
-                  }
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-                }}
-              />
-            ) : (
-              <ActionMenu>
-                <MenuTrigger aria-label={"Thread actions for " + thread.title} className="aa-title">
-                  <WorkspaceBreadcrumbText>{thread.title}</WorkspaceBreadcrumbText>
-                  <ChevronDown size={14} />
-                </MenuTrigger>
-                <MenuPopup align="start" className="rt-pop" finalFocus={false}>
-                  <MenuItem onClick={() => rename(true)}>
-                    <Pencil />
-                    Rename thread
-                  </MenuItem>
-                  <MenuItem onClick={history}>
-                    <History />
-                    Search threads
-                  </MenuItem>
-                  <MenuItem variant="destructive" onClick={() => chats.remove(thread.id)}>
-                    <Trash2 />
-                    Delete thread
-                  </MenuItem>
-                </MenuPopup>
-              </ActionMenu>
-            )}
-          </WorkspaceBreadcrumbItem>
-        </WorkspaceBreadcrumb>
+        <div className="aa-thread-heading">
+          {renaming ? (
+            <input
+              aria-label="Thread title"
+              autoFocus
+              maxLength={80}
+              defaultValue={thread.title}
+              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm ring-1 ring-ring"
+              onBlur={(e) => saveTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.value = thread.title;
+                  rename(false);
+                }
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+              }}
+            />
+          ) : (
+            <ActionMenu>
+              <MenuTrigger
+                ref={threadActions}
+                aria-label={"Thread actions for " + thread.title}
+                className="aa-title"
+              >
+                <span className="truncate">{thread.title}</span>
+                <ChevronDown size={14} />
+              </MenuTrigger>
+              <MenuPopup align="start" className="rt-pop" finalFocus={false}>
+                <MenuItem onClick={() => rename(true)}>
+                  <Pencil />
+                  Rename thread
+                </MenuItem>
+                <MenuItem onClick={history}>
+                  <History />
+                  Search threads
+                </MenuItem>
+                <MenuItem
+                  variant="destructive"
+                  disabled={working}
+                  onClick={() => {
+                    threadActions.current?.focus();
+                    chats.remove(thread.id);
+                  }}
+                >
+                  <Trash2 />
+                  Delete thread
+                </MenuItem>
+              </MenuPopup>
+            </ActionMenu>
+          )}
+        </div>
         <button aria-label="Chat history" onClick={history}>
           <History size={16} />
         </button>
         <button aria-label="Start new conversation" disabled={working} onClick={newChat}>
           <SquarePen size={16} />
         </button>
+        <button aria-label="Close chat" onClick={close}>
+          <X size={17} />
+        </button>
       </header>
+      {!working && !turns.length && (
+        <div className="chat-start">
+          <div className="chat-context">
+            <span /> {p.books.company.name}
+          </div>
+          <h2>What can I help with?</h2>
+          <div className="chat-ideas">
+            <button onClick={startDraft}>
+              <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
+            </button>
+            <button onClick={() => follow({ page: "quotations", create: true })}>
+              <FileCheck2 /> Create a quotation <ArrowUpRight />
+            </button>
+            <button
+              onClick={() => {
+                mode(false);
+                set(questions[0]!);
+                setScope("open");
+                input.current?.focus();
+              }}
+            >
+              <Wallet /> Review outstanding payments <ArrowUpRight />
+            </button>
+            <button onClick={() => follow({ page: "template" })}>
+              <Palette /> Match an invoice style <ArrowUpRight />
+            </button>
+          </div>
+          <p>Choose which records to share. Review changes in your books before saving.</p>
+        </div>
+      )}
       <ChatTimeline
         {...{ turns, waiting, visible, follow }}
         revision={p.books.revision}
         edit={(t) => {
-          if (text && text !== t.question && !window.confirm("Replace your unsent message?"))
-            return;
-          set(t.question);
-          mode(t.invoiceMode === true);
-          if (t.attachment && file?.name !== t.attachment)
-            report("Reattach " + t.attachment + " if needed.");
-          input.current?.focus();
+          const replace = () => {
+            set(t.question);
+            mode(t.invoiceMode === true);
+            if (t.attachment && file?.name !== t.attachment)
+              report("Reattach " + t.attachment + " if needed.");
+            input.current?.focus();
+          };
+          if (!text || text === t.question) return replace();
+          request({
+            title: "Replace unsent message?",
+            description: "Editing this earlier message will replace the text you’re writing.",
+            action: "Replace message",
+            destructive: true,
+            onConfirm: replace,
+          });
         }}
         reply={(answer) => {
           const quote = answer.slice(0, 800).replaceAll("\n", "\n> ");
@@ -491,23 +610,15 @@ function Chat({
       />
       <div className="aa-foot" data-chat-composer-stack="">
         {(notice || chats.warning) && <p role="status">{notice || chats.warning}</p>}
-        {!working && !turns.length && (
-          <div className="rt-headline">
-            <DraftHeroHeadingLayout
-              projectName={p.books.company.name}
-              buildIn="What should we work on in"
-              compactTitle="What should we work on?"
-              buildInSuffix="?"
-            >
-              <InlineButton
-                tone="picker"
-                className="min-w-0 max-w-full align-baseline"
-                onClick={company}
-              >
-                <span className="truncate">{p.books.company.name}</span>
-              </InlineButton>
-            </DraftHeroHeadingLayout>
-          </div>
+        {activeScope !== "none" && (
+          <button
+            className="chat-attached"
+            onClick={() => setScope("none")}
+            aria-label="Remove attached records"
+          >
+            <Database size={12} />
+            {scopes[activeScope]} <X size={12} />
+          </button>
         )}
         <ComposerSurface.Shell contextRow>
           <ComposerSurface.Host>
@@ -584,6 +695,11 @@ function Chat({
                             key={k}
                             aria-pressed={activeScope === k}
                             onClick={() => {
+                              setAttachedId(
+                                k === "document" && p.route.page === "invoice"
+                                  ? p.route.id
+                                  : undefined,
+                              );
                               setScope(k);
                               show(undefined);
                             }}
@@ -613,7 +729,7 @@ function Chat({
                     <X size={13} />
                   </button>
                 )}
-                {!draft && fileError && <p role="status">{fileError}</p>}
+                {fileError && <p role="status">{fileError}</p>}
                 <input
                   type="file"
                   hidden
@@ -629,12 +745,17 @@ function Chat({
                   ref={input}
                   disabled={working}
                   aria-label="Ask about your books"
-                  placeholder={draft ? "Describe a sale…" : "Ask anything..."}
+                  placeholder={
+                    draft ? "Invoice Acme for 2 × Chairs at 900 + 18% GST" : "Ask about your books…"
+                  }
                   rows={2}
                   maxLength={3000}
                   value={text}
                   onFocus={() => show(undefined)}
-                  onChange={(e) => set(e.target.value)}
+                  onChange={(e) => {
+                    set(e.target.value);
+                    report("");
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
@@ -776,6 +897,13 @@ function Chat({
                 : cloud
                   ? provider.name + " · " + (provider.account ?? "Cloud API")
                   : "On this PC · " + provider?.name}
+            </button>
+            <button
+              className="ml-auto shrink-0"
+              onClick={() => follow({ page: "settings", section: "providers" })}
+              aria-label="Set up AI providers"
+            >
+              Providers
             </button>
           </ComposerSurface.ContextStrip>
         </ComposerSurface.Shell>

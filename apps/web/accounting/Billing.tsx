@@ -1,5 +1,5 @@
 ﻿import { BrandingFields, Logo, PaymentBlock } from "./Branding.tsx";
-import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -19,40 +19,49 @@ import {
   type Route,
 } from "./books.ts";
 import { decimal, rateText, stockBalances, stockQuantities } from "./inventory.ts";
+import { paymentDueDate } from "./quotations.ts";
+import { ControlSelect } from "./ControlSelect";
+import { useConfirmation } from "./Common";
+import { billingDrafts as retained } from "./draftStore";
+import { InvoiceStyleGuide } from "./InvoiceStyleGuide";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import "./billing.css";
 
 type ComposeRoute = Extract<Route, { page: "compose" }>;
 const list = (sale: boolean): Route => ({ page: sale ? "sales" : "purchases" });
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Could not save changes. Please try again.";
-const retained = new Map<string, unknown>();
-function warn(event: BeforeUnloadEvent) {
-  event.preventDefault();
-  event.returnValue = true;
-}
 function useEditor<T>(key: string, initial: T) {
+  const { request, dialog } = useConfirmation();
   const [value, set] = useState<T>(() => (retained.get(key) as T | undefined) ?? initial);
   const [dirty, mark] = useState(retained.has(key));
   function clear() {
     retained.delete(key);
     mark(false);
-    if (!retained.size) window.removeEventListener("beforeunload", warn);
   }
-  function change(next: T) {
+  function change(next: T, resume?: Parameters<typeof retained.set>[2]) {
     set(next);
     mark(true);
-    retained.set(key, next);
-    window.addEventListener("beforeunload", warn);
+    retained.set(key, next, resume);
   }
   return {
     value,
     change,
     dirty,
     clear,
-    leave: () => {
-      if (dirty && !window.confirm("Discard unsaved changes?")) return false;
-      clear();
-      return true;
+    dialog,
+    leave: (next: () => void) => {
+      if (!dirty) return next();
+      request({
+        title: "Discard unsaved changes?",
+        description: "You’ll lose the changes you made since your last save.",
+        action: "Discard changes",
+        destructive: true,
+        onConfirm: () => {
+          clear();
+          next();
+        },
+      });
     },
   };
 }
@@ -94,11 +103,13 @@ function Summary({
   mode,
   amount,
   paid = 0,
+  credited = 0,
   voided = false,
 }: {
   mode?: DocumentInput["taxMode"];
   amount: ReturnType<typeof totals> | null;
   paid?: number;
+  credited?: number;
   voided?: boolean;
 }) {
   return (
@@ -124,14 +135,21 @@ function Summary({
       <div className="bl-total">
         Total<span>{amount ? money(amount.total) : "—"}</span>
       </div>
-      {amount && paid > 0 && (
+      {amount && paid + credited > 0 && (
         <>
-          <div>
-            Paid<span>{money(paid)}</span>
-          </div>
+          {paid > 0 && (
+            <div>
+              Paid<span>{money(paid)}</span>
+            </div>
+          )}
+          {credited > 0 && (
+            <div>
+              Returns<span>{money(credited)}</span>
+            </div>
+          )}
           <div>
             <strong>Balance due</strong>
-            <strong>{money(amount.total - paid)}</strong>
+            <strong>{money(amount.total - paid - credited)}</strong>
           </div>
         </>
       )}
@@ -156,13 +174,29 @@ function Address({ title, person }: { title: string; person: Details }) {
     </div>
   );
 }
-function Paper({ doc, stamp }: { doc: Invoice; stamp?: string }) {
+function Paper({
+  doc,
+  stamp,
+  preview = false,
+}: {
+  doc: Invoice;
+  stamp?: string;
+  preview?: boolean;
+}) {
   const t = doc.company.template,
+    terms = doc.quotationTerms ?? t.terms,
     sale = doc.kind === "sale",
     tax = t.showTax || doc.items.some((item) => item.taxBps > 0);
-  const enabled = sale && doc.status === "issued" && doc.total > doc.paid;
+  const enabled = sale && doc.status === "issued" && doc.total > doc.paid + (doc.credited ?? 0);
   return (
-    <article className={"bl-paper bl-" + t.layout} style={{ "--ink": t.accent } as CSSProperties}>
+    <article
+      className={"bl-paper bl-" + t.layout}
+      style={{ "--ink": t.accent } as CSSProperties}
+      data-font={t.font}
+      data-spacing={t.spacing}
+      data-heading={t.heading}
+      data-rules={t.rules}
+    >
       <Logo template={t} />
       <div className="bl-mast">
         <div>
@@ -235,26 +269,32 @@ function Paper({ doc, stamp }: { doc: Invoice; stamp?: string }) {
           ))}
         </tbody>
       </table>
-      <Summary mode={doc.taxMode} amount={doc} paid={doc.paid} voided={doc.status === "void"} />
+      <Summary
+        mode={doc.taxMode}
+        amount={doc}
+        paid={doc.paid}
+        credited={doc.credited ?? 0}
+        voided={doc.status === "void"}
+      />
       {doc.notes && (
         <section>
           <small>Notes</small>
           <p>{doc.notes}</p>
         </section>
       )}
-      {t.terms && (
+      {terms && (
         <section>
           <small>Terms</small>
-          <p>{t.terms}</p>
+          <p>{terms}</p>
         </section>
       )}
       <PaymentBlock
         template={t}
         companyName={doc.company.name}
-        amount={enabled ? doc.total - doc.paid : 0}
+        amount={enabled ? doc.total - doc.paid - (doc.credited ?? 0) : 0}
         reference={doc.number}
         paymentsEnabled={enabled}
-        sample={stamp === "Sample"}
+        sample={preview}
       />
       {t.footer && <footer>{t.footer}</footer>}
     </article>
@@ -306,6 +346,7 @@ function Compose({
     sale = r.kind === "sale",
     role = sale ? "customer" : "supplier",
     noun = sale ? "invoice" : "purchase bill";
+  const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
   const editor = useEditor(cacheKey, {
     taxMode: d?.taxMode ?? "local",
     placeOfSupply: d?.placeOfSupply ?? "",
@@ -317,8 +358,21 @@ function Compose({
     notes: d?.notes ?? "",
     items: d?.items.map(line) ?? [line(r.suggestion?.item)],
   });
-  const f = editor.value,
-    update = (patch: Partial<typeof f>) => editor.change({ ...f, ...patch });
+  const f = editor.value;
+  function update(patch: Partial<typeof f>) {
+    const next = { ...f, ...patch };
+    editor.change(next, {
+      companyId: books.company.id,
+      route: r,
+      label:
+        [
+          parties.find((x) => x.id === next.partyId)?.name ?? r.suggestion?.customer,
+          next.items[0]?.description,
+        ]
+          .filter(Boolean)
+          .join(" · ") || (sale ? "Sales invoice" : "Purchase bill"),
+    });
+  }
   const [error, fail] = useState(""),
     [review, show] = useState(false);
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
@@ -350,6 +404,7 @@ function Compose({
     if (!party) return "Select a " + role + " or add a contact.";
     if (!f.date || !f.dueDate || f.dueDate < f.date)
       return "Enter both dates. The due date must be on or after the document date.";
+    if (issue && f.date > today()) return "Future documents can only be saved as drafts.";
     for (const [i, item] of input.items.entries()) {
       const prefix = "Line " + (i + 1) + " — ";
       if (item.itemId && stock.get(item.itemId)?.item.unit !== item.unit)
@@ -394,7 +449,7 @@ function Compose({
     if (review) {
       show(false);
       fail("");
-    } else if (editor.leave()) go(d ? { page: "invoice", id: d.id } : list(sale));
+    } else editor.leave(() => go(d ? { page: "invoice", id: d.id } : list(sale)));
   };
   const actions = (
     <>
@@ -411,6 +466,7 @@ function Compose({
   );
   return (
     <>
+      {editor.dialog}
       <Header
         title={(review ? "Review " : d ? "Edit " : "New ") + noun}
         label={review ? "Back to editing" : d ? "Draft" : sale ? "Sales" : "Purchases"}
@@ -444,6 +500,7 @@ function Compose({
           <Paper
             doc={{
               ...input,
+              ...(quote ? { quotationTerms: quote.terms } : {}),
               ...amount,
               party,
               company: books.company,
@@ -458,25 +515,42 @@ function Compose({
       ) : (
         <fieldset disabled={busy} className="bl-form">
           {r.suggestion && (
-            <div className="bl-notice">
+            <div className="mb-4 text-sm text-muted-foreground">
               Suggested for {r.suggestion.customer}. Verify the customer, dates, rate and GST
               treatment before issuing.
+            </div>
+          )}
+          {quote && (
+            <div className="bl-notice">
+              <LockKeyhole size={16} />
+              <div>
+                From {quote.number} ·{" "}
+                {quote.paymentDays === undefined
+                  ? "Check the due date against the agreed terms."
+                  : "Payment period of " + quote.paymentDays + " days from invoice."}
+                {quote.terms && (
+                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{quote.terms}</p>
+                )}
+              </div>
             </div>
           )}
           <div className="bl-fields">
             <div>
               <div className="bl-row">
                 <label htmlFor="bl-party">{sale ? "Customer" : "Supplier"}</label>
-                <button
-                  className="bl-link"
-                  onClick={() => p.editParty(undefined, (x) => update({ partyId: x.id }), role)}
-                >
-                  <Plus size={13} />
-                  Add contact
-                </button>
+                {!quote && (
+                  <button
+                    className="bl-link"
+                    onClick={() => p.editParty(undefined, (x) => update({ partyId: x.id }), role)}
+                  >
+                    <Plus size={13} />
+                    Add contact
+                  </button>
+                )}
               </div>
-              <select
+              <ControlSelect
                 id="bl-party"
+                disabled={!!quote || busy}
                 value={f.partyId}
                 onChange={(e) => update({ partyId: e.target.value })}
               >
@@ -488,7 +562,7 @@ function Compose({
                     {x.name}
                   </option>
                 ))}
-              </select>
+              </ControlSelect>
             </div>
             <label>
               {sale ? "PO reference" : "Supplier bill number"}
@@ -507,7 +581,11 @@ function Compose({
                 onChange={(e) =>
                   update({
                     date: e.target.value,
-                    ...(f.date === f.dueDate ? { dueDate: e.target.value } : {}),
+                    ...(quote?.paymentDays !== undefined
+                      ? { dueDate: paymentDueDate(e.target.value, quote.paymentDays) }
+                      : f.date === f.dueDate
+                        ? { dueDate: e.target.value }
+                        : {}),
                   })
                 }
               />
@@ -516,6 +594,7 @@ function Compose({
               Due date
               <Input
                 type="date"
+                readOnly={quote?.paymentDays !== undefined}
                 min={f.date}
                 value={f.dueDate}
                 onChange={(e) => update({ dueDate: e.target.value })}
@@ -525,7 +604,7 @@ function Compose({
           <div className="bl-supply">
             <label>
               GST treatment
-              <select
+              <ControlSelect
                 value={f.taxMode}
                 onChange={(e) =>
                   update({ taxMode: e.target.value as NonNullable<DocumentInput["taxMode"]> })
@@ -534,7 +613,7 @@ function Compose({
                 <option value="local">Intra-state · CGST + SGST</option>
                 <option value="interstate">Inter-state · IGST</option>
                 <option value="none">No GST</option>
-              </select>
+              </ControlSelect>
             </label>
             <label>
               Place of supply
@@ -564,7 +643,7 @@ function Compose({
                 <div key={row.key} className="bl-line">
                   {(stock.size > 0 || row.itemId) && (
                     <div className="bl-stock">
-                      <select
+                      <ControlSelect
                         aria-label={"Line " + (i + 1) + " stock item"}
                         value={row.itemId}
                         onChange={(e) => chooseStock(i, e.target.value)}
@@ -580,7 +659,7 @@ function Compose({
                             {item.sku} · {item.name}
                           </option>
                         ))}
-                      </select>
+                      </ControlSelect>
                       {balance && (
                         <small>
                           On hand · {balance.onHand.toLocaleString("en-IN")} {balance.item.unit}
@@ -682,53 +761,51 @@ function Compose({
 }
 
 function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
+  const { request, dialog } = useConfirmation();
   const { books, busy, go, save, pay } = p,
     sale = d.kind === "sale",
     draft = d.status === "draft",
     open = d.status === "issued",
-    balance = d.total - d.paid;
+    balance = d.total - d.paid - (d.credited ?? 0);
+  const returns = books.notes.filter((n) => n.invoiceId === d.id);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
   const quantities = stockQuantities(d.items);
   const linked = (books.stockItems ?? []).filter((item) => quantities.has(item.id));
   const [error, fail] = useState("");
   const back = () => go(list(sale));
-  async function reverse(id: string, amount: number) {
-    if (
-      !window.confirm(
-        "Reverse the " +
-          money(amount) +
-          (sale ? " receipt" : " payment") +
-          " for " +
-          d.number +
-          "? This corrects the books on the original date. No money moves.",
-      )
-    )
-      return;
-    fail("");
-    try {
-      await save({ type: "reversePayment", id });
-    } catch (e) {
-      fail(message(e));
-    }
+  function reverse(id: string, amount: number) {
+    const action = sale ? "Reverse receipt" : "Reverse payment";
+    request({
+      title: action + "?",
+      description: `Reversing ${money(amount)} for ${d.number} corrects the books on the original date. No money moves.`,
+      action,
+      destructive: true,
+      onConfirm: async () => {
+        fail("");
+        try {
+          await save({ type: "reversePayment", id });
+        } catch (e) {
+          fail(message(e));
+        }
+      },
+    });
   }
-  async function remove() {
-    if (
-      !window.confirm(
-        draft
-          ? "Delete this draft and any unsaved edits permanently?"
-          : "Void " +
-              d.number +
-              "? This reverses its ledger entries" +
-              (linked.length ? " and stock movements" : "") +
-              " and cannot be undone.",
-      )
-    )
-      return;
+  function remove() {
+    request({
+      title: draft ? "Delete this draft?" : `Void ${d.number}?`,
+      description: draft
+        ? "This permanently deletes the draft and any unsaved edits."
+        : `This reverses the ledger entries${linked.length ? " and stock movements" : ""}. You can’t undo this action.`,
+      action: draft ? "Delete draft" : sale ? "Void invoice" : "Void bill",
+      destructive: true,
+      onConfirm: removeConfirmed,
+    });
+  }
+  async function removeConfirmed() {
     try {
       await save({ type: draft ? "deleteDraft" : "voidInvoice", id: d.id });
       if (draft) {
         retained.delete(books.company.id + ":edit:" + d.id);
-        if (!retained.size) window.removeEventListener("beforeunload", warn);
         back();
       }
     } catch (e) {
@@ -745,11 +822,26 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const paper = (
     <Paper
       doc={doc}
-      stamp={draft ? "Draft" : !open ? "Void" : !balance ? "Paid" : d.paid ? "Part paid" : "Unpaid"}
+      stamp={
+        draft
+          ? "Draft"
+          : !open
+            ? "Void"
+            : !balance
+              ? d.credited
+                ? "Settled"
+                : "Paid"
+              : d.paid
+                ? "Part paid"
+                : d.credited
+                  ? "Adjusted"
+                  : "Unpaid"
+      }
     />
   );
   return (
     <>
+      {dialog}
       <Header
         label={sale ? "Sales" : "Purchases"}
         back={back}
@@ -787,9 +879,43 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                   ? "Voided"
                   : balance
                     ? "Due " + displayDate(d.dueDate)
-                    : "Paid in full"}
+                    : d.credited
+                      ? "Settled with returns"
+                      : "Paid in full"}
             </p>
           </div>
+          {d.quotationId && (
+            <button
+              className="bl-box text-left hover:underline"
+              onClick={() => go({ page: "quotations", id: d.quotationId! })}
+            >
+              View quotation {books.quotations.find((q) => q.id === d.quotationId)?.number}
+            </button>
+          )}
+          {(returns.length > 0 || (open && balance > 0)) && (
+            <div className="bl-box grid gap-3">
+              <h3>{sale ? "Credit notes" : "Debit notes"}</h3>
+              {returns.map((n) => (
+                <button
+                  className="flex justify-between text-xs hover:underline"
+                  key={n.id}
+                  onClick={() => go({ page: "notes", id: n.id })}
+                >
+                  {n.number}
+                  {n.reversed ? " · Reversed" : ""}
+                  <span>{money(n.total)}</span>
+                </button>
+              ))}
+              {open && balance > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() => go({ page: "notes", invoiceId: d.id, create: true })}
+                >
+                  Create {sale ? "credit" : "debit"} note
+                </Button>
+              )}
+            </div>
+          )}
           <div className="bl-box">
             <h3>Payment history</h3>
             {history.length ? (
@@ -810,7 +936,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                       type="button"
                       className="bl-link"
                       disabled={busy}
-                      onClick={() => void reverse(x.id, x.amount)}
+                      onClick={() => reverse(x.id, x.amount)}
                     >
                       {sale ? "Reverse receipt" : "Reverse payment"}
                     </button>
@@ -840,13 +966,8 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
               ))}
             </div>
           )}
-          {(draft || (open && !d.paid)) && (
-            <Button
-              variant="outline"
-              className="bl-danger"
-              disabled={busy}
-              onClick={() => void remove()}
-            >
+          {(draft || (open && !d.paid && !d.credited)) && (
+            <Button variant="outline" className="bl-danger" disabled={busy} onClick={remove}>
               <Trash2 />
               {draft ? "Delete draft" : sale ? "Void invoice" : "Void bill"}
             </Button>
@@ -859,23 +980,31 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
 }
 function Studio({ p }: { p: ScreenProps }) {
   const {
-    books: { company },
+    books: { company, invoices },
     busy,
     go,
     save,
   } = p;
   const editor = useEditor(company.id + ":template", company.template);
   const t = editor.value,
-    patch = (v: Partial<Template>) => editor.change({ ...t, ...v });
+    patch = useStableCallback((v: Partial<Template>) => editor.change({ ...t, ...v }));
+  const sales = useMemo(
+    () => invoices.filter((d) => d.kind === "sale" && d.status !== "void").reverse(),
+    [invoices],
+  );
+  const [invoiceId, selectInvoice] = useState(sales[0]?.id ?? "");
+  const invoice = sales.find((d) => d.id === invoiceId);
+  const page = useRef<HTMLDivElement>(null);
+  const [generating, setGenerating] = useState(false);
   const [error, fail] = useState(""),
-    [saved, done] = useState(false);
+    [saves, setSaves] = useState(0);
   async function persist() {
     if (!t.title.trim()) return fail("Enter a title for sales invoices.");
     fail("");
     try {
       await save({ type: "saveTemplate", template: t });
       editor.clear();
-      done(true);
+      setSaves(saves + 1);
     } catch (e) {
       fail(message(e));
     }
@@ -891,7 +1020,7 @@ function Studio({ p }: { p: ScreenProps }) {
     },
     { description: "Printed catalogues", quantity: 10, rate: 12000, taxBps: 0, unit: "pcs" },
   ];
-  const preview: Invoice = {
+  const sample: Invoice = {
     ...totals(items),
     items,
     kind: "sale",
@@ -914,95 +1043,190 @@ function Studio({ p }: { p: ScreenProps }) {
     reference: "",
     taxMode: "none",
   };
+  const preview = invoice ? { ...invoice, company: sample.company } : sample;
   const button = (
-    <Button disabled={busy || !editor.dirty} onClick={() => void persist()}>
-      Save template
+    <Button disabled={busy || generating || !editor.dirty} onClick={() => void persist()}>
+      Save style
     </Button>
   );
   return (
     <>
+      {editor.dialog}
       <Header
-        title="Invoice template"
+        title="Invoice style"
         label="Settings"
         back={() => {
-          if (!busy && editor.leave()) go({ page: "settings" });
+          if (!busy) editor.leave(() => go({ page: "settings" }));
         }}
       >
-        {saved && !editor.dirty && <span role="status">Template saved</span>}
+        {saves > 0 && !editor.dirty && <span role="status">Style saved</span>}
         {button}
       </Header>
       <Problem error={error} />
+      <p className="bl-scope">
+        Applies to drafts and new documents for <strong>{company.name}</strong>. Issued documents
+        keep their original design.
+      </p>
       <div className="bl-studio">
-        <fieldset disabled={busy}>
-          <p>
-            Applies to drafts and future documents for <strong>{company.name}</strong>. Issued
-            documents keep their original design.
-          </p>
-          <div>
-            Layout
-            <div className="bl-options">
-              {(["modern", "classic", "minimal"] as const).map((layout) => (
-                <button
-                  key={layout}
-                  aria-pressed={t.layout === layout}
-                  onClick={() => patch({ layout })}
-                >
-                  {layout}
-                </button>
-              ))}
+        <div className="bl-controls">
+          <InvoiceStyleGuide
+            key={saves}
+            apply={(style) => {
+              patch(style);
+              if (page.current) page.current.scrollTop = 0;
+            }}
+            {...{ busy, generating, setGenerating }}
+          />
+          <details className="bl-customize">
+            <summary>Colour, type & spacing</summary>
+            <fieldset disabled={busy || generating}>
+              <label>
+                Accent colour
+                <div className="bl-color">
+                  <input
+                    type="color"
+                    value={t.accent}
+                    onChange={(e) => patch({ accent: e.target.value })}
+                  />
+                  {t.accent.toUpperCase()}
+                </div>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label>
+                  Typeface
+                  <ControlSelect
+                    value={t.font ?? (t.layout === "classic" ? "serif" : "sans")}
+                    onChange={(e) =>
+                      patch({ font: e.target.value as NonNullable<Template["font"]> })
+                    }
+                  >
+                    <option value="sans">Sans serif</option>
+                    <option value="serif">Serif</option>
+                    <option value="mono">Monospace</option>
+                  </ControlSelect>
+                </label>
+                <label>
+                  Spacing
+                  <ControlSelect
+                    value={t.spacing ?? "normal"}
+                    onChange={(e) =>
+                      patch({ spacing: e.target.value as NonNullable<Template["spacing"]> })
+                    }
+                  >
+                    <option value="compact">Compact</option>
+                    <option value="normal">Normal</option>
+                    <option value="roomy">Roomy</option>
+                  </ControlSelect>
+                </label>
+                <label>
+                  Heading
+                  <ControlSelect
+                    value={t.heading ?? "left"}
+                    onChange={(e) =>
+                      patch({ heading: e.target.value as NonNullable<Template["heading"]> })
+                    }
+                  >
+                    <option value="left">Left</option>
+                    <option value="right">Right</option>
+                  </ControlSelect>
+                </label>
+                <label>
+                  Table borders
+                  <ControlSelect
+                    value={t.rules ?? "lines"}
+                    onChange={(e) =>
+                      patch({ rules: e.target.value as NonNullable<Template["rules"]> })
+                    }
+                  >
+                    <option value="lines">Rows</option>
+                    <option value="grid">Grid</option>
+                    <option value="plain">None</option>
+                  </ControlSelect>
+                </label>
+              </div>
+            </fieldset>
+          </details>
+          <details className="bl-customize">
+            <summary>Invoice details, logo & payments</summary>
+            <fieldset disabled={busy || generating}>
+              <label>
+                Sales invoice title
+                <Input
+                  maxLength={120}
+                  value={t.title}
+                  onChange={(e) => patch({ title: e.target.value })}
+                />
+              </label>
+              <label className="bl-check">
+                <input
+                  type="checkbox"
+                  checked={t.showTax}
+                  onChange={(e) => patch({ showTax: e.target.checked })}
+                />
+                Show tax column even when zero
+              </label>
+              <BrandingFields value={t} onChange={editor.change} />
+              <label>
+                Terms
+                <textarea
+                  rows={3}
+                  maxLength={4000}
+                  value={t.terms}
+                  onChange={(e) => patch({ terms: e.target.value })}
+                />
+              </label>
+              <label>
+                Footer
+                <textarea
+                  rows={2}
+                  maxLength={2000}
+                  value={t.footer}
+                  onChange={(e) => patch({ footer: e.target.value })}
+                />
+              </label>
+            </fieldset>
+          </details>
+          {editor.dirty && (
+            <div className="bl-preview-actions">
+              <Button
+                variant="outline"
+                onClick={() => page.current?.scrollIntoView({ block: "nearest" })}
+              >
+                View preview
+              </Button>
+              {button}
             </div>
-          </div>
-          <label>
-            Accent colour
-            <div className="bl-color">
-              <input
-                type="color"
-                value={t.accent}
-                onChange={(e) => patch({ accent: e.target.value })}
-              />
-              {t.accent.toUpperCase()}
-            </div>
-          </label>
-          <label>
-            Sales invoice title
-            <Input
-              maxLength={120}
-              value={t.title}
-              onChange={(e) => patch({ title: e.target.value })}
-            />
-          </label>
-          <label className="bl-check">
-            <input
-              type="checkbox"
-              checked={t.showTax}
-              onChange={(e) => patch({ showTax: e.target.checked })}
-            />
-            Show tax column even when zero
-          </label>
-          <BrandingFields value={t} onChange={editor.change} />
-          <label>
-            Terms
-            <textarea
-              rows={3}
-              maxLength={4000}
-              value={t.terms}
-              onChange={(e) => patch({ terms: e.target.value })}
-            />
-          </label>
-          <label>
-            Footer
-            <textarea
-              rows={2}
-              maxLength={2000}
-              value={t.footer}
-              onChange={(e) => patch({ footer: e.target.value })}
-            />
-          </label>
-          {button}
-        </fieldset>
+          )}
+        </div>
         <div className="bl-preview">
-          <small>Live preview · Sample data</small>
-          <Paper doc={preview} stamp="Sample" />
+          <div className="bl-row">
+            <strong>Live preview</strong>
+            {sales.length ? (
+              <ControlSelect
+                aria-label="Invoice to preview"
+                value={invoice?.id ?? ""}
+                onChange={(e) => selectInvoice(e.target.value)}
+              >
+                <option value="">Sample invoice</option>
+                {sales.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.number || "Draft"} · {d.party.name}
+                  </option>
+                ))}
+              </ControlSelect>
+            ) : (
+              <span className="bl-hint">Sample invoice</span>
+            )}
+          </div>
+          <div key={preview.id} className="bl-preview-page" ref={page}>
+            <Paper doc={preview} stamp={invoice ? "Preview" : "Sample"} preview />
+          </div>
+          {(t.upiId || t.bankDetails) &&
+            invoice &&
+            (invoice.status === "draft" ||
+              invoice.paid + (invoice.credited ?? 0) === invoice.total) && (
+              <p className="bl-hint mt-3">Select the sample invoice to preview payment details.</p>
+            )}
         </div>
       </div>
     </>

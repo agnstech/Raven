@@ -10,14 +10,17 @@ import {
   Pencil,
 } from "lucide-react";
 import { displayDate, type ScreenProps, type Invoice, type Party, type Posting } from "./books";
+import { status } from "./Common";
 import {
   formatPaise as money,
   ledgerEntries,
+  outstanding as due,
   statementRows,
   trialBalance,
   type Report,
 } from "./financialStatements";
 import type { VoucherKind } from "./vouchers";
+import { ControlSelect } from "./ControlSelect";
 import "./accounts.css";
 
 type Cell = string | number | bigint;
@@ -187,9 +190,6 @@ function matches(q: string, ...fields: string[]) {
 }
 function byDate(a: { date: string }, b: { date: string }) {
   return a.date.localeCompare(b.date);
-}
-function due(i: Invoice) {
-  return i.status === "issued" ? i.total - i.paid : 0;
 }
 function balances(invoices: Invoice[]) {
   const totals = new Map<string, { sale: number; purchase: number }>();
@@ -381,14 +381,42 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
               <Export
                 name="invoice-history"
                 rows={[
-                  ["Date", "Number", "Type", "Status", "Total", "Paid", "Outstanding"],
-                  ...rows.map((i) => [i.date, i.number, i.kind, i.status, i.total, i.paid, due(i)]),
+                  [
+                    "Date",
+                    "Number",
+                    "Type",
+                    "Status",
+                    "Total",
+                    "Paid",
+                    "Credit / debit notes",
+                    "Outstanding",
+                  ],
+                  ...rows.map((i) => [
+                    i.date,
+                    i.number,
+                    i.kind,
+                    status(i),
+                    i.total,
+                    i.paid,
+                    i.credited ?? 0,
+                    due(i),
+                  ]),
                 ]}
               />
             </div>
             <Grid
-              headers={["Date", "Invoice", "Type", "Status", "Total", "Outstanding", "Action"]}
-              numeric={["Total", "Outstanding"]}
+              headers={[
+                "Date",
+                "Invoice",
+                "Type",
+                "Status",
+                "Total",
+                "Paid",
+                "Notes",
+                "Outstanding",
+                "Action",
+              ]}
+              numeric={["Total", "Paid", "Notes", "Outstanding"]}
             >
               {rows.map((i) => (
                 <tr key={i.id}>
@@ -400,17 +428,11 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
                   </td>
                   <td className="capitalize">{i.kind}</td>
                   <td>
-                    <span className="ac-tag">
-                      {i.status === "issued"
-                        ? due(i)
-                          ? i.paid
-                            ? "Part paid"
-                            : "Unpaid"
-                          : "Paid"
-                        : i.status}
-                    </span>
+                    <span className="ac-tag">{status(i)}</span>
                   </td>
                   <td className="ac-num">{money(i.total)}</td>
+                  <td className="ac-num">{i.paid ? money(i.paid) : "—"}</td>
+                  <td className="ac-num">{i.credited ? money(i.credited) : "—"}</td>
                   <td className="ac-num">{money(due(i))}</td>
                   <td>
                     {due(i) > 0 && (
@@ -466,6 +488,7 @@ function Entries({
 }) {
   const l = links(p);
   const vouchers = new Map(p.books.vouchers.map((v) => [v.id, v]));
+  const notes = new Map(p.books.notes.map((n) => [n.id, n]));
   function voucherLabel(id: string) {
     const voucher = vouchers.get(id);
     if (!voucher) return "Voucher " + id.slice(0, 8);
@@ -477,6 +500,18 @@ function Entries({
     return vouchers.get(voucherId)?.reversed ? "Reversed" : "Posted";
   }
   function source(line: Posting) {
+    const note = notes.get(line.groupId);
+    if (note) {
+      return (
+        <div className="ac-source">
+          {l.invoice(line.invoiceId)}
+          <button className="ac-link" onClick={() => p.go({ page: "notes", id: note.id })}>
+            {note.number}
+            {note.reversed ? " · Reversed" : ""}
+          </button>
+        </div>
+      );
+    }
     const id = line.voucherId;
     if (!id) return line.invoiceId ? l.invoice(line.invoiceId) : "—";
     const status = voucherStatus(line);
@@ -614,7 +649,7 @@ function NoEntries({
       title="No ledger entries"
       detail={
         party
-          ? "Issued invoices and recorded payments create entries automatically."
+          ? "Issued invoices, credit and debit notes, and payments create entries automatically."
           : "Post a voucher, issue an invoice or record a payment to see entries here."
       }
     >
@@ -707,8 +742,8 @@ function Reports({ books }: ScreenProps) {
   const note = balance
     ? "Includes opening balances and all entries through the selected date. Stock is tracked by quantity only."
     : gst
-      ? "Shows recorded tax only. Credit eligibility, tax payable and return filing require separate review."
-      : "Purchases are expensed in full. Stock quantities do not affect profit.";
+      ? "Recorded tax includes credit and debit notes on their posting dates. Credit eligibility, tax payable and return filing require separate review."
+      : "Sales and purchases include note adjustments on their posting dates. Purchases are expensed in full. Stock quantities do not affect profit.";
   const range = balance
     ? "Through " + (period.to || "latest entry")
     : (period.from || "First entry") + " to " + (period.to || "latest entry");
@@ -780,11 +815,15 @@ function Ledger(p: ScreenProps) {
           onChange={change}
         />
         {tab === "Account ledger" && current && (
-          <select aria-label="Ledger account" value={current} onChange={(e) => set(e.target.value)}>
+          <ControlSelect
+            aria-label="Ledger account"
+            value={current}
+            onChange={(e) => set(e.target.value)}
+          >
             {accounts.map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
+          </ControlSelect>
         )}
       </div>
       {!period.invalid &&
@@ -863,7 +902,7 @@ function Payments(p: ScreenProps) {
           <div className="ac-picker">
             <label>
               Choose an outstanding invoice
-              <select
+              <ControlSelect
                 value={selected && due(selected) > 0 ? choice : ""}
                 disabled={p.busy}
                 onChange={(e) => choose(e.target.value)}
@@ -877,7 +916,7 @@ function Payments(p: ScreenProps) {
                     {money(due(i))}
                   </option>
                 ))}
-              </select>
+              </ControlSelect>
             </label>
             <button
               className="ac-btn primary"

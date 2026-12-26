@@ -1,35 +1,82 @@
-# Raven read-only MCP adapter
+# Connect an external assistant to Raven
 
-Requires Node 24+ (tested on 24.22.3) and the trusted local Raven production server. No package installation, registration or settings changes are included. This is a small newline-delimited JSON-RPC stdio implementation supporting initialization, ping, tools/list and tools/call. It processes requests serially and has no batch, cancellation, resource or prompt support.
+Use this read-only [stdio MCP adapter](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with a trusted desktop client on the same machine as Raven. The client launches Node.js 24.22 or newer. Leave `adapter.mjs` inside the Raven installation so it can load the shared accounting modules. No package installation is required.
 
-## Setup
+## Set up one company
 
-1. Start Raven separately and select the intended company. Check the company name in the sidebar, then copy its ID under **Settings → Connect an assistant**.
-2. For a stdio client, use the absolute Node executable as the command and the absolute path to adapter.mjs as its only argument. Set AARA_COMPANY_ID in that child process's environment to the lowercase company UUID. Use a separate process per company. Missing or malformed IDs stop startup. The adapter verifies the returned company on every tool call. Changing the UI selection does not switch an existing process.
-3. Make SKILL.md available to the intended assistant through its skill loader separately. The adapter does not install a skill or start a model.
+1. Start Raven and verify the company name in the sidebar. Copy its lowercase UUID from **Settings → AI providers & MCP → Connect an assistant**.
+2. Choose a configuration below. Replace the sample UUID and both absolute paths. In PowerShell, run `(Get-Command node.exe).Source` and `(Resolve-Path .\adapter.mjs).Path` from this folder to find them. JSON accepts forward slashes in Windows paths.
+3. Use Raven's production port. Omit `RAVEN_PORT` for the default 43771. Only decimal ports from 1 to 65535 are accepted. Keep a separate entry and process for each company. Changing companies in the Raven window leaves the adapter on its configured company.
+4. If local access control is enabled, pass the **raw** key through the client's protected environment or secret input as `RAVEN_ACCESS_KEY`. The adapter adds the Bearer prefix. Leave the variable unset otherwise. Keep keys out of chat, command arguments, shared config and version control.
+5. Restart the client or reload its MCP configuration. Verify that it discovers six tools. Ask for the company UUID and revision using `aara_summary` and check the UUID before relying on any figures. If you want the companion guidance, load [SKILL.md](SKILL.md) through your client's skill loader separately.
 
-From this directory, run the offline tests with
+### Clients using mcpServers
 
-```powershell
-node.exe --test adapter.test.mjs
-```
+Merge the `raven` entry into your existing [local MCP configuration](https://modelcontextprotocol.io/docs/develop/connect-local-servers). This example assumes that any required key is passed separately to the child process.
 
-For a manual discovery check, substitute the verified UUID below. This example only lists tools and restores the prior shell variable.
-
-```powershell
-$previous = $env:AARA_COMPANY_ID
-try {
-  $env:AARA_COMPANY_ID = '<company UUID>'
-  '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node.exe .\adapter.mjs
-} finally {
-  $env:AARA_COMPANY_ID = $previous
+```json
+{
+  "mcpServers": {
+    "raven": {
+      "command": "C:/Program Files/nodejs/node.exe",
+      "args": ["C:/BahiDesk/apps/web/accounting/assistant/adapter.mjs"],
+      "env": {
+        "AARA_COMPANY_ID": "00000000-0000-4000-8000-000000000001",
+        "RAVEN_PORT": "43771"
+      }
+    }
+  }
 }
 ```
 
-## Scope and limits
+### VS Code with local access control
 
-Each report uses a fresh GET to http://127.0.0.1:43771/api/books?companyId=<UUID> with the X-Aara header set to 1. No redirects, writes, credentials, provider calls or persistent cache. The process receives the full private snapshot in memory. Loopback and company matching assume a trusted local server and do not authenticate it. Tool results contain sensitive financial data and IDs that a connected client may log or forward to a model.
+Use a [masked input in your user MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) to supply the key without including it in the file.
 
-Only UUIDs, dates, fixed categories and numeric data leave the reporting code. No names, free text, contact details, tax IDs, addresses, payment instructions, QR codes or images. No name search. Obtain party IDs from outstanding rows or the local app. The server is responsible for ledger integrity.
+```json
+{
+  "inputs": [
+    {
+      "id": "raven-key",
+      "type": "promptString",
+      "description": "Raven access key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "raven": {
+      "type": "stdio",
+      "command": "C:/Program Files/nodejs/node.exe",
+      "args": ["C:/BahiDesk/apps/web/accounting/assistant/adapter.mjs"],
+      "env": {
+        "AARA_COMPANY_ID": "00000000-0000-4000-8000-000000000001",
+        "RAVEN_PORT": "43771",
+        "RAVEN_ACCESS_KEY": "${input:raven-key}"
+      }
+    }
+  }
+}
+```
 
-Requests are limited to 65,536 UTF-16 code units per line (larger lines terminate the process). Books reads have a five-second timeout and a 16 MiB cap including embedded images. Pagination limits output only. Reports reject unsafe monetary totals. Tests use synthetic records, injected HTTP responses and a stdio subprocess. They require no live server or provider.
+## Try a report
+
+| Ask your assistant                                   | Tool                | Example arguments                                    |
+| ---------------------------------------------------- | ------------------- | ---------------------------------------------------- |
+| How much remains open on issued sales and purchases? | `aara_summary`      | `{}`                                                 |
+| Show the ten earliest unpaid sales.                  | `aara_outstanding`  | `{"kind":"sale","limit":10}`                         |
+| Show the ledger for this verified party ID.          | `aara_party_ledger` | `{"partyId":"00000000-0000-4000-8000-000000000002"}` |
+| Which items are at or below reorder level?           | `aara_stock`        | `{"lowOnly":true}`                                   |
+| Show the five latest posted expense vouchers.        | `aara_vouchers`     | `{"kind":"expense","status":"posted","limit":5}`     |
+| Which quotations have expired?                       | `aara_quotations`   | `{"status":"expired"}`                               |
+
+All lists return the matching `count`, one page of `rows` and `nextOffset`. Pass a non-null `nextOffset` as `offset` with the same filters to continue. The default page size is 20, the maximum is 50. Check `companyId` and `revision` across pages, and `asOf` for quotation expiry. Money is in integer INR paise. Stock uses whole quantities in each item's own unit.
+
+## Privacy and troubleshooting
+
+Each call fetches a limited company report snapshot into memory from `http://127.0.0.1:<port>/api/assistant?companyId=<UUID>` with `X-Aara: 1` and optional bearer authorization. The adapter checks the returned company, follows no redirects and makes no writes or provider calls. Only point it at a trusted Raven process. Another process listening on the configured port could receive the key. With local access enabled, the key permits read-only reports for just the selected company. Create or revoke the key in Settings. A replacement key immediately invalidates the previous one.
+
+Reports expose validated UUIDs, dates, fixed categories, flags and numbers. Names, SKUs, unit labels, document numbers, contact details, notes, references and images stay out of reports. There is no name search. Client logs and AI providers may still receive sensitive financial data and IDs.
+
+If discovery fails, check the Node version, paths, company ID and port. If reports fail, verify that Raven is running, the port matches, the client passes any required key and the requested IDs belong to the company. Each read has a five-second timeout and a 16 MiB cap on the report snapshot. Smaller pages only reduce output size.
+
+Run `node --test adapter.test.mjs` here for offline tests with synthetic data, injected HTTP responses and stdio discovery. The adapter accepts one JSON-RPC message per line, up to 65,536 UTF-16 code units. It handles initialization, ping, tool discovery and calls serially. It has no batch, cancellation, resource or prompt support.

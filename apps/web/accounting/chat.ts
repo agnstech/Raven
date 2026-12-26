@@ -5,7 +5,7 @@ export interface Model {
 }
 export interface Provider {
   id: string;
-  kind: "browser" | "codex" | "ollama" | "claude";
+  kind: "browser" | "codex" | "ollama" | "claude" | "compatible";
   name: string;
   account?: string;
   models: Model[];

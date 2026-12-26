@@ -197,17 +197,26 @@ NodeTest.test(
     const template = {
       ...defaultTemplate,
       upiId: "example@bank",
+      font: "serif" as const,
+      spacing: "compact" as const,
+      heading: "right" as const,
+      rules: "grid" as const,
       extra: "Info",
       bankDetails: "Bank",
     };
     for (const bad of [
       { upiId: "invalid" },
+      { font: "url(unknown)" },
+      { heading: "unsupported" },
       { logo: "data:image/png;base64,AAAA" },
       { logo: "a".repeat(100001) },
     ]) {
       NodeAssert.throws(
         () =>
-          ledger.execute(request(a, { type: "saveTemplate", template: { ...template, ...bad } })),
+          ledger.execute({
+            ...request(a, { type: "saveTemplate", template }),
+            command: { type: "saveTemplate", template: { ...template, ...bad } },
+          }),
         Problem,
       );
     }
@@ -225,6 +234,8 @@ NodeTest.test(
     NodeAssert.equal(issued.total, 295);
     NodeAssert.equal(issued.party.name, "Contact");
     NodeAssert.equal(issued.company.template.upiId, "example@bank");
+    NodeAssert.equal(issued.company.template.font, "serif");
+    NodeAssert.equal(issued.company.template.rules, "grid");
     NodeAssert.deepEqual(issued.items, invoice.items);
     NodeAssert.equal(issued.placeOfSupply, "Delhi");
     NodeAssert.throws(() => ledger.execute(request(a, { ...save, id })), Problem);
@@ -391,5 +402,78 @@ NodeTest.test(
       request(books, { ...issue, invoice: { ...invoice, date: earlier, dueDate: earlier } }),
     );
     NodeAssert.equal(books.invoices.length, 2);
+  },
+);
+
+NodeTest.test(
+  "owner sessions, company report keys and protected downloads have separate access",
+  async (t) => {
+    const { ledger, directory } = setup(t);
+    const a = create(ledger, "First company");
+    const b = create(ledger, "Second company");
+    const invoiced = ledger.execute(
+      request(a, { type: "saveInvoice", issue: true, invoice: document(a) }),
+    );
+    ledger.execute(
+      request(invoiced, {
+        type: "issueNote",
+        invoiceId: invoiced.invoices[0]!.id,
+        date,
+        reason: "Part returned",
+        lines: [{ index: 0, quantity: 1 }],
+      }),
+    );
+    const server = createApp(ledger, directory);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = server.address();
+      NodeAssert.ok(addr && typeof addr !== "string");
+      const api = (path: string, body?: object, auth: Record<string, string> = {}) =>
+        fetch("http://127.0.0.1:" + addr.port + "/api/" + path, {
+          headers: { "X-Aara": "1", "Content-Type": "application/json", ...auth },
+          ...(body ? { body: JSON.stringify(body), method: "POST" } : {}),
+        });
+      const password = NodeCrypto.randomUUID();
+      const enable = await api("access", { action: "enable", next: password });
+      NodeAssert.equal(enable.status, 200);
+      const cookie = enable.headers.get("set-cookie")!;
+      NodeAssert.match(cookie, /HttpOnly; SameSite=Strict/);
+      const owner = { cookie: cookie.split(";")[0]! };
+      const connections = "connections?companyId=" + a.company!.id;
+      const report = "assistant?companyId=" + a.company!.id;
+      const key = (await (await api(connections, { action: "rotate" }, owner)).json()).key;
+      const auth = { authorization: "Bearer " + key };
+      const payload = await (await api(report, undefined, auth)).json();
+      NodeAssert.equal(payload.company.id, a.company!.id);
+      NodeAssert.equal(payload.invoices[0].credited, 148);
+      NodeAssert.equal(payload.company.name, undefined);
+      NodeAssert.equal(payload.companies, undefined);
+      NodeAssert.equal(payload.notes[0].reason, undefined);
+      NodeAssert.equal(payload.invoices[0].items[0].description, undefined);
+      NodeAssert.equal(
+        (await api("assistant?companyId=" + b.company!.id, undefined, auth)).status,
+        403,
+      );
+      for (const path of ["books", "backup", "providers"]) {
+        NodeAssert.equal((await api(path, undefined, auth)).status, 401);
+        NodeAssert.equal((await api(path)).status, 401);
+      }
+      const backup = await api("protected-backup", { passphrase: password }, owner);
+      NodeAssert.equal(backup.status, 200);
+      NodeAssert.match(backup.headers.get("content-type") ?? "", /octet-stream/);
+      await backup.arrayBuffer();
+      await api(connections, { action: "revoke" }, owner);
+      NodeAssert.equal((await api(report, undefined, auth)).status, 403);
+      await api("access", { action: "lock" }, owner);
+      NodeAssert.equal((await api("books", undefined, owner)).status, 401);
+      const unlocked = await api("access", { action: "unlock", password });
+      NodeAssert.equal(unlocked.status, 200);
+      const again = { cookie: unlocked.headers.get("set-cookie")!.split(";")[0]! };
+      NodeAssert.equal((await api("books", undefined, again)).status, 200);
+      NodeAssert.equal((await api("access", { action: "disable", password }, again)).status, 200);
+      NodeAssert.equal((await api("books")).status, 200);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   },
 );

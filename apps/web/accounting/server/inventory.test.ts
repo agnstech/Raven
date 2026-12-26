@@ -169,3 +169,18 @@ NodeTest.test(
     NodeAssert.equal(balance().movements.length, 0);
   },
 );
+
+NodeTest.test("future purchases and sales can be drafted but cannot move stock or post", (t) => {
+  const { create, save } = setup(t);
+  for (const kind of ["sale", "purchase"] as const) {
+    const books = create(kind);
+    const invoice = { ...sale(books), kind, date: "9999-12-31", dueDate: "9999-12-31" };
+    const draft = save(books, { type: "saveInvoice", invoice, issue: false });
+    NodeAssert.throws(
+      () => save(draft, { type: "saveInvoice", id: draft.invoices[0]!.id, invoice, issue: true }),
+      /Future documents/,
+    );
+    NodeAssert.equal(stockBalances(draft).get(books.stockItems[0]!.id)!.onHand, 6n);
+    NodeAssert.equal(draft.postings.length, 0);
+  }
+});

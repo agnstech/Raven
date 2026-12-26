@@ -32,3 +32,41 @@
 .inv .ac-person:hover {
   color: var(--violet);
 }
+.inv .inv-summary strong {
+  font-variant-numeric: tabular-nums;
+}
+.inv .inv-summary > div:first-child strong {
+  color: var(--violet);
+}
+.inv .inv-valuation td.ac-num small {
+  display: block;
+  max-width: none;
+  white-space: nowrap;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.inv-valuation .ac-tag {
+  margin: 6px 5px 0 0;
+}
+.inv .inv-valuation td:first-child {
+  white-space: normal;
+}
+.inv-method {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 16px;
+  row-gap: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.inv-method summary {
+  cursor: pointer;
+  color: var(--violet);
+}
+.inv-method p {
+  margin-top: 6px;
+  max-width: 100ch;
+}

@@ -24,7 +24,7 @@ function validate(file: string) {
     if (
       db
         .prepare(
-          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems')",
+          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','notes')",
         )
         .get() ||
       db
@@ -50,6 +50,37 @@ async function publish(directory: string, name: string, write: (path: string) =>
   }
 }
 
+async function snapshot(folder: string, name: string, write: (file: string) => Promise<unknown>) {
+  await publish(folder, name, async (file) => {
+    await write(file);
+    // The export must stand alone, even if the live books are in WAL mode.
+    const copy = new NodeSqlite.DatabaseSync(file);
+    try {
+      copy.exec("PRAGMA journal_mode=DELETE");
+    } finally {
+      copy.close();
+    }
+  });
+}
+
+export async function backupBeforeUpgrade(directory: string) {
+  const path = NodePath.join(directory, "books.sqlite");
+  if (!NodeFS.existsSync(path)) return;
+  const reader = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    const columns = reader.prepare("SELECT name FROM pragma_table_info('companies')").all();
+    if (!columns.length || columns.some((column) => column.name === "quotes")) return;
+    if (!reader.prepare("SELECT 1 FROM companies LIMIT 1").get()) return;
+    const folder = NodePath.join(directory, "backups");
+    NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    await snapshot(folder, "pre-upgrade-" + Date.now() + ".sqlite", (file) =>
+      NodeSqlite.backup(reader, file),
+    );
+  } finally {
+    reader.close();
+  }
+}
+
 export function dailyBackups(directory: string, ledger: Ledger) {
   const folder = NodePath.join(directory, "backups");
   const reader = new NodeSqlite.DatabaseSync(NodePath.join(directory, "books.sqlite"), {
@@ -69,17 +100,7 @@ export function dailyBackups(directory: string, ledger: Ledger) {
     const name = "books-" + day + ".sqlite";
     const path = NodePath.join(folder, name);
     if (NodeFS.existsSync(path)) validate(path);
-    else
-      await publish(folder, name, async (file) => {
-        await ledger.backup(file);
-        // Keep the snapshot standalone even when opened for validation on later startups.
-        const snapshot = new NodeSqlite.DatabaseSync(file);
-        try {
-          snapshot.exec("PRAGMA journal_mode=DELETE");
-        } finally {
-          snapshot.close();
-        }
-      });
+    else await snapshot(folder, name, (file) => ledger.backup(file));
     completed = day;
   }
   function run(now = new Date()) {

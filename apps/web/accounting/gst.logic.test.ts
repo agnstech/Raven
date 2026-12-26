@@ -1,0 +1,250 @@
+import { expect, it } from "vite-plus/test";
+import { defaultTemplate, emptyDetails, type Invoice, type Posting } from "./books.ts";
+import { filterGst, gstCsv, gstReport } from "./gst.ts";
+import type { Note } from "./notes.ts";
+
+const invoice: Invoice = {
+  id: "i",
+  number: "INV-1",
+  date: "2026-03-31",
+  dueDate: "2026-04-30",
+  status: "issued",
+  kind: "sale",
+  paid: 0,
+  credited: 27,
+  reference: "PO1",
+  notes: "",
+  partyId: "p",
+  party: {
+    ...emptyDetails,
+    id: "p",
+    name: "Shop",
+    role: "both",
+    taxId: "27ABCDE1234F1Z5",
+    address: "1 Example Road",
+  },
+  company: {
+    ...emptyDetails,
+    id: "c",
+    prefix: "INV",
+    name: "Co",
+    address: "2 Example Road",
+    taxId: "27ABCDE1234F1Z4",
+    template: defaultTemplate,
+  },
+  taxMode: "local",
+  placeOfSupply: "27 Maharashtra",
+  items: [{ description: "Parts", hsn: "8708", rate: 13, quantity: 3, taxBps: 500 }],
+  subtotal: 39,
+  tax: 2,
+  total: 41,
+};
+const note: Note = {
+  id: "cn",
+  kind: "credit",
+  number: "CN1",
+  invoiceId: "i",
+  date: "2026-04-01",
+  subtotal: 13,
+  tax: 1,
+  total: 14,
+  reversed: false,
+  reason: "Return",
+  lines: [{ index: 0, quantity: 1, subtotal: 13, tax: 1 }],
+};
+function post(doc: Invoice, adjustment?: Note): Posting[] {
+  const source = adjustment ?? doc;
+  const sale = doc.kind === "sale";
+  const credit = sale !== !!adjustment;
+  return [source.subtotal, source.tax].map((amount, i) => ({
+    invoiceId: doc.id,
+    partyId: doc.partyId,
+    groupId: adjustment?.id ?? "group-" + doc.id,
+    date: source.date,
+    memo: "",
+    id: source.id + "-" + i,
+    account: sale ? (i ? "Output tax" : "Sales") : i ? "Input tax" : "Purchases",
+    credit: credit ? amount : 0,
+    debit: credit ? 0 : amount,
+  }));
+}
+
+it("isolates invalid lines while preserving recorded totals and filtering address gaps", () => {
+  const broken = {
+    ...invoice,
+    id: "broken",
+    items: [{ ...invoice.items[0]!, quantity: -1 }],
+    party: { ...invoice.party, address: "" },
+  };
+  const report = gstReport({
+    invoices: [invoice, broken],
+    notes: [],
+    postings: [...post(invoice), ...post(broken)],
+  });
+  expect(report.sale.tax).toBe(4n);
+  const gaps = filterGst(report.rows, "", "Address", "");
+  expect(gaps).toHaveLength(1);
+  expect(gaps[0]?.flags.map((f) => f.check)).toEqual(["Address", "Tax"]);
+  expect(gaps[0]?.lines[0]?.tax).toBeNull();
+});
+
+it("keeps paise exact above the safe aggregate range and retains no-tax bills", () => {
+  const bill: Invoice = {
+    ...invoice,
+    kind: "purchase",
+    taxMode: "none",
+    subtotal: Number.MAX_SAFE_INTEGER,
+    total: Number.MAX_SAFE_INTEGER,
+    tax: 0,
+    credited: 0,
+    items: [{ ...invoice.items[0]!, quantity: 1, rate: Number.MAX_SAFE_INTEGER, taxBps: 0 }],
+  };
+  const invoices = [bill, { ...bill, id: "b" }, { ...bill, id: "c" }];
+  const report = gstReport({
+    invoices,
+    notes: [],
+    postings: invoices.flatMap((i) => post(i).slice(0, 1)),
+  });
+  expect(report.purchase.subtotal).toBe(27021597764222973n);
+  expect(report.purchase.ledgerBase).toBe(report.purchase.subtotal);
+  expect(report.rows.flatMap((r) => r.flags)).toEqual([]);
+  expect(gstCsv(report.rows)).toContain('"90071992547409.91"');
+});
+
+it("keeps issue and return periods independent and respects frozen rounding on later returns", () => {
+  const second = {
+    ...note,
+    id: "cn2",
+    number: "CN2",
+    tax: 0,
+    total: 13,
+    lines: [{ ...note.lines[0]!, tax: 0 }],
+  };
+  const books = {
+    invoices: [invoice],
+    notes: [note, second],
+    postings: [...post(invoice), ...post(invoice, note), ...post(invoice, second)],
+  };
+  expect(gstReport(books, "2026-03").sale).toMatchObject({
+    count: 1,
+    tax: 2n,
+    cgst: 1n,
+    sgst: 1n,
+    subtotal: 39n,
+  });
+  const april = gstReport(books, "2026-04");
+  expect(april.sale).toMatchObject({
+    count: 2,
+    notes: 2,
+    subtotal: -26n,
+    tax: -1n,
+    cgst: 0n,
+    sgst: -1n,
+    ledgerTax: -1n,
+  });
+  expect(april.rows.flatMap((r) => r.flags)).toEqual([]);
+  expect(april.months).toEqual(["2026-04", "2026-03"]);
+  expect(gstReport(books).sale.tax).toBe(1n);
+});
+
+it("keeps purchase debit notes on the input side and ignores settlement, drafts, voids and reversed notes", () => {
+  const bill: Invoice = {
+    ...invoice,
+    id: "b",
+    kind: "purchase",
+    taxMode: "interstate",
+    placeOfSupply: "29",
+  };
+  const debit: Note = { ...note, id: "dn", invoiceId: "b", kind: "debit" };
+  const cancelled = post(invoice, note);
+  const result = gstReport({
+    invoices: [
+      bill,
+      { ...invoice, paid: 41 },
+      { ...invoice, id: "d", status: "draft" },
+      { ...invoice, id: "v", status: "void" },
+    ],
+    notes: [debit, { ...note, reversed: true }],
+    postings: [
+      ...post(bill),
+      ...post(bill, debit),
+      ...post(invoice),
+      ...cancelled,
+      ...cancelled.map((p) => ({ ...p, groupId: "reverse", credit: p.debit, debit: 0 })),
+      { ...post(invoice)[0]!, account: "Bank", date: "2026-05-01" },
+    ],
+  });
+  expect(result.sale).toMatchObject({ count: 1, ledgerTax: 2n, tax: 2n });
+  expect(result.purchase).toMatchObject({ count: 2, ledgerTax: 1n, igst: 1n, tax: 1n });
+  expect(result.rows.map((r) => r.type)).toEqual(["Debit note", "Bill", "Invoice"]);
+  expect(result.months).not.toContain("2026-05");
+});
+
+it("uses posting dates and exposes differences even for tax with no matching source", () => {
+  const postings = post(invoice).map((p) => ({ ...p, date: "2026-04-02" }));
+  postings.push({ ...postings[1]!, invoiceId: "orphan", groupId: "other" });
+  const books = { invoices: [invoice], notes: [], postings };
+  expect(gstReport(books, "2026-03").rows).toHaveLength(0);
+  const report = gstReport(books, "2026-04");
+  expect(report.sale).toMatchObject({ tax: 2n, ledgerTax: 4n });
+  expect(report.rows[0]?.flags[0]?.check).toBe("Posting");
+  expect(gstCsv(report.rows)).toContain('"2026-04-02","2026-03-31"');
+});
+
+it("leaves legacy or contradictory tax unallocated and flags incomplete snapshots", () => {
+  const { taxMode: _mode, ...legacy } = invoice;
+  const bad = {
+    ...legacy,
+    party: { ...invoice.party, taxId: "" },
+    placeOfSupply: "",
+    items: [{ ...invoice.items[0]!, hsn: "" }],
+  };
+  const result = gstReport({
+    invoices: [bad, { ...invoice, id: "bad", taxMode: "none", total: 30 }],
+    notes: [],
+    postings: [],
+  });
+  expect(result.sale).toMatchObject({ unallocated: 4n, cgst: 0n, sgst: 0n, igst: 0n });
+  expect(result.rows[0]?.flags.map((f) => f.check)).toEqual([
+    "GSTIN",
+    "Place of supply",
+    "Tax",
+    "HSN / SAC",
+    "Posting",
+  ]);
+  expect(filterGst(result.rows, "sale", "GSTIN", "shop")).toHaveLength(1);
+  expect(result.rows[1]?.flags.filter((f) => f.check === "Tax")).toHaveLength(2);
+});
+
+it("checks supplier state against coded place and reviews only lines in the note", () => {
+  const extra = { ...invoice.items[0]!, hsn: "", rate: 0 };
+  const doc = { ...invoice, items: [...invoice.items, extra], placeOfSupply: "29" };
+  const { rows } = gstReport({
+    invoices: [doc],
+    notes: [note],
+    postings: [...post(doc), ...post(doc, note)],
+  });
+  expect(filterGst(rows, "", "HSN / SAC", "").map((r) => r.type)).toEqual(["Invoice"]);
+  expect(filterGst(rows, "", "Place of supply", "8708")).toHaveLength(2);
+});
+
+it("quotes spreadsheet formulas and embedded delimiters without turning signed amounts into text", () => {
+  const doc = {
+    ...invoice,
+    reference: "\t+X",
+    party: { ...invoice.party, name: ' \u200b＝1,"Shop"\nSouth' },
+    placeOfSupply: "@test",
+  };
+  const { rows } = gstReport({
+    invoices: [doc],
+    notes: [note],
+    postings: [...post(doc), ...post(doc, note)],
+  });
+  const csv = gstCsv(filterGst(rows, "sale", "", "cn1"));
+  expect(csv.startsWith("\ufeff")).toBe(true);
+  expect(csv).toContain('"\' \u200b＝1,""Shop""\nSouth"');
+  expect(csv).toContain('"\'\t+X"');
+  expect(csv).toContain('"\'@test"');
+  expect(csv).toContain('"-0.01","-0.14"');
+  expect(csv).not.toContain('"Invoice"');
+});

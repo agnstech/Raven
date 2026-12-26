@@ -1,4 +1,29 @@
-import type { Posting } from "./books";
+import type { Invoice, Posting } from "./books.ts";
+
+// Paid and credited already exclude reversals. Statements use postings independently.
+export function netTotal(invoice: Invoice) {
+  return invoice.status === "issued" ? invoice.total - (invoice.credited ?? 0) : 0;
+}
+
+export function outstanding(invoice: Invoice) {
+  return Math.max(0, netTotal(invoice) - invoice.paid);
+}
+
+export const sumOpen = (rows: Invoice[]) => rows.reduce((s, d) => s + outstanding(d), 0);
+
+export function invoiceSummary(rows: Invoice[], asOf: string) {
+  const result = { net: 0, paid: 0, credited: 0, open: 0, overdue: 0 };
+  for (const row of rows) {
+    if (row.status !== "issued") continue;
+    const balance = outstanding(row);
+    result.net += netTotal(row);
+    result.paid += row.paid;
+    result.credited += row.credited ?? 0;
+    result.open += balance;
+    if (row.dueDate < asOf) result.overdue += balance;
+  }
+  return result;
+}
 
 type Period = { from: string; to: string };
 type Account = Posting["account"];

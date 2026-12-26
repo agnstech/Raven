@@ -9,7 +9,60 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import { Ledger } from "./ledger.ts";
 import { emptyDetails, type Books, type Command } from "../books.ts";
-import { dailyBackups, restore } from "./backup.ts";
+import { backupBeforeUpgrade, dailyBackups, restore } from "./backup.ts";
+
+NodeTest.test(
+  "first launch preserves the old schema and uncheckpointed books before migration",
+  async (t) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-upgrade-"));
+    t.after(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+    await backupBeforeUpgrade(dir);
+    const path = NodePath.join(dir, "books.sqlite");
+    const ledger = new Ledger(path);
+    const original = ledger.execute({
+      companyId: null,
+      revision: 0,
+      requestId: NodeCrypto.randomUUID(),
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, name: "Workshop" },
+        prefix: "WS",
+      },
+    });
+    ledger.close();
+    const legacy = new NodeSqlite.DatabaseSync(path);
+    try {
+      legacy.exec("ALTER TABLE companies DROP COLUMN quotes");
+      await backupBeforeUpgrade(dir);
+    } finally {
+      legacy.close();
+    }
+    const folder = NodePath.join(dir, "backups");
+    const entries = NodeFS.readdirSync(folder);
+    NodeAssert.equal(entries.length, 1);
+    NodeAssert.match(entries[0]!, /^pre-upgrade-\d+\.sqlite$/);
+    const copy = NodePath.join(folder, entries[0]!);
+    const before = new NodeSqlite.DatabaseSync(copy, { readOnly: true });
+    try {
+      NodeAssert.equal(
+        before.prepare("SELECT 1 FROM pragma_table_info('companies') WHERE name='quotes'").get(),
+        undefined,
+      );
+    } finally {
+      before.close();
+    }
+    const target = NodePath.join(dir, "restored");
+    await restore(copy, target);
+    const recovered = new Ledger(NodePath.join(target, "books.sqlite"));
+    try {
+      NodeAssert.deepEqual(recovered.read(null), original);
+      await backupBeforeUpgrade(target);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(target, "backups")), false);
+    } finally {
+      recovered.close();
+    }
+  },
+);
 
 NodeTest.test(
   "daily snapshots restore stock and reconciled vouchers from the WAL into a new directory",

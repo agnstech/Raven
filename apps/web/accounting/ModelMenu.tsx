@@ -1,5 +1,6 @@
+import { ControlSelect } from "./ControlSelect";
 import { useRef, useLayoutEffect, useState } from "react";
-import { Check, Star, Globe, RefreshCw } from "lucide-react";
+import { Cable, Check, Star, Globe, RefreshCw } from "lucide-react";
 import { OpenAI, ClaudeAI, OllamaIcon } from "~/components/Icons";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { EffortGlyph } from "~/components/chat/EffortGlyph";
@@ -19,12 +20,13 @@ const symbols = {
   browser: Globe,
   ollama: OllamaIcon,
   claude: ClaudeAI,
+  compatible: Cable,
 };
 export function ProviderMark({ kind }: { kind: Provider["kind"] }) {
   const Icon = symbols[kind];
   return (
     <span className={"aa-provider " + kind}>
-      <Icon width={15} height={15} />
+      <Icon width={15} height={15} className={kind === "compatible" ? "fill-none!" : ""} />
     </span>
   );
 }
@@ -108,18 +110,24 @@ export function ModelMenu({
     view(id);
     search("");
     showHint(undefined);
+    const account = providers.find((p) => p.id === id);
+    if (account && account.id !== choice.provider) {
+      const model = account.models.find((m) => m.id === choice.model) ?? account.models[0];
+      selectModel(account, model);
+    }
     if (!matchMedia("(pointer: coarse)").matches) input.current?.focus({ preventScroll: true });
+  }
+  function selectModel(account: Provider, model: Model | undefined) {
+    pick({
+      provider: account.id,
+      model: model?.id ?? "",
+      effort: model?.efforts?.includes(choice.effort) ? choice.effort : "",
+    });
   }
   function apply(next: string | null) {
     const x = items.find((x) => x.key === next);
     if (!x) return;
-    if (next !== key) {
-      pick({
-        provider: x.p.id,
-        model: x.m.id,
-        effort: x.m.efforts?.includes(choice.effort) ? choice.effort : "",
-      });
-    }
+    if (next !== key) selectModel(x.p, x.m);
     if (searching) {
       view(x.p.id);
       search("");
@@ -160,7 +168,11 @@ export function ModelMenu({
       role="dialog"
       aria-label="Choose provider and model"
       onKeyDownCapture={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (
+          e.nativeEvent.isComposing ||
+          (e.target instanceof Element && e.target.closest(".control-positioner"))
+        )
+          return;
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -292,7 +304,9 @@ export function ModelMenu({
                     )}
                     <span className="rt-name">{m.name}</span>
                     {id === key && <Check size={14} />}
-                    {(starred || searching) && p.account && <small>{p.account}</small>}
+                    {(starred || searching) && (p.account || p.kind === "compatible") && (
+                      <small>{p.account ?? p.name}</small>
+                    )}
                     <button
                       className="rt-star"
                       aria-label={
@@ -401,7 +415,7 @@ export function ModelMenu({
         {!starred && provider ? (
           <label>
             <ProviderMark kind={provider.kind} />
-            <select
+            <ControlSelect
               aria-label="Provider account"
               value={provider.id}
               onChange={(e) => choose(e.target.value)}
@@ -412,7 +426,7 @@ export function ModelMenu({
                   {p.account ? " · " + p.account : ""}
                 </option>
               ))}
-            </select>
+            </ControlSelect>
           </label>
         ) : (
           <span>Favorites</span>

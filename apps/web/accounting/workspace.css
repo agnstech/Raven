@@ -42,6 +42,8 @@
   gap: 8px;
 }
 .rail-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #313135 transparent;
   min-height: 0;
   overflow-y: auto;
   display: block;
@@ -232,8 +234,86 @@
   margin: auto;
   padding: 22px clamp(14px, 2.05cqw, 36px) 40px;
 }
+.desk-top .assistant-toggle {
+  width: auto;
+  padding-inline: 10px;
+  gap: 7px;
+  color: #d1d1d6;
+  border: 1px solid #303034;
+}
+.desk-top .assistant-toggle[aria-expanded="true"] {
+  color: white;
+  background: #242426;
+  border-color: #39393b;
+}
 .chat-pane {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  min-width: 0;
+  max-width: min(720px, max(370px, 100vw - 650px));
+  border-radius: 0;
+  border-top: none;
+  background: #131314;
+}
+.rail + .desk + .chat-pane {
+  max-width: min(720px, max(370px, 100vw - 895px));
+}
+.chat-body {
+  height: 100%;
   overflow: hidden;
+}
+.chat-resize {
+  position: absolute;
+  z-index: 3;
+  left: -4px;
+  top: 0;
+  height: 100%;
+  width: 7px;
+  touch-action: none;
+  cursor: col-resize;
+}
+.chat-resize:is(:hover, :active, :focus-visible) {
+  background: linear-gradient(90deg, transparent 2px, #525258 2px 4px, transparent 4px);
+}
+.workspace[data-chat-open] .book-pane {
+  scrollbar-gutter: stable;
+}
+.workspace[data-chat-open] .desk-top {
+  padding-inline: 12px;
+  gap: 8px;
+}
+.workspace[data-chat-open] .desk-search {
+  width: auto;
+  min-width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.workspace[data-chat-open] .desk-search :is(span, kbd) {
+  display: none;
+}
+.workspace[data-chat-open] .crumbs button {
+  max-width: 165px;
+}
+.workspace[data-chat-open] .crumbs {
+  overflow: hidden;
+}
+@media (max-width: 1020px) {
+  .chat-pane {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    z-index: 20;
+    box-shadow: -16px 0 36px #0004;
+  }
+  .chat-resize {
+    display: none;
+  }
+}
+@media print {
+  .chat-pane {
+    display: none !important;
+  }
 }
 .welcome {
   min-height: 100dvh;
@@ -340,5 +420,75 @@
   }
   .book-inner {
     padding-top: 14px;
+  }
+}
+
+.rail .rail-prefs {
+  margin-top: 7px;
+}
+.rail-scroll {
+  padding-right: 3px;
+}
+.rail-scroll:has(> div:last-child button[aria-current]) {
+  scroll-padding-block: 8px;
+}
+.rail-company span:not(.grid) {
+  overflow: hidden;
+}
+.rail-scroll button:not([aria-current]) {
+  font-weight: 440;
+}
+@media (max-height: 880px) {
+  .rail h3 {
+    margin-top: 6px;
+    padding-block: 7px 4px;
+  }
+  .rail-scroll > h3:first-child {
+    padding-top: 4px;
+  }
+  .rail .rail-company {
+    padding-top: 8px;
+    margin-top: 4px;
+  }
+  .rail button {
+    min-height: 29px;
+    margin-bottom: 1px;
+  }
+}
+
+.rv-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 18px 0 22px;
+  border-bottom: 1px solid #2c2c2e;
+}
+.rv-tabs button {
+  font-size: 13px;
+  font-weight: 500;
+  color: #a1a1aa;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 8px 12px 12px;
+}
+.rv-tabs button:hover {
+  color: #e9e9ec;
+}
+.rv-tabs button[aria-current] {
+  color: white;
+  border-color: #d9d9dc;
+}
+.rail-scroll > div:has(button[aria-current]) {
+  scroll-margin-block: 8px;
+}
+@media (max-height: 810px) {
+  .rail-scroll button {
+    min-height: 28px;
+  }
+  .rail h3 {
+    padding-block: 5px 4px;
+  }
+  .rail {
+    padding-bottom: 8px;
   }
 }

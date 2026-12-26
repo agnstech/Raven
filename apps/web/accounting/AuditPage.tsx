@@ -11,6 +11,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Modal, labelClass, textBox } from "./Common";
 import { displayDate, today, type AuditEvent, type Route, type ScreenProps } from "./books";
+import { ControlSelect } from "./ControlSelect";
 import "./accounts.css";
 import "./audit.css";
 
@@ -20,6 +21,12 @@ const actions = new Map([
   ["saveTemplate", "Invoice design saved"],
   ["saveParty", "Contact saved"],
   ["importParties", "Contacts imported"],
+  ["issueNote", "Return recorded"],
+  ["reverseNote", "Return reversed"],
+  ["saveQuotation", "Quotation saved"],
+  ["setQuotationStatus", "Quotation status updated"],
+  ["convertQuotation", "Quotation converted"],
+  ["deleteQuotation", "Quotation deleted"],
   ["saveInvoice", "Document saved"],
   ["voidInvoice", "Document voided"],
   ["deleteDraft", "Draft deleted"],
@@ -38,6 +45,8 @@ function actionLabel(action: string) {
 }
 
 function recordLinks(books: ScreenProps["books"]) {
+  const notes = new Map(books.notes.map((n) => [n.id, n.number]));
+  const quotations = new Map(books.quotations.map((q) => [q.id, q.number]));
   const invoices = new Map(books.invoices.map((item) => [item.id, item]));
   const payments = new Map(books.payments.map((item) => [item.id, item.invoiceId]));
   const contacts = new Map(books.parties.map((item) => [item.id, item.name]));
@@ -45,6 +54,15 @@ function recordLinks(books: ScreenProps["books"]) {
   const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
   return ({ action, target: id }: AuditEvent): { route: Route; label: string } | undefined => {
     switch (action) {
+      case "issueNote":
+      case "reverseNote":
+        return { route: { page: "notes", id }, label: notes.get(id) ?? "Return" };
+      case "saveQuotation":
+      case "setQuotationStatus":
+      case "convertQuotation": {
+        const number = quotations.get(id);
+        return number ? { route: { page: "quotations", id }, label: number } : undefined;
+      }
       case "pay":
       case "reversePayment":
       case "saveInvoice":
@@ -375,7 +393,7 @@ function HistoryView(p: ScreenProps) {
               onChange={(e) => setFilters({ ...filters, query: e.target.value })}
             />
           </label>
-          <select
+          <ControlSelect
             aria-label="Filter by action"
             value={action}
             onChange={(e) => setFilters({ ...filters, action: e.target.value })}
@@ -386,7 +404,7 @@ function HistoryView(p: ScreenProps) {
                 {actionLabel(item)}
               </option>
             ))}
-          </select>
+          </ControlSelect>
           <label>
             From
             <input

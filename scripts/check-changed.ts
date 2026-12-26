@@ -307,16 +307,28 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github\/scripts\//;
+const ACCOUNTING_DIR = "apps/web/accounting/";
 export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
   const paths =
     platform === "win32" ? Array.from(tests, (file) => file.replaceAll("\\", "/")) : tests;
-  const all = [...new Set(paths)];
-  return {
-    vitestTests: all.filter((file) => !NODE_TEST.test(file)),
-    nodeTests: all.filter((file) => NODE_TEST.test(file)),
-  };
+  const vitestTests: Array<string> = [];
+  const nodeTests: Array<string> = [];
+  const accountingTests: Array<string> = [];
+  for (const file of new Set(paths)) {
+    // Vitest can pass a failing node:test file. Raven's client has its own Vite root.
+    if (
+      file.startsWith(".github/scripts/") ||
+      file.startsWith(`${ACCOUNTING_DIR}server/`) ||
+      file.startsWith(`${ACCOUNTING_DIR}assistant/`)
+    ) {
+      nodeTests.push(file);
+    } else if (file.startsWith(ACCOUNTING_DIR)) {
+      accountingTests.push(file.slice(ACCOUNTING_DIR.length));
+    } else {
+      vitestTests.push(file);
+    }
+  }
+  return { vitestTests, nodeTests, accountingTests };
 };
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -547,7 +559,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests, platform);
+  const { vitestTests, nodeTests, accountingTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -711,6 +723,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "--passWithNoTests",
               ...vitestTests,
             ]),
+            serial: true,
+          },
+        ]
+      : []),
+    ...(accountingTests.length > 0
+      ? [
+          {
+            name: `test accounting (${accountingTests.length} files)`,
+            run: vp(
+              ["test", "run", "--config", "vite.config.ts", ...accountingTests],
+              inRoot(ACCOUNTING_DIR),
+            ),
             serial: true,
           },
         ]

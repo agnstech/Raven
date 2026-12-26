@@ -11,6 +11,7 @@ import {
   type ReconciliationCommand,
   type StatementRow,
 } from "./reconciliation";
+import { ControlSelect } from "./ControlSelect";
 import "./accounts.css";
 import "./reconciliation.css";
 
@@ -328,7 +329,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
                         ) : !candidates.length ? (
                           <small>No open entry for this date and amount</small>
                         ) : selecting ? (
-                          <select
+                          <ControlSelect
                             aria-label={"Bank entry for " + row.description}
                             value={choice?.id ?? ""}
                             onChange={(e) => setSelection({ key, id: e.target.value })}
@@ -339,7 +340,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
                                 {label(p)} · {p.id.slice(0, 8)}
                               </option>
                             ))}
-                          </select>
+                          </ControlSelect>
                         ) : (
                           <button className="ac-link" onClick={() => setSelection({ key, id: "" })}>
                             Choose entry ({candidates.length})

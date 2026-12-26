@@ -82,7 +82,7 @@
   width: 3px;
   right: -1px;
   height: 20px;
-  background: var(--raven-orange);
+  background: var(--color-foreground);
   border-radius: 8px;
 }
 .rt-rail button:hover,
@@ -157,7 +157,7 @@
 }
 .rt-item .lucide-check,
 .rt-levels button .lucide-check {
-  color: var(--raven-orange);
+  color: var(--color-foreground);
 }
 .rt-star {
   color: #95959d;
@@ -169,7 +169,7 @@
   opacity: 1;
 }
 .rt-star[aria-pressed="true"] {
-  color: #fac361;
+  color: var(--color-foreground);
 }
 .rt-levels button {
   font-size: 14px;
@@ -204,17 +204,19 @@
   background: #242427;
   overflow: hidden;
 }
-.rt-picker footer select {
-  width: auto;
-  field-sizing: content;
-  max-width: 100%;
-  min-width: 0;
-  text-overflow: ellipsis;
+.rt-picker footer label .control-select {
+  padding: 0;
+  min-height: 18px;
+  font-size: 12px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  gap: 4px;
 }
-.rt-picker footer button:first-of-type {
+.rt-picker footer > button:first-of-type {
   margin-left: auto;
 }
-.rt-picker footer button:last-child {
+.rt-picker footer > button:last-child {
   color: #f6f6f7;
   background: #ffffff10;
 }
@@ -251,7 +253,6 @@
   }
   .rt-levels button[aria-checked="true"] {
     background: #ffffff11;
-    color: var(--raven-orange);
   }
   .rt-levels button [data-composer-effort-glyph],
   .rt-levels button .lucide-check {
@@ -331,7 +332,7 @@
 }
 
 .rt-picker .rt-install {
-  color: var(--raven-orange);
+  color: var(--color-foreground);
   text-align: left;
   padding: 4px;
 }

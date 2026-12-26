@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { trialBalance, formatPaise } from "./financialStatements";
+import {
+  trialBalance,
+  formatPaise,
+  invoiceSummary,
+  netTotal,
+  outstanding,
+} from "./financialStatements";
 import { stockBalances } from "./inventory";
 import type { Reply } from "./answers";
 import { initialSelection, type Selection } from "./chat";
 import { today, money, type Books, type Route } from "./books";
-import { cashData, outstanding, sumOpen } from "./Overview";
+import { cashData } from "./Overview";
+import { status, useConfirmation } from "./Common";
 
 export type Scope = "none" | "totals" | "open" | "document";
 export const scopes = {
@@ -89,6 +96,7 @@ function readDraft(key: string) {
   return { draft: "", invoiceMode: false };
 }
 export function useConversations(company: string) {
+  const { request, dialog: removeDialog } = useConfirmation();
   const key = "aara.chat.v2." + company;
   const [initial] = useState(() => read(key));
   const lastSaved = useRef(initial.raw);
@@ -173,12 +181,17 @@ export function useConversations(company: string) {
     });
   }
   function remove(id: string) {
-    if (
-      !window.confirm(
-        "Delete this conversation from this browser? Your accounting records stay unchanged.",
-      )
-    )
-      return;
+    const thread = store.threads.find((t) => t.id === id);
+    if (!thread) return;
+    request({
+      title: "Delete conversation?",
+      description: `This removes “${thread.title}” and its draft from this browser. Your accounting records stay unchanged.`,
+      action: "Delete conversation",
+      destructive: true,
+      onConfirm: () => removeConfirmed(id),
+    });
+  }
+  function removeConfirmed(id: string) {
     try {
       sessionStorage.removeItem(draftPrefix + id);
     } catch {
@@ -199,6 +212,7 @@ export function useConversations(company: string) {
     select,
     create,
     remove,
+    removeDialog,
     warning: warning || draftWarning,
     ...restored,
     getDraft,
@@ -213,6 +227,10 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
     if (route.page !== "invoice") return "";
     const d = books.invoices.find((i) => i.id === route.id);
     if (!d) return "";
+    const noteTax = books.notes.reduce(
+      (sum, note) => sum + (note.invoiceId === d.id && !note.reversed ? note.tax : 0),
+      0,
+    );
     return JSON.stringify(
       {
         kind: d.kind,
@@ -224,14 +242,30 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
         total: money(d.total),
         tax: money(d.tax),
         paid: money(d.paid),
+        ...(d.status === "issued"
+          ? {
+              paymentStatus: status(d),
+              noteKind: d.kind === "sale" ? "credit" : "debit",
+              credited: money(d.credited ?? 0),
+              netTotal: money(netTotal(d)),
+              netTax: money(d.tax - noteTax),
+            }
+          : {}),
         outstanding: money(outstanding(d)),
       },
       null,
       2,
     );
   }
-  const sales = rows.filter((i) => i.kind === "sale");
-  const bills = rows.filter((i) => i.kind === "purchase");
+  const asOf = today();
+  const sales = invoiceSummary(
+    rows.filter((i) => i.kind === "sale"),
+    asOf,
+  );
+  const bills = invoiceSummary(
+    rows.filter((i) => i.kind === "purchase"),
+    asOf,
+  );
   const cash = cashData(books);
   const balances = trialBalance(books.postings, { from: "", to: "" });
   const inventory = Array.from(stockBalances(books).values());
@@ -240,12 +274,15 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   return JSON.stringify(
     {
-      asOf: today(),
+      asOf,
       period: "All recorded activity",
-      salesIncludingTax: money(sales.reduce((s, i) => s + i.total, 0)),
-      purchasesIncludingTax: money(bills.reduce((s, i) => s + i.total, 0)),
-      receivable: money(sumOpen(sales)),
-      payable: money(sumOpen(bills)),
+      salesIncludingTax: money(sales.net),
+      purchasesIncludingTax: money(bills.net),
+      salesCreditNotesIncludingTax: money(sales.credited),
+      purchaseDebitNotesIncludingTax: money(bills.credited),
+      totalsBasis: "Sales and purchases are net of active notes. Notes do not move cash.",
+      receivable: money(sales.open),
+      payable: money(bills.open),
       receipts: formatPaise(cash.receipts),
       payments: formatPaise(cash.payments),
       cashFlowBasis: "Excludes opening balances and internal transfers. Includes capital paid in.",
@@ -255,8 +292,8 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
       otherIncome: formatPaise(-(balances.get("Other income")?.closing ?? 0n)),
       stockItems: inventory.length,
       atOrBelowReorder: inventory.filter((b) => b.onHand <= b.item.reorderLevel).length,
-      overdueReceivable: money(sumOpen(sales.filter((i) => i.dueDate < today()))),
-      overduePayable: money(sumOpen(bills.filter((i) => i.dueDate < today()))),
+      overdueReceivable: money(sales.overdue),
+      overduePayable: money(bills.overdue),
       openCount: open.length,
       ...(scope === "open"
         ? {
@@ -265,6 +302,8 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
               contact: i.party.name,
               kind: i.kind,
               due: i.dueDate,
+              paid: money(i.paid),
+              credited: money(i.credited ?? 0),
               balance: money(outstanding(i)),
             })),
           }

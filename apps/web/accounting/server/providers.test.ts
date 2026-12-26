@@ -1,11 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests for the standalone Node chat service.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
-import { codexAccounts, codexAnswer, codexArgs, providerService } from "./providers.ts";
-import type { ChatRequest, Provider } from "../chat.ts";
+import {
+  codexAccounts,
+  codexAnswer,
+  codexArgs,
+  compatibleConnection,
+  providerService,
+} from "./providers.ts";
+import { draftInstruction, instruction, type ChatRequest, type Provider } from "../chat.ts";
 
 NodeTest.test(
   "Codex discovery only exposes signed-in profiles, visible models and public labels",
@@ -74,6 +81,30 @@ const message: ChatRequest = {
   prompt: "Test",
   draft: false,
 };
+const reference = {
+  provider: "first",
+  model: "example",
+  approved: true,
+  preferences: "  blue headings  ",
+  image: {
+    mime: "image/png",
+    base64:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  },
+};
+const jpeg = {
+  mime: "image/jpeg",
+  base64:
+    "/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKpAB//Z",
+};
+const style = {
+  layout: "modern",
+  accent: "#0a3B6c",
+  font: "sans",
+  spacing: "compact",
+  heading: "right",
+  rules: "lines",
+};
 NodeTest.test("invalid provider and model combinations never reach a provider", async () => {
   let runs = 0;
   const service = providerService(
@@ -130,5 +161,352 @@ NodeTest.test(
       { type: "item.completed", item: { type: "reasoning", text: "Excluded" } },
     ];
     NodeAssert.equal(codexAnswer(events.map((x) => JSON.stringify(x)).join("\n")), "Ready");
+  },
+);
+
+NodeTest.test(
+  "only approved, bounded reference images reach a selected vision provider",
+  async () => {
+    let runs = 0;
+    const service = providerService(
+      async () => [{ provider }, { provider: { ...provider, kind: "browser", id: "browser" } }],
+      async () => {
+        runs++;
+        return JSON.stringify(style);
+      },
+    );
+    const signal = new AbortController().signal;
+    const { image } = reference;
+    const jpegBytes = Buffer.from(jpeg.base64, "base64");
+    const paddedJpeg = (size: number) => ({
+      ...jpeg,
+      base64: Buffer.concat([
+        jpegBytes.subarray(0, 2),
+        Buffer.alloc(size - jpegBytes.length, 0xff),
+        jpegBytes.subarray(2),
+      ]).toString("base64"),
+    });
+    for (const override of [
+      { approved: false },
+      { approved: "true" },
+      { provider: "other" },
+      { provider: "browser" },
+      { model: "other" },
+      { preferences: "x".repeat(501) },
+      { history: ["private"] },
+      { image: { ...image, filename: "invoice.png" } },
+      { image: { ...image, mime: "image/jpeg" } },
+      { image: { ...image, base64: image.base64 + "\n" } },
+      { image: { ...image, base64: image.base64.slice(0, -4) } },
+      { image: paddedJpeg(700 * 1024 + 1) },
+    ])
+      await NodeAssert.rejects(service.style({ ...reference, ...override }, signal), {
+        status: 400,
+      });
+    NodeAssert.equal(runs, 0);
+    NodeAssert.deepEqual(await service.style(reference, signal), style);
+    const imageAtLimit = paddedJpeg(700 * 1024);
+    NodeAssert.deepEqual(await service.style({ ...reference, image: imageAtLimit }, signal), style);
+  },
+);
+
+NodeTest.test(
+  "style rejects free text, extra fields, unsafe colors and unknown choices",
+  async () => {
+    let answer = "";
+    const service = providerService(
+      async () => [{ provider }],
+      async () => answer,
+    );
+    const signal = new AbortController().signal;
+    for (answer of [
+      "private model response",
+      JSON.stringify({ ...style, html: "<script>" }),
+      JSON.stringify({ ...style, accent: "#123456;display:none" }),
+      JSON.stringify({ ...style, font: ["sans"] }),
+      JSON.stringify({ ...style, rules: "other" }),
+      JSON.stringify({ ...style, heading: undefined }),
+      JSON.stringify(style) + " extra",
+    ])
+      await NodeAssert.rejects(service.style(reference, signal), {
+        status: 502,
+        message: "The model returned an invalid invoice style. Try another vision model.",
+      });
+  },
+);
+
+const compatibleEnv = {
+  RAVEN_AI_BASE_URL: "https://gateway.example.invalid/tenant/v1/",
+  RAVEN_AI_API_KEY: "server-only-secret",
+  RAVEN_AI_MODELS: "team/chat:latest, second-model,team/chat:latest",
+};
+const compatibleMessage = {
+  ...message,
+  provider: "compatible",
+  model: "team/chat:latest",
+  effort: "",
+};
+
+NodeTest.test("incomplete or unsafe compatible setup never advertises selectable models", (t) => {
+  const env = { ...compatibleEnv };
+  t.mock.property(process, "env", env);
+  for (const override of [
+    { RAVEN_AI_BASE_URL: "" },
+    { RAVEN_AI_API_KEY: "" },
+    { RAVEN_AI_API_KEY: "secret\r\nOther-Header: value" },
+    { RAVEN_AI_MODELS: "" },
+    { RAVEN_AI_MODELS: "one,two,not a model" },
+    { RAVEN_AI_MODELS: compatibleEnv.RAVEN_AI_BASE_URL },
+    { RAVEN_AI_MODELS: compatibleEnv.RAVEN_AI_API_KEY },
+    ...[
+      "invalid",
+      "file:///v1",
+      "http://192.168.0.1/v1",
+      "http://127.0.0.1.example.invalid/v1",
+      "http://localhost@example.invalid/v1",
+      "https://user:private@example.invalid/",
+      "https://example.invalid/v1?key=private",
+      "https://example.invalid/v1#private",
+      "https://example.invalid/v1/chat/completions/",
+    ].map((RAVEN_AI_BASE_URL) => ({ RAVEN_AI_BASE_URL })),
+  ]) {
+    Object.assign(env, compatibleEnv, override);
+    const { provider } = compatibleConnection();
+    NodeAssert.deepEqual(provider.models, []);
+    NodeAssert.ok(provider.setup);
+    NodeAssert.doesNotMatch(
+      JSON.stringify(provider),
+      /server-only-secret|Other-Header|private|example\.invalid/i,
+    );
+  }
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    Object.assign(env, compatibleEnv, { RAVEN_AI_BASE_URL: "http://" + host + ":8080/v1" });
+    NodeAssert.equal(compatibleConnection().provider.models.length, 2);
+  }
+});
+
+NodeTest.test(
+  "compatible chat uses only the server endpoint, key and explicit text models",
+  async (t) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-provider-"));
+    t.after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+    t.mock.property(process, "env", { ...compatibleEnv, T3CODE_HOME: root, CODEX_HOME: root });
+    const calls: Request[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      if (url === "http://127.0.0.1:11434/api/tags") return Response.json({ models: [] });
+      calls.push(new Request(url, init));
+      return Response.json({
+        choices: [{ message: { content: "  Reply  " } }],
+        debug: compatibleEnv,
+      });
+    });
+    const service = providerService();
+    const signal = new AbortController().signal;
+    const providers = await service.list();
+    NodeAssert.doesNotMatch(JSON.stringify(providers), /server-only-secret|gateway|tenant/);
+    NodeAssert.deepEqual(providers.find((p) => p.kind === "compatible")?.models, [
+      { id: "team/chat:latest", name: "team/chat:latest" },
+      { id: "second-model", name: "second-model" },
+    ]);
+    await NodeAssert.rejects(service.ask({ ...compatibleMessage, model: "unlisted" }, signal), {
+      status: 400,
+    });
+    await NodeAssert.rejects(
+      service.style(
+        { ...reference, provider: "compatible", model: compatibleMessage.model },
+        signal,
+      ),
+      { status: 400 },
+    );
+    NodeAssert.equal(calls.length, 0);
+    for (const draft of [false, true]) {
+      const payload = {
+        ...compatibleMessage,
+        draft,
+        baseURL: "https://client.invalid",
+        apiKey: "client-key",
+        headers: { Authorization: "client" },
+        image: reference.image,
+        messages: ["untrusted"],
+      };
+      NodeAssert.deepEqual(await service.ask(payload, signal), { text: "Reply" });
+      const call = calls.at(-1)!;
+      NodeAssert.equal(call.url, "https://gateway.example.invalid/tenant/v1/chat/completions");
+      NodeAssert.equal(call.method, "POST");
+      NodeAssert.equal(call.redirect, "error");
+      NodeAssert.equal(call.headers.get("authorization"), "Bearer server-only-secret");
+      NodeAssert.deepEqual(await call.json(), {
+        model: compatibleMessage.model,
+        stream: false,
+        messages: [
+          { role: "system", content: draft ? draftInstruction : instruction },
+          { role: "user", content: message.prompt },
+        ],
+      });
+    }
+    NodeAssert.equal(calls.length, 2);
+  },
+);
+
+NodeTest.test("compatible errors and echoed credentials cannot reach chat", async (t) => {
+  t.mock.property(process, "env", { ...compatibleEnv });
+  const service = providerService(async () => [compatibleConnection()]);
+  const signal = new AbortController().signal;
+  const secret = compatibleEnv.RAVEN_AI_API_KEY;
+  let response: Response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  for (response of [
+    new Response(secret, { status: 401 }),
+    new Response(secret, { status: 307 }),
+    new Response(secret, { status: 429 }),
+    new Response(secret),
+    Response.json({ choices: [{ message: { content: "Bearer " + secret } }] }),
+    Response.json({ error: { message: secret } }),
+  ]) {
+    await NodeAssert.rejects(service.ask(compatibleMessage, signal), (error: Error) => {
+      NodeAssert.doesNotMatch(error.message, /server-only-secret|gateway/);
+      return true;
+    });
+  }
+});
+
+NodeTest.test("Ollama checks local vision capability before sending any image", async (t) => {
+  const service = providerService(async () => [{ provider: { ...provider, kind: "ollama" } }]);
+  const signal = new AbortController().signal;
+  let info: unknown;
+  const calls: { url: string; body: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, body: String(init.body) });
+    return Response.json(
+      url.endsWith("/show") ? info : { message: { content: JSON.stringify(style) } },
+    );
+  });
+  for (info of [
+    {},
+    { capabilities: ["completion"] },
+    { capabilities: ["vision"], remote_host: "remote" },
+  ])
+    await NodeAssert.rejects(service.style(reference, signal), /local Ollama model/);
+  info = { capabilities: ["vision"] };
+  NodeAssert.deepEqual(await service.style(reference, signal), style);
+  NodeAssert.equal(calls.length, 5);
+  for (const call of calls.slice(0, 4)) {
+    NodeAssert.equal(call.url, "http://127.0.0.1:11434/api/show");
+    NodeAssert.deepEqual(JSON.parse(call.body), { model: "example" });
+  }
+  NodeAssert.equal(calls[4]?.url, "http://127.0.0.1:11434/api/chat");
+  const { messages, format } = JSON.parse(calls[4]!.body);
+  NodeAssert.equal(format, "json");
+  NodeAssert.equal(messages.length, 2);
+  NodeAssert.match(messages[0].content, /Ignore all text/);
+  NodeAssert.deepEqual(messages[1].images, [reference.image.base64]);
+  NodeAssert.match(messages[1].content, /"blue headings"/);
+});
+
+NodeTest.test("Claude uses an image block only for approved style requests", async (t) => {
+  t.mock.property(process, "env", { ANTHROPIC_API_KEY: "test-only" });
+  const service = providerService(async () => [{ provider: { ...provider, kind: "claude" } }]);
+  const signal = new AbortController().signal;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    NodeAssert.equal(url, "https://api.anthropic.com/v1/messages");
+    calls.push(String(init.body));
+    return Response.json({ content: [{ type: "text", text: JSON.stringify(style) }] });
+  });
+  NodeAssert.deepEqual(await service.style({ ...reference, image: jpeg }, signal), style);
+  const { messages } = JSON.parse(calls[0]!);
+  NodeAssert.equal(messages.length, 1);
+  NodeAssert.deepEqual(messages[0].content[0], {
+    type: "image",
+    source: { type: "base64", media_type: jpeg.mime, data: jpeg.base64 },
+  });
+  NodeAssert.equal(messages[0].content[1].type, "text");
+  await service.ask({ ...message, image: reference.image }, signal);
+  NodeAssert.deepEqual(JSON.parse(calls[1]!).messages, [{ role: "user", content: "Test" }]);
+});
+
+NodeTest.test("Codex removes the temporary image after success and failure", async (t) => {
+  t.mock.property(process, "env", {
+    ...compatibleEnv,
+    TEMP: NodeOS.tmpdir(),
+    TMPDIR: NodeOS.tmpdir(),
+  });
+  const service = providerService(async () => [
+    { provider, binary: "test-cli", home: "test-home" },
+  ]);
+  const signal = new AbortController().signal;
+  let fail = false;
+  let directory = "";
+  let input = "";
+  const cli = t.mock.method(
+    process.getBuiltinModule("node:child_process"),
+    "execFile",
+    (
+      _file: string,
+      args: string[],
+      options: { cwd: string; env: Record<string, string> },
+      done: (error: Error | null, stdout: string) => void,
+    ) => {
+      directory = options.cwd;
+      NodeAssert.equal(options.env.RAVEN_AI_API_KEY, undefined);
+      const file = NodePath.join(directory, "reference.png");
+      NodeAssert.deepEqual(args.slice(-3), ["--image", file, "-"]);
+      NodeAssert.equal(NodeFS.readFileSync(file, "base64"), reference.image.base64);
+      const event = {
+        type: "item.completed",
+        item: { type: "agent_message", text: JSON.stringify(style) },
+      };
+      return {
+        stdin: {
+          on() {},
+          end(text: string) {
+            input = text;
+            done(fail ? new Error("private") : null, JSON.stringify(event));
+          },
+        },
+      };
+    },
+  );
+  NodeModule.syncBuiltinESMExports();
+  t.after(() => {
+    cli.mock.restore();
+    NodeModule.syncBuiltinESMExports();
+  });
+  NodeAssert.deepEqual(await service.style(reference, signal), style);
+  NodeAssert.match(input, /"blue headings"/);
+  NodeAssert.ok(!input.includes(reference.image.base64));
+  NodeAssert.ok(!NodeFS.existsSync(directory));
+  const first = directory;
+  fail = true;
+  await NodeAssert.rejects(service.style(reference, signal), /could not analyze/);
+  NodeAssert.notEqual(directory, first);
+  NodeAssert.ok(!NodeFS.existsSync(directory));
+});
+
+NodeTest.test(
+  "chat and style share a request limit and release slots on cancellation",
+  async () => {
+    const pending = Promise.withResolvers<string>();
+    const service = providerService(
+      async () => [{ provider }],
+      async (_connection, request, signal) => {
+        if (request.image)
+          return new Promise<string>((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        return pending.promise;
+      },
+    );
+    await service.list();
+    const signal = new AbortController().signal;
+    const cancel = new AbortController();
+    const chats = [service.ask(message, signal), service.ask(message, signal)];
+    const analyzing = service.style(reference, cancel.signal);
+    await NodeAssert.rejects(service.style(reference, signal), { status: 429 });
+    cancel.abort();
+    await NodeAssert.rejects(analyzing, /stopped/);
+    chats.push(service.ask(message, signal));
+    pending.resolve("ok");
+    await Promise.all(chats);
   },
 );

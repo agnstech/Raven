@@ -1,4 +1,5 @@
 @import "tailwindcss" source(none);
+@import "./controls.css";
 @source "./*.tsx";
 @source "../src/components/ui/menu.tsx";
 @source "../src/components/ui/tooltip.tsx";
@@ -29,7 +30,7 @@
   --color-primary: #f1f1f1;
   --color-destructive: #ff716b;
   --color-destructive-foreground: #ff958a;
-  --color-ring: #ff8156;
+  --color-ring: #98989f;
   --color-primary-foreground: #111112;
   --color-background: #101011;
   --color-popover: #1b1b1d;
@@ -48,6 +49,7 @@
     --control-radius: 8px;
     --contrast-muted-foreground: #a1a1a8;
     color-scheme: dark;
+    accent-color: #cccdd1;
   }
   body {
     @apply m-0 text-foreground bg-background font-sans text-sm antialiased;
@@ -87,7 +89,8 @@
     backdrop-filter: blur(3px);
   }
   ::selection {
-    background: #834021;
+    background: #505057;
+    color: #fff;
   }
   @media (prefers-reduced-motion: reduce) {
     *,

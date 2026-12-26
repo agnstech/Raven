@@ -1,5 +1,7 @@
 .dashboard {
+  --color-ring: #adb6c6;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   font-size: 13px;
   letter-spacing: -0.015em;
@@ -37,7 +39,7 @@
 .filters,
 .filters div,
 .tx-row > span,
-.setup-row button {
+.setup-action {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -71,7 +73,7 @@
 .dash-header svg {
   width: 15px;
 }
-.dashboard button:hover,
+.dashboard :is(.dash-header button, .metric, .filters button, .next-due):hover,
 .year:hover {
   background-color: #222224;
   border-color: #3d3d40;
@@ -174,16 +176,6 @@
   padding: 0 10px;
   color: #ceced3;
   position: relative;
-}
-.year select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-.year:focus-within {
-  outline: 2px solid #f77f53;
 }
 .plot {
   position: relative;
@@ -331,8 +323,7 @@
 .next-due svg:first-child {
   color: #4ed4a1;
 }
-.next-due svg:last-child,
-.setup-row svg:last-child {
+.next-due svg:last-child {
   margin-left: auto;
   color: #999;
 }
@@ -340,19 +331,93 @@
   display: block;
   font-size: 11px;
 }
-.setup-row {
+.company-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.company-checklist header {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.company-checklist header small {
+  font-size: 11px;
+  color: #a6b6ae;
+}
+.company-checklist ol {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   margin-block: auto;
 }
-.setup-row button {
-  border-bottom: 1px solid #2b2b2d;
-  padding: 13px 0;
-  font-size: 13px;
+.setup-action {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 9px;
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: #e5e5ea;
 }
-.setup-row svg {
-  width: 15px;
-  color: #ff774c;
+.setup-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  background: #202023;
+  border: 1px solid #313135;
+  border-radius: 8px;
+  color: #c6c7d0;
+}
+.setup-action[data-complete="true"] .setup-icon {
+  background: #183027;
+  border-color: #214135;
+  color: #6ddeaa;
+}
+.setup-action > span:nth-child(2) {
+  min-width: 0;
+}
+.setup-action small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+  font-size: 11px;
+}
+.setup-action > svg:last-child {
+  margin-left: auto;
+  color: #85858e;
+  transition:
+    transform 140ms ease,
+    color 140ms ease;
+}
+.company-checklist footer {
+  border-top: 1px solid #29292d;
+  padding-top: 6px;
+}
+.company-checklist footer button {
+  font-size: 12px;
+  color: #bbbcc6;
+}
+.setup-action:is(:hover, :focus-visible) {
+  background-color: #ffffff08;
+  color: white;
+}
+.setup-action:is(:hover, :focus-visible) > svg:last-child {
+  transform: translateX(2px);
+  color: #efeff3;
+}
+.dashboard button.tx-row:hover {
+  background-color: #ffffff06;
+  border-radius: 7px;
+}
+.dashboard .party-strip:hover span {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .transactions header {
   flex-wrap: wrap;
@@ -476,8 +541,22 @@
   .balances {
     gap: 6px;
   }
-  .setup-row {
-    margin-top: 8px;
+  .company-checklist {
+    grid-row: 1;
+  }
+}
+@container (min-width: 580px) and (max-width: 695px) {
+  .company-checklist ol {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .company-checklist ol .setup-action {
+    font-size: 11.5px;
+    gap: 6px;
+    padding-inline: 5px;
+  }
+  .company-checklist footer .setup-action {
+    width: fit-content;
   }
 }
 @container (max-width:540px) {
@@ -578,6 +657,15 @@
   }
 }
 @container (min-width:696px) and (max-width:865px) {
+  .setup-action {
+    padding: 6px 5px;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .setup-icon {
+    width: 23px;
+    height: 23px;
+  }
   .dashboard .metric {
     padding: 10px;
   }

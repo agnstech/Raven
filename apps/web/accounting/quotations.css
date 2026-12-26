@@ -1,0 +1,320 @@
+.qt-register td small {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.qt-register td:first-child {
+  width: 18%;
+}
+.qt-register td:nth-child(3) {
+  white-space: nowrap;
+}
+.qt-sent {
+  color: #9ec7ff;
+  background: #172943;
+}
+.qt-accepted {
+  color: #77dfae;
+  background: #123427;
+}
+.qt-converted {
+  color: #cfbbff;
+  background: #302744;
+}
+.qt-expired,
+.qt-declined {
+  color: #f3a4a1;
+  background: #392023;
+}
+.qt-editor,
+.qt-fields,
+.qt-lines,
+.qt-item,
+.qt-bottom,
+.qt-editor label {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+.qt-fields,
+.qt-lines,
+.qt-bottom,
+.qt-action {
+  padding: clamp(14px, 2cqi, 23px);
+  background: #171719;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.qt-fields {
+  grid-template-columns: 1.4fr 1fr 1fr;
+  align-items: end;
+  font-size: 13px;
+}
+.qt-fields .control-select,
+.qt-item .control-select {
+  width: 100%;
+}
+.qt-editor label,
+.qt-value {
+  gap: 6px;
+  color: #c6c6cc;
+  font-size: 13px;
+  font-weight: 500;
+}
+.qt-editor label {
+  align-content: end;
+}
+.qt-editor input[type="date"] {
+  border: 0;
+  height: 34px;
+  width: 100%;
+}
+.qt-line {
+  display: grid;
+  grid-template-columns: minmax(200px, 2.8fr) 1fr 0.8fr 0.75fr 1.15fr 0.8fr minmax(95px, 1.2fr) 32px;
+  align-items: end;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 10px;
+}
+.qt-item {
+  gap: 7px;
+}
+.qt-value {
+  display: grid;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.qt-value strong {
+  min-height: 32px;
+  padding-top: 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.qt-bottom {
+  grid-template-columns: 1fr minmax(210px, 34%);
+  gap: 5cqi;
+}
+.qt-editor textarea {
+  background: var(--color-background);
+  color: var(--ink);
+  font-size: 14px;
+  border: 1px solid var(--color-input);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-weight: 400;
+  width: 100%;
+}
+.qt-action p {
+  flex: 1 1 230px;
+  color: var(--dim);
+  text-wrap: pretty;
+}
+.qt-summary {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  break-inside: avoid;
+}
+.qt-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+}
+.qt-summary > div:last-child {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+@container (max-width: 900px) {
+  .qt-line {
+    grid-template-columns: 1fr 0.9fr 0.8fr 1.2fr 0.8fr minmax(88px, 1.3fr) 32px;
+  }
+  .qt-item {
+    grid-column: 1/-1;
+    grid-template-columns: 1fr 1.45fr;
+    align-items: center;
+  }
+  .qt-item > :only-child {
+    grid-column: 1/-1;
+  }
+  .qt-register :is(td, th) {
+    padding-inline: 10px;
+    min-width: 0;
+  }
+}
+@container (max-width: 630px) {
+  .qt-fields,
+  .qt-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .qt-fields > div,
+  .qt-fields > :nth-child(4),
+  .qt-item,
+  .qt-line label:nth-child(5) {
+    grid-column: 1/-1;
+  }
+  .qt-item,
+  .qt-bottom {
+    grid-template-columns: 1fr;
+  }
+  .qt-value {
+    text-align: left;
+  }
+  .qt-line > button {
+    justify-self: end;
+    grid-column: 2;
+  }
+}
+.qt-sheet {
+  --line: #dcdee5;
+  color-scheme: light;
+  background: #fff;
+  color: #202330;
+  font:
+    13px/1.55 Inter,
+    system-ui,
+    sans-serif;
+  padding: clamp(24px, 5cqi, 54px);
+  overflow-wrap: anywhere;
+  width: min(100%, 870px);
+  margin-inline: auto;
+  border-radius: 8px;
+  border-top: 5px solid var(--accent);
+}
+.qt-sheet > header,
+.qt-address {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 26px;
+  break-inside: avoid;
+}
+.qt-sheet img {
+  max-width: 156px;
+  max-height: 68px;
+  object-fit: contain;
+  margin-bottom: 14px;
+}
+.qt-sheet h2 {
+  font-size: 30px;
+  font-weight: 670;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+  color: color-mix(in srgb, var(--accent) 65%, #101427);
+}
+.qt-sheet header b {
+  font-weight: 510;
+  font-size: 15px;
+}
+.qt-sheet header dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 14px;
+  text-align: right;
+}
+.qt-sheet dt {
+  color: #586074;
+}
+.qt-sheet header dd {
+  font-weight: 600;
+}
+.qt-address > div {
+  flex: 1;
+}
+.qt-sheet small {
+  display: block;
+  font:
+    650 10px/1.5 Inter,
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+  color: #646b7b;
+}
+.qt-sheet strong {
+  font-size: 15px;
+}
+.qt-sheet p,
+.qt-sheet td:first-child {
+  white-space: pre-wrap;
+}
+.qt-sheet p {
+  color: #454c5c;
+}
+.qt-sheet table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 20px;
+}
+.qt-sheet :is(th, td) {
+  text-align: right;
+  vertical-align: top;
+  padding: 11px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.qt-sheet :is(th, td):first-child {
+  text-align: left;
+  width: 34%;
+}
+.qt-sheet :is(th, td):last-child {
+  width: 21%;
+  font-weight: 600;
+}
+.qt-sheet th {
+  background: color-mix(in srgb, var(--accent) 7%, #fff);
+  border-top: 1px solid var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.qt-sheet tr {
+  break-inside: avoid;
+}
+.qt-sheet .qt-summary {
+  max-width: 255px;
+  margin-left: auto;
+  font-size: 13px;
+  gap: 7px;
+}
+.qt-sheet section,
+.qt-sheet footer {
+  margin-top: 24px;
+}
+.qt-sheet footer {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  color: #586074;
+  font-size: 12px;
+}
+.qt-print {
+  display: none;
+}
+@media print {
+  body:has(> .qt-print) > :not(.qt-print) {
+    display: none !important;
+  }
+  html:has(.qt-print),
+  body:has(> .qt-print) {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    background: white !important;
+  }
+  .qt-print {
+    display: block;
+    print-color-adjust: exact;
+  }
+  .qt-print .qt-sheet {
+    width: 100%;
+    padding: 20px 0 0;
+    border-radius: 0;
+  }
+}

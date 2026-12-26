@@ -13,6 +13,7 @@ import {
   template,
   type ContactCsv,
 } from "./contactImport";
+import { ControlSelect } from "./ControlSelect";
 import "./accounts.css";
 import "./contactImport.css";
 
@@ -195,7 +196,7 @@ function Review({
             <label key={field}>
               {labels[field]}
               {field === "name" && " *"}
-              <select
+              <ControlSelect
                 value={mapping[field]}
                 onChange={(e) => {
                   if (field === "role") setFallback("");
@@ -215,13 +216,13 @@ function Review({
                     {index + 1} · {header || "Untitled"}
                   </option>
                 ))}
-              </select>
+              </ControlSelect>
             </label>
           ))}
           {needsRole && (
             <label>
               {mapping.role < 0 ? "Role for all contacts *" : "Role for blank cells"}
-              <select
+              <ControlSelect
                 value={fallback}
                 onChange={(e) => {
                   setFallback(e.target.value as Party["role"] | "");
@@ -232,7 +233,7 @@ function Review({
                 <option value="customer">Customer</option>
                 <option value="supplier">Supplier</option>
                 <option value="both">Both</option>
-              </select>
+              </ControlSelect>
             </label>
           )}
         </div>

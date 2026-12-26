@@ -1,13 +1,6 @@
+import { ProviderSetup } from "./ProviderSetup";
 import { useState, type FormEvent } from "react";
-import {
-  ArrowRight,
-  ChevronDown,
-  ShieldCheck,
-  LockKeyhole,
-  Download,
-  Palette,
-  ArrowUpRight,
-} from "lucide-react";
+import { ShieldCheck, Download, Palette, ArrowUpRight } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -18,9 +11,14 @@ import {
   type Party,
   type ScreenProps,
   type Details,
-  type Company,
 } from "./books";
-import { Brand, Copy, Modal, ErrorNote, heading, labelClass, panel, textBox } from "./Common";
+import { ProtectedBackup } from "./ProtectedBackup";
+import { AccessPanel } from "./AccessPanel";
+import { Modal, ErrorNote, heading, labelClass, panel, textBox } from "./Common";
+import { ControlSelect } from "./ControlSelect";
+import { CompanyForm } from "./Onboarding";
+
+export { CompanyForm, Welcome } from "./Onboarding";
 
 type SaveProps = Pick<ScreenProps, "save" | "busy">;
 export type ContactAction = {
@@ -40,23 +38,17 @@ function fields(data: FormData): Details {
     address: String(data.get("address") ?? "").trim(),
   };
 }
-function Fields({
-  defaults = emptyDetails,
-  isCompany = false,
-}: {
-  defaults?: Details;
-  isCompany?: boolean;
-}) {
+function Fields({ defaults }: { defaults: Details }) {
   return (
     <div className="grid gap-4">
       <label className={labelClass}>
-        {isCompany ? "Company name" : "Contact or business name"}
+        Contact or business name
         <Input
           nativeInput
           size="lg"
           name="name"
           autoComplete="organization"
-          placeholder={isCompany ? "Your business name" : "Name as it appears on invoices"}
+          placeholder="Name as it appears on invoices"
           required
           maxLength={160}
           defaultValue={defaults.name}
@@ -185,7 +177,7 @@ export function PaymentDialog({
   busy,
   close,
 }: { invoice: Invoice; close: () => void } & SaveProps) {
-  const open = d.total - d.paid,
+  const open = d.total - d.paid - (d.credited ?? 0),
     sale = d.kind === "sale";
   const [value, set] = useState((open / 100).toFixed(2));
   const amount = Math.round(Number(value) * 100);
@@ -240,10 +232,10 @@ export function PaymentDialog({
           </label>
           <label className={labelClass}>
             Method
-            <select name="method" className={textBox}>
+            <ControlSelect name="method" className={textBox}>
               <option value="bank">Bank / UPI</option>
               <option value="cash">Cash</option>
-            </select>
+            </ControlSelect>
           </label>
         </div>
         <label className={labelClass}>
@@ -274,179 +266,112 @@ export function PaymentDialog({
   );
 }
 
-export function CompanyForm({
-  save,
-  busy,
-  company,
-  done,
-}: { company?: Company; done: () => void } & SaveProps) {
-  const { submit, error } = useSave(async (data) => {
-    await save({
-      type: company ? "updateCompany" : "createCompany",
-      details: fields(data),
-      prefix: String(data.get("prefix")).trim(),
-    });
-    done();
-  });
-  return (
-    <form onSubmit={submit} className="grid gap-4">
-      <Fields isCompany defaults={company ?? emptyDetails} />
-      <label className={labelClass}>
-        Invoice prefix
-        <Input
-          nativeInput
-          required
-          name="prefix"
-          size="lg"
-          pattern="[A-Za-z0-9\/\-]+"
-          defaultValue={company?.prefix ?? "INV"}
-          maxLength={10}
-        />
-      </label>
-      <ErrorNote text={error} />
-      <div className="flex justify-end">
-        <Button type="submit" disabled={busy} size="lg">
-          {company ? "Save changes" : "Create company"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-export function Welcome({ save, busy }: SaveProps) {
-  const { error, submit } = useSave(async (data) => {
-    await save({ type: "createCompany", details: fields(data), prefix: "INV" });
-  });
-  return (
-    <main className="welcome">
-      <section>
-        <Brand />
-        <div>
-          <h1>Create your company</h1>
-          <p className="mt-3 mb-8 text-[15px] leading-6 text-muted-foreground">
-            Each company gets its own books, contacts and invoices. You can add more companies
-            anytime.
-          </p>
-          <form onSubmit={submit} className="grid gap-5">
-            <label className={labelClass}>
-              Business name
-              <Input
-                nativeInput
-                size="lg"
-                required
-                name="name"
-                autoComplete="organization"
-                maxLength={160}
-                placeholder="Name as shown on invoices"
-              />
-            </label>
-            <details className="group">
-              <summary className="flex list-none items-center gap-2 text-[13px] font-medium text-primary">
-                <ChevronDown size={15} className="group-open:rotate-180" />
-                Add GSTIN and address <span className="text-muted-foreground">· Optional</span>
-              </summary>
-              <div className="mt-4 grid gap-3">
-                <label className={labelClass}>
-                  GSTIN
-                  <Input
-                    nativeInput
-                    name="taxId"
-                    placeholder="15 characters"
-                    maxLength={15}
-                    pattern="[a-zA-Z0-9]{15}"
-                  />
-                </label>
-                <label className={labelClass}>
-                  Billing address
-                  <textarea name="address" maxLength={2000} className={textBox} rows={2} />
-                </label>
-              </div>
-            </details>
-            <ErrorNote text={error} />
-            <Button type="submit" disabled={busy} size="xl">
-              {busy ? "Creating…" : "Create company"} <ArrowRight />
-            </Button>
-          </form>
-          <div className="mt-4 text-center text-xs text-muted-foreground">
-            India · Indian rupee (₹) · April–March
-          </div>
-        </div>
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <LockKeyhole size={14} />
-          Books and daily backups stay on this PC
-        </p>
-      </section>
-    </main>
-  );
-}
 export function Settings(p: ScreenProps) {
   const [saved, set] = useState(false);
+  const current = p.route.page === "settings" ? (p.route.section ?? "company") : "company";
   return (
     <section className="mx-auto max-w-5xl">
       <h1 className={heading}>Company settings</h1>
-      <div className="mt-6 grid items-start gap-5 @3xl:grid-cols-[1.3fr_1fr]">
-        <div className={panel + " p-5"}>
-          <h2 className="mb-5 font-semibold">Business details</h2>
-          <CompanyForm
-            company={p.books.company}
-            busy={p.busy}
-            save={p.save}
-            done={() => {
-              set(true);
-              setTimeout(() => set(false), 2500);
-            }}
-          />
-          {saved && (
-            <p role="status" className="text-sm text-gain">
-              Changes saved
-            </p>
-          )}
-        </div>
-        <div className="grid gap-4">
+      <nav className="rv-tabs" aria-label="Settings categories">
+        {(
+          [
+            ["company", "Company"],
+            ["protection", "Access & backups"],
+            ["providers", "AI providers & MCP"],
+          ] as const
+        ).map(([section, label]) => (
           <button
-            className={panel + " flex items-center gap-3 p-5 text-left hover:border-primary"}
-            onClick={() => p.go({ page: "template" })}
+            key={section}
+            aria-current={section === current ? "page" : undefined}
+            onClick={() => p.go({ page: "settings", section })}
           >
-            <Palette className="text-primary" size={20} />
-            <span className="flex-1">
-              <b>Invoice design</b>
-              <span className="mt-1 block text-xs text-muted-foreground">
-                Logo, colours, terms and UPI QR
-              </span>
-            </span>
-            <ArrowUpRight size={16} />
+            {label}
           </button>
+        ))}
+      </nav>
+      <div hidden={current !== "company"}>
+        <div className="grid items-start gap-5 @3xl:grid-cols-[1.3fr_1fr]">
           <div className={panel + " p-5"}>
-            <h2 className="flex items-center gap-2 font-semibold">
-              <ShieldCheck size={18} className="text-gain" />
-              Local backups
-            </h2>
-            <p className="my-3 text-[13px] leading-5 text-muted-foreground">
-              Raven backs up all companies daily while running. Keep an additional copy on a
-              separate, protected drive. The database is unencrypted.
-            </p>
-            <a
-              className="inline-flex items-center gap-2 font-medium text-primary hover:underline"
-              href="/api/backup"
-              download
-            >
-              <Download size={15} />
-              Download all books
-            </a>
+            <h2 className="mb-5 font-semibold">Business details</h2>
+            <CompanyForm
+              company={p.books.company}
+              busy={p.busy}
+              save={p.save}
+              done={() => {
+                set(true);
+                setTimeout(() => set(false), 2500);
+              }}
+            />
+            {saved && (
+              <p role="status" className="text-sm text-gain">
+                Changes saved
+              </p>
+            )}
           </div>
-          <div className={panel + " p-5"}>
-            <h2 className="font-semibold">Connect an assistant</h2>
-            <p className="my-3 text-[13px] leading-5 text-muted-foreground">
-              Use this company ID with the read-only Raven MCP adapter. A connected AI provider may
-              see financial totals. Connect only a service you trust.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="break-all text-xs">{p.books.company.id}</code>
-              <Copy value={p.books.company.id} />
-            </div>
+          <div className="grid gap-4">
+            <button
+              className={panel + " flex items-center gap-3 p-5 text-left hover:border-primary"}
+              onClick={() => p.go({ page: "template" })}
+            >
+              <Palette className="text-primary" size={20} />
+              <span className="flex-1">
+                <b>Invoice style</b>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Match a reference, add a logo or set up UPI
+                </span>
+              </span>
+              <ArrowUpRight size={16} />
+            </button>
+            <button
+              className={panel + " flex gap-3 items-center p-5 text-left hover:border-primary"}
+              onClick={() => p.go({ page: "import" })}
+            >
+              <Download size={20} />
+              <span className="flex-1">
+                <b>Import contacts</b>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Review a customer or supplier CSV before importing
+                </span>
+              </span>
+              <ArrowUpRight size={16} />
+            </button>
           </div>
         </div>
       </div>
+      {current !== "company" && (
+        <div className="grid items-start gap-5 @3xl:grid-cols-[1.2fr_1fr]">
+          {current === "providers" ? (
+            <ProviderSetup />
+          ) : (
+            <div className={panel + " p-5"}>
+              <h2 className="flex items-center gap-2 font-semibold">
+                <ShieldCheck size={18} className="text-gain" />
+                Local backups
+              </h2>
+              <p className="my-3 text-[13px] leading-5 text-muted-foreground">
+                Raven backs up all companies daily while running. Keep an additional copy on a
+                separate, protected drive. The database is unencrypted.
+              </p>
+              <a
+                className="inline-flex items-center gap-2 font-medium text-primary hover:underline"
+                href="/api/backup"
+                download
+              >
+                <Download size={15} />
+                Download all books
+              </a>
+              <div className="mt-3">
+                <ProtectedBackup />
+              </div>
+            </div>
+          )}
+          <AccessPanel
+            key={current}
+            connections={current === "providers"}
+            id={p.books.company.id}
+          />
+        </div>
+      )}
     </section>
   );
 }

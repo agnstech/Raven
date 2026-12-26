@@ -3,10 +3,10 @@ import { ChevronRight, Palette, Plus, ReceiptText, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { displayDate, money, type Books, type Invoice, type ScreenProps } from "./books";
-import { Amount, Badge, heading, Initial, panel, status } from "./Common";
+import { Amount, Badge, heading, Initial, panel, status, UnfinishedDocuments } from "./Common";
+import { billingDrafts } from "./draftStore";
+import { netTotal, outstanding, sumOpen } from "./financialStatements";
 
-export const outstanding = (d: Invoice) => (d.status === "issued" ? d.total - d.paid : 0);
-export const sumOpen = (rows: Invoice[]) => rows.reduce((s, d) => s + outstanding(d), 0);
 export function invoiceMatches(d: Invoice, q: string) {
   return [
     d.number,
@@ -15,6 +15,7 @@ export function invoiceMatches(d: Invoice, q: string) {
     d.party.taxId,
     d.total / 100,
     money(d.total),
+    ...(d.credited ? [netTotal(d) / 100, money(netTotal(d))] : []),
     ...d.items.map((i) => i.description),
   ]
     .join(" ")
@@ -32,7 +33,7 @@ function Table({ rows, go }: { rows: Invoice[]; go: ScreenProps["go"] }) {
         <span>Contact</span>
         <span className="hidden @2xl:block">Due date</span>
         <span className="hidden @md:block">Status</span>
-        <span className="text-right">Total</span>
+        <span className="text-right">Net total</span>
       </div>
       {rows.map((d) => (
         <button
@@ -57,7 +58,15 @@ function Table({ rows, go }: { rows: Invoice[]; go: ScreenProps["go"] }) {
             <Badge doc={d} />
           </span>
           <div className="grid justify-items-end gap-1 text-right">
-            <Amount value={d.total} />
+            <Amount value={d.status === "issued" ? netTotal(d) : d.total} />
+            {d.status === "issued" && !!d.credited && (
+              <span className="text-xs text-muted-foreground">
+                {d.kind === "sale" ? "Credit" : "Debit"} notes · {money(d.credited)}
+              </span>
+            )}
+            {d.status === "issued" && outstanding(d) > 0 && !!(d.paid || d.credited) && (
+              <span className="text-xs text-muted-foreground">{money(outstanding(d))} due</span>
+            )}
             <span className="@md:hidden">
               <Badge doc={d} />
             </span>
@@ -104,6 +113,7 @@ export function DocumentList(p: ScreenProps) {
           </Button>
         </div>
       </header>
+      <UnfinishedDocuments entries={billingDrafts.unfinished(p.books.company.id, kind)} go={p.go} />
       <div
         className={
           panel +
@@ -136,7 +146,7 @@ export function DocumentList(p: ScreenProps) {
       </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1">
-          {["All", "Open", "Overdue", "Paid", "Draft", "Void"].map((k) => (
+          {["All", "Open", "Overdue", "Paid", "Settled", "Draft", "Void"].map((k) => (
             <button
               className="rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:bg-quiet aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
               key={k}

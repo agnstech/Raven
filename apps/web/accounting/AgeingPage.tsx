@@ -122,7 +122,13 @@ function Detail({ p, group, asOf }: { p: ScreenProps; group: AgeingGroup; asOf: 
           </div>
           <div>
             <b>{money(balance)}</b>
-            {invoice.paid > 0 && <small>of {money(invoice.total)}</small>}
+            {balance < invoice.total && <small>of {money(invoice.total)}</small>}
+            {!!invoice.paid && <small>Paid {money(invoice.paid)}</small>}
+            {!!invoice.credited && (
+              <small>
+                {incoming ? "Credit" : "Debit"} notes {money(invoice.credited)}
+              </small>
+            )}
             <small className={days ? "age-late" : ""}>
               {days
                 ? days + (days === 1 ? " day overdue" : " days overdue")

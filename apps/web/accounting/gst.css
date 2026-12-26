@@ -1,0 +1,311 @@
+.ac.gst {
+  gap: 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.gst-summaries {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.gst-summary,
+.gst-help,
+.gst-register {
+  border: 1px solid var(--line);
+  background: #171719;
+  border-radius: 12px;
+}
+.gst-summary {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px;
+  gap: 12px;
+}
+.gst-summary .ac-row {
+  gap: 3px 10px;
+}
+.gst-summary h2 {
+  font-size: 14px;
+}
+.gst-summary strong {
+  font-size: 23px;
+  font-weight: 620;
+  letter-spacing: -0.035em;
+}
+.gst .gst-summary small,
+.gst dt,
+.gst-head,
+.gst .gst-record small,
+.gst-help small {
+  color: var(--dim);
+  font-size: 12px;
+}
+.gst-split,
+.gst-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.gst-summary .gst-split {
+  border-block: 1px solid var(--line);
+  padding-block: 11px;
+  margin-top: auto;
+}
+.gst-split dd,
+.gst-meta dd {
+  margin-top: 3px;
+  font-weight: 510;
+}
+.gst-split .gst-warning {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.gst-match {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #79d8ad;
+  text-align: left;
+}
+button.gst-match:hover {
+  text-decoration: underline;
+}
+.gst-warning,
+.gst-flag,
+.gst-detail li {
+  color: #f7bf71;
+}
+.gst-help {
+  margin-bottom: 6px;
+}
+.gst summary {
+  list-style: none;
+}
+.gst summary::-webkit-details-marker {
+  display: none;
+}
+.gst-help summary {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 550;
+  border-radius: inherit;
+}
+.gst-help summary small {
+  margin-left: auto;
+}
+.gst-help > div {
+  padding: 0 18px 14px 40px;
+  display: grid;
+  gap: 7px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.gst-help b {
+  color: var(--ink);
+  font-weight: 550;
+}
+.gst-filters {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gst .gst-filters .ac-search {
+  margin-left: auto;
+  width: auto;
+  flex: 1 1 170px;
+  max-width: 330px;
+}
+.gst-filters [data-slot="input-control"] {
+  min-width: 0;
+  flex: 1;
+}
+.gst-filters .control-select {
+  width: 180px;
+}
+.gst-register {
+  overflow: hidden;
+}
+.gst-columns {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1.25fr 1.6fr 1.1fr 1fr 1fr 68px 16px;
+  align-items: center;
+  gap: 14px;
+  text-align: start;
+  padding: 13px 16px;
+  font-weight: 520;
+}
+.gst-columns > span {
+  min-width: 0;
+}
+.gst-columns > span:nth-child(n + 4) {
+  text-align: right;
+}
+.gst-columns > span:nth-child(6) {
+  text-align: center;
+}
+.gst-columns small,
+.gst-columns bdi {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.gst-columns small {
+  margin-top: 3px;
+}
+.gst-flag {
+  display: inline-block;
+  font-size: 12px;
+  border-radius: 6px;
+  background: #392916;
+  padding: 3px 7px;
+}
+.gst-head {
+  background: #121213;
+  padding-block: 10px;
+}
+.gst-record,
+.gst-more {
+  border-top: 1px solid var(--line);
+}
+.gst-columns > svg,
+.gst-help summary > svg:first-child {
+  color: var(--dim);
+}
+.gst-help[open] summary > svg:first-child,
+.gst-columns[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.gst-help summary:hover,
+button.gst-columns:hover,
+.gst-columns[aria-expanded="true"] {
+  background: #222225;
+}
+.gst-columns:focus-visible {
+  outline-offset: -3px;
+}
+.gst-more {
+  text-align: center;
+  padding: 12px;
+}
+.gst-detail {
+  display: grid;
+  padding: 16px 20px;
+  gap: 16px;
+  background: #131315;
+  border-left: 3px solid var(--violet);
+}
+.gst-detail .gst-split {
+  grid-template-columns: repeat(3, auto);
+  gap: 6px 24px;
+}
+.gst-detail ul {
+  display: grid;
+  gap: 6px;
+  background: #282016;
+  padding: 12px;
+  border-radius: 8px;
+}
+.gst-detail li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.gst-detail li svg {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.gst-detail table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: right;
+}
+.gst-detail th {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gst-detail :is(th, td) {
+  padding: 8px 5px;
+  border-bottom: 1px solid var(--line);
+}
+.gst-detail :is(th, td):first-child {
+  text-align: start;
+  width: 30%;
+}
+.gst-detail th:nth-child(3),
+.gst-detail th:nth-child(4) {
+  width: 10%;
+}
+@container (max-width: 900px) {
+  .gst-columns {
+    grid-template-columns: 1.35fr 1.45fr 1fr 1fr 64px 16px;
+    gap: 9px;
+    padding-inline: 12px;
+  }
+  .gst-columns .gst-mode {
+    display: none;
+  }
+  .gst-summary {
+    padding: 13px;
+    gap: 9px;
+  }
+  .gst-summary .ac-row:first-child {
+    flex-direction: column;
+    align-items: start;
+  }
+  .gst-split {
+    column-gap: 8px;
+  }
+}
+@container (max-width: 730px) {
+  .gst-columns {
+    grid-template-columns: 1.35fr 1.5fr 1fr 62px 16px;
+  }
+  .gst-columns .gst-base {
+    display: none;
+  }
+  .gst-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gst-detail {
+    padding: 14px;
+  }
+  .gst-filters .ac-tabs button {
+    padding-inline: 8px;
+  }
+  .gst-filters .control-select {
+    width: 162px;
+  }
+}
+@container (max-width: 565px) {
+  .gst-summaries {
+    grid-template-columns: 1fr;
+  }
+  .gst-help small {
+    display: none;
+  }
+  .gst-filters .ac-tabs {
+    width: 100%;
+  }
+  .gst-filters .ac-tabs button {
+    flex: 1;
+  }
+  .gst-columns {
+    grid-template-columns: 1.2fr 1fr 1fr 58px 12px;
+    padding-inline: 8px;
+    gap: 6px;
+  }
+  .gst-detail table {
+    font-size: 11px;
+  }
+}

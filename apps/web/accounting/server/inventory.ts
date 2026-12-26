@@ -36,6 +36,9 @@ export function applyStockItem(books: Books, c: InventoryCommand): StockItem {
     name: required(item.name, "name", 160),
     unit,
     openingQty: whole(item.openingQty, "Opening quantity"),
+    ...(item.openingUnitCost === undefined
+      ? {}
+      : { openingUnitCost: whole(item.openingUnitCost, "Opening unit cost in paise") }),
     reorderLevel: whole(item.reorderLevel, "Reorder level"),
     rate: whole(item.rate, "Rate in paise"),
     taxBps: whole(item.taxBps, "Tax in basis points"),

@@ -12,6 +12,9 @@ import {
   type VoucherKind,
   type VoucherLine,
 } from "./vouchers";
+import { ControlSelect } from "./ControlSelect";
+import { useConfirmation } from "./Common";
+import { createDraftStore } from "./draftStore";
 import "./accounts.css";
 import "./vouchers.css";
 
@@ -29,6 +32,17 @@ type DraftLine = {
   debit: string;
   credit: string;
 };
+type VoucherDraft = {
+  kind: VoucherKind;
+  date: string;
+  cash: "Cash" | "Bank";
+  opening: OpeningAccount;
+  amount: string;
+  memo: string;
+  reference: string;
+  rows: DraftLine[];
+};
+const drafts = createDraftStore<VoucherDraft>();
 
 // Convert the digits directly so fractions never pass through floating-point arithmetic.
 function paise(value: string) {
@@ -80,7 +94,7 @@ function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLi
           <div key={row.key} className="vo-line">
             <label>
               Account
-              <select
+              <ControlSelect
                 value={row.account}
                 aria-label={`Account ${i + 1}`}
                 onChange={(e) => update({ account: e.target.value as DraftLine["account"] })}
@@ -93,7 +107,7 @@ function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLi
                     {account}
                   </option>
                 ))}
-              </select>
+              </ControlSelect>
             </label>
             {(["debit", "credit"] as const).map((side) => {
               const label = side === "debit" ? "Debit" : "Credit";
@@ -150,18 +164,31 @@ function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLi
 }
 
 function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => void }) {
-  const [kind, setKind] = useState<VoucherKind>("expense");
-  const [date, setDate] = useState(today);
-  const [cash, setCash] = useState<"Cash" | "Bank">("Cash");
-  const [opening, setOpening] = useState<OpeningAccount>("Cash");
-  const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("");
-  const [reference, setReference] = useState("");
-  const [rows, setRows] = useState<DraftLine[]>([
-    { key: 0, account: "Expenses", debit: "", credit: "" },
-    { key: 1, account: "Bank", debit: "", credit: "" },
-  ]);
+  const companyId = p.books.company.id;
+  const [form, setForm] = useState<VoucherDraft>(
+    () =>
+      drafts.get(companyId) ?? {
+        kind: "expense",
+        date: today(),
+        cash: "Cash",
+        opening: "Cash",
+        amount: "",
+        memo: "",
+        reference: "",
+        rows: [
+          { key: 0, account: "Expenses", debit: "", credit: "" },
+          { key: 1, account: "Bank", debit: "", credit: "" },
+        ],
+      },
+  );
+  const { kind, date, cash, opening, amount, memo, reference, rows } = form;
   const [error, fail] = useState("");
+  function update(change: Partial<VoucherDraft>) {
+    const next = { ...form, ...change };
+    setForm(next);
+    drafts.set(companyId, next);
+    fail("");
+  }
   const lock = p.books.company.lockedThrough;
   const locked = !!(date && lock && date <= lock);
   const duplicate = kind === "opening" && activeOpening(p.books.vouchers, opening);
@@ -202,6 +229,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
         type: "postVoucher",
         voucher: { kind, date, memo: memo.trim(), reference: reference.trim(), lines },
       });
+      drafts.delete(companyId);
       const last = result.vouchers.at(-1);
       if (last) posted(last);
     } catch (e) {
@@ -209,7 +237,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
     }
   }
   return (
-    <form onSubmit={submit} onChange={() => fail("")}>
+    <form onSubmit={submit}>
       <fieldset className="vo-entry" disabled={p.busy}>
         <div className="ac-tabs" role="group" aria-label="Voucher type">
           {kindKeys.map((k) => (
@@ -218,8 +246,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
               type="button"
               aria-pressed={kind === k}
               onClick={() => {
-                setKind(k);
-                fail("");
+                if (k !== kind) update({ kind: k });
               }}
             >
               {kinds[k]}
@@ -234,7 +261,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
               type="date"
               value={date}
               max={today()}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => update({ date: e.target.value })}
             />
           </label>
           <label>
@@ -245,7 +272,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
               dir="auto"
               value={memo}
               placeholder="What is this entry for?"
-              onChange={(e) => setMemo(e.target.value)}
+              onChange={(e) => update({ memo: e.target.value })}
             />
           </label>
           <label>
@@ -254,7 +281,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
               maxLength={200}
               dir="auto"
               value={reference}
-              onChange={(e) => setReference(e.target.value)}
+              onChange={(e) => update({ reference: e.target.value })}
             />
           </label>
         </div>
@@ -263,14 +290,14 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
             {kind === "opening" ? (
               <label>
                 Opening account
-                <select
+                <ControlSelect
                   value={opening}
-                  onChange={(e) => setOpening(e.target.value as OpeningAccount)}
+                  onChange={(e) => update({ opening: e.target.value as OpeningAccount })}
                 >
                   {openingAccounts.map((account) => (
                     <option key={account}>{account}</option>
                   ))}
-                </select>
+                </ControlSelect>
               </label>
             ) : (
               <label>
@@ -279,10 +306,13 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                   : kind === "capital"
                     ? "Deposited into"
                     : "Transfer from"}
-                <select value={cash} onChange={(e) => setCash(e.target.value as "Cash" | "Bank")}>
+                <ControlSelect
+                  value={cash}
+                  onChange={(e) => update({ cash: e.target.value as "Cash" | "Bank" })}
+                >
                   <option value="Cash">{kind === "transfer" ? "Cash → Bank" : "Cash"}</option>
                   <option value="Bank">{kind === "transfer" ? "Bank → Cash" : "Bank"}</option>
-                </select>
+                </ControlSelect>
               </label>
             )}
             <label>
@@ -292,12 +322,12 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                 inputMode="decimal"
                 placeholder="0.00"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => update({ amount: e.target.value })}
               />
             </label>
           </div>
         ) : (
-          <Journal rows={rows} setRows={setRows} />
+          <Journal rows={rows} setRows={(rows) => update({ rows })} />
         )}
         {locked && lock && (
           <p role="alert">Books are locked through {displayDate(lock)}. Choose a later date.</p>
@@ -351,20 +381,31 @@ function Status({ voucher }: { voucher: Voucher }) {
 }
 
 function Detail({ p, voucher: v }: { p: ScreenProps; voucher: Voucher }) {
+  const { request, dialog } = useConfirmation();
   const [error, fail] = useState("");
   const lock = p.books.company.lockedThrough;
   const locked = !!lock && v.date <= lock;
   const amount = total(v.lines, "debit");
-  async function reverse() {
-    if (
-      p.busy ||
-      locked ||
-      v.reversed ||
-      !window.confirm(
-        `Reverse this ${money(amount)} voucher dated ${displayDate(v.date)}?\n\n${v.memo}\n\nThis offsets the ledger entries on the original date. No money moves. This cannot be undone.`,
-      )
-    )
-      return;
+  function reverse() {
+    if (p.busy || locked || v.reversed) return;
+    request({
+      title: "Reverse voucher?",
+      description: (
+        <>
+          <strong className="text-foreground">
+            {money(amount)} · {displayDate(v.date)}
+          </strong>
+          <bdi className="mt-1 mb-3 block">{v.memo}</bdi>
+          This offsets the ledger entries on the original date. No money moves. You can’t undo this
+          action.
+        </>
+      ),
+      action: "Reverse voucher",
+      destructive: true,
+      onConfirm: reverseConfirmed,
+    });
+  }
+  async function reverseConfirmed() {
     fail("");
     try {
       await p.save({ type: "reverseVoucher", id: v.id });
@@ -374,13 +415,14 @@ function Detail({ p, voucher: v }: { p: ScreenProps; voucher: Voucher }) {
   }
   return (
     <>
+      {dialog}
       <header className="ac-row">
         <div className="ac-tools">
           <h1>{kinds[v.kind]}</h1>
           <Status voucher={v} />
         </div>
         {!v.reversed && (
-          <button className="ac-btn" disabled={p.busy || locked} onClick={() => void reverse()}>
+          <button className="ac-btn" disabled={p.busy || locked} onClick={reverse}>
             <Undo2 size={15} />
             Reverse voucher
           </button>
@@ -439,10 +481,13 @@ function Detail({ p, voucher: v }: { p: ScreenProps; voucher: Voucher }) {
 }
 
 function Register({ p }: { p: ScreenProps }) {
+  const { request, dialog } = useConfirmation();
+  const companyId = p.books.company.id;
   const id = p.route.page === "vouchers" ? p.route.id : undefined;
   const vouchers = p.books.vouchers;
   const [adding, toggle] = useState(
-    !id && (!vouchers.length || (p.route.page === "vouchers" && !!p.route.create)),
+    drafts.has(companyId) ||
+      (!id && (!vouchers.length || (p.route.page === "vouchers" && !!p.route.create))),
   );
   const [query, search] = useState("");
   const [kind, filter] = useState("");
@@ -487,8 +532,22 @@ function Register({ p }: { p: ScreenProps }) {
   function view(v: Voucher) {
     p.go({ page: "vouchers", id: v.id });
   }
+  function toggleEntry() {
+    if (!adding || !drafts.has(companyId)) return toggle(!adding);
+    request({
+      title: "Discard this voucher?",
+      description: "You’ll lose all unsaved voucher details and journal lines.",
+      action: "Discard voucher",
+      destructive: true,
+      onConfirm: () => {
+        drafts.delete(companyId);
+        toggle(false);
+      },
+    });
+  }
   return (
     <>
+      {dialog}
       {id && (
         <>
           <button className="ac-link" onClick={() => p.go({ page: "vouchers" })}>
@@ -513,7 +572,7 @@ function Register({ p }: { p: ScreenProps }) {
             className={adding ? "ac-btn" : "ac-btn primary"}
             aria-expanded={adding}
             disabled={p.busy}
-            onClick={() => toggle(!adding)}
+            onClick={toggleEntry}
           >
             {adding ? (
               "Cancel"
@@ -546,7 +605,7 @@ function Register({ p }: { p: ScreenProps }) {
                     </button>
                   ))}
                 </div>
-                <select
+                <ControlSelect
                   aria-label="Filter by type"
                   value={kind}
                   onChange={(e) => filter(e.target.value)}
@@ -557,7 +616,7 @@ function Register({ p }: { p: ScreenProps }) {
                       {kinds[k]}
                     </option>
                   ))}
-                </select>
+                </ControlSelect>
               </div>
               <label className="ac-search">
                 <Search size={16} />

@@ -5,6 +5,7 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import { dispatch, readBooks } from "./adapter.mjs";
 import { parseInvoice, suggestInvoice } from "../draft.ts";
+import { today } from "../books.ts";
 
 const uuid = (n) => "00000000-0000-4000-8000-00000000000" + n;
 const companyId = uuid(1),
@@ -31,6 +32,36 @@ const posting = {
   credit: 0,
   date: invoice.dueDate,
   memo: secret,
+};
+const stock = {
+  id: uuid(6),
+  name: secret,
+  sku: secret,
+  unit: secret,
+  openingQty: 3,
+  reorderLevel: 2,
+};
+const voucher = {
+  id: uuid(7),
+  kind: "expense",
+  date: "2024-01-02",
+  memo: secret,
+  reference: secret,
+  lines: [
+    { account: "Expenses", debit: 500, credit: 0, note: secret },
+    { account: "Bank", debit: 0, credit: 500 },
+  ],
+};
+const quotation = {
+  id: uuid(8),
+  company,
+  partyId,
+  number: secret,
+  terms: secret,
+  date: "2000-01-01",
+  validUntil: "2000-01-02",
+  status: "sent",
+  total: 500,
 };
 const fixture = {
   company,
@@ -83,6 +114,127 @@ NodeTest.test("ledger filters parties and accounts, balances include later pages
   NodeAssert.equal(ledger.balances.Receivables, 400);
 });
 NodeTest.test(
+  "stock counts issued item lines only and preserves signed quantities and thresholds",
+  async () => {
+    const line = { itemId: stock.id, quantity: 3, rate: 100, description: secret };
+    const sale = { ...invoice, items: [line, line, { description: secret, quantity: 20 }] };
+    const books = {
+      ...fixture,
+      stockItems: [stock, { ...stock, id: uuid(7), openingQty: 2 }, { ...stock, id: uuid(8) }],
+      invoices: [
+        sale,
+        { ...sale, status: "draft" },
+        { ...sale, status: "void" },
+        { ...sale, kind: "purchase", items: [{ ...line, quantity: 2 }] },
+      ],
+    };
+    const first = await data("stock", { lowOnly: true, limit: 1 }, books);
+    NodeAssert.equal(first.count, 2);
+    NodeAssert.equal(first.nextOffset, 1);
+    NodeAssert.equal(first.unit, "item units");
+    NodeAssert.deepEqual(first.rows, [
+      { itemId: stock.id, openingQty: 3, onHand: -1, reorderLevel: 2, lowStock: true },
+    ]);
+    const last = await data("stock", { lowOnly: true, offset: first.nextOffset }, books);
+    NodeAssert.equal(last.rows[0].onHand, 2);
+    NodeAssert.equal(last.nextOffset, null);
+    NodeAssert.equal((await data("stock", { itemId: uuid(8) }, books)).rows[0].lowStock, false);
+  },
+);
+NodeTest.test("vouchers keep original balanced lines and identify reversals", async () => {
+  const books = {
+    ...fixture,
+    vouchers: [voucher, { ...voucher, id: uuid(8), date: "2024-01-03", reversed: true }],
+  };
+  const first = await data("vouchers", { limit: 1 }, books);
+  NodeAssert.equal(first.rows[0].status, "reversed");
+  NodeAssert.equal(first.nextOffset, 1);
+  const last = await data("vouchers", { offset: first.nextOffset }, books);
+  NodeAssert.equal(last.rows[0].amount, 500);
+  NodeAssert.equal(last.rows[0].status, "posted");
+  NodeAssert.equal(last.rows[0].lines[1].account, "Bank");
+  NodeAssert.equal((await data("vouchers", { status: "posted", kind: "expense" }, books)).count, 1);
+  NodeAssert.equal((await data("vouchers", { kind: "transfer" }, books)).count, 0);
+});
+NodeTest.test(
+  "quotations expire after the last valid day except declined and converted quotes",
+  async () => {
+    const asOf = today();
+    const books = {
+      ...fixture,
+      quotations: [
+        { ...quotation, id: uuid(4), validUntil: asOf },
+        { ...quotation, id: uuid(5), status: "converted", invoiceId: invoice.id },
+        { ...quotation, id: uuid(6), status: "declined" },
+        quotation,
+      ],
+    };
+    const first = await data("quotations", { limit: 1 }, books);
+    NodeAssert.equal(first.asOf, asOf);
+    NodeAssert.equal(first.rows[0].invoiceId, invoice.id);
+    const rest = await data("quotations", { offset: first.nextOffset }, books);
+    NodeAssert.deepEqual(
+      rest.rows.map((q) => q.status),
+      ["declined", "expired", "sent"],
+    );
+    const expired = await data("quotations", { status: "expired", partyId }, books);
+    NodeAssert.equal(expired.count, 1);
+    NodeAssert.equal(expired.rows[0].quotationId, quotation.id);
+  },
+);
+NodeTest.test(
+  "reject invalid filters, cross-company records, text and unsafe balances",
+  async () => {
+    for (const [name, args] of [
+      ["stock", { lowOnly: "true" }],
+      ["stock", { itemId: secret }],
+      ["vouchers", { kind: secret }],
+      ["quotations", { status: secret }],
+      ["quotations", { companyId }],
+      ["summary", { RAVEN_ACCESS_KEY: secret }],
+    ])
+      NodeAssert.equal((await call(name, args)).error.code, -32602);
+    for (const [name, patch] of [
+      [
+        "stock",
+        { stockItems: [stock], invoices: [{ ...invoice, company: { id: uuid(6) }, items: [] }] },
+      ],
+      ["stock", { stockItems: [{ ...stock, openingQty: secret }], invoices: [] }],
+      [
+        "stock",
+        {
+          stockItems: [{ ...stock, openingQty: Number.MAX_SAFE_INTEGER }],
+          invoices: [
+            { ...invoice, kind: "purchase", items: [{ itemId: stock.id, quantity: 1, rate: 0 }] },
+          ],
+        },
+      ],
+      ["vouchers", { vouchers: [{ ...voucher, reversed: secret }] }],
+      [
+        "vouchers",
+        {
+          vouchers: [
+            { ...voucher, lines: [{ ...voucher.lines[0], account: secret }, voucher.lines[1]] },
+          ],
+        },
+      ],
+      [
+        "vouchers",
+        {
+          vouchers: [{ ...voucher, lines: [{ ...voucher.lines[0], debit: 1 }, voucher.lines[1]] }],
+        },
+      ],
+      ["quotations", { quotations: [{ ...quotation, company: { id: uuid(6) } }] }],
+      ["quotations", { quotations: [{ ...quotation, status: secret }] }],
+      ["quotations", { quotations: [{ ...quotation, status: "converted", invoiceId: secret }] }],
+    ]) {
+      const reply = await call(name, {}, { ...fixture, ...patch });
+      NodeAssert.equal(reply.result.isError, true);
+      NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+    }
+  },
+);
+NodeTest.test(
   "reject overrides, excessive pages, unknown tools and invalid snapshots",
   async () => {
     for (const args of [{ companyId }, { limit: 51 }, { offset: -1 }, { partyId: secret }])
@@ -102,31 +254,58 @@ NodeTest.test(
     }
   },
 );
-NodeTest.test("fixed GET target and header, no redirects", async () => {
-  const fake = (statusCode) => (url, options) => {
-    NodeAssert.equal(url, "http://127.0.0.1:43771/api/books?companyId=" + companyId);
-    NodeAssert.equal(options.headers["X-Aara"], "1");
-    const req = new NodeEvents.EventEmitter();
-    queueMicrotask(() =>
-      req.emit(
-        "response",
-        Object.assign(NodeStream.Readable.from([Buffer.from(JSON.stringify(fixture))]), {
-          statusCode,
-          headers: { "content-type": "application/json" },
-        }),
-      ),
+NodeTest.test(
+  "loopback GET with optional bearer key and no redirects or credential disclosure",
+  async () => {
+    const env = { RAVEN_PORT: "51111", RAVEN_ACCESS_KEY: "IGNORE-test-key" };
+    const fake =
+      (statusCode, auth = false) =>
+      (url, options) => {
+        NodeAssert.equal(
+          url,
+          `http://127.0.0.1:${auth ? 51111 : 43771}/api/assistant?companyId=${companyId}`,
+        );
+        NodeAssert.equal(options.headers["X-Aara"], "1");
+        NodeAssert.equal(
+          options.headers.Authorization,
+          auth ? "Bearer " + env.RAVEN_ACCESS_KEY : undefined,
+        );
+        const req = new NodeEvents.EventEmitter();
+        queueMicrotask(() =>
+          req.emit(
+            "response",
+            Object.assign(NodeStream.Readable.from([Buffer.from(JSON.stringify(fixture))]), {
+              statusCode,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+        return req;
+      };
+    NodeAssert.deepEqual(await readBooks(companyId, fake(200), {}), fixture);
+    NodeAssert.deepEqual(await readBooks(companyId, fake(200, true), env), fixture);
+    await NodeAssert.rejects(readBooks(companyId, fake(302, true), env), /Invalid data/);
+    for (const port of ["0", "65536", "80@other.host", "1e3", " "]) {
+      await NodeAssert.rejects(
+        readBooks(companyId, NodeAssert.fail, { RAVEN_PORT: port }),
+        /Invalid data/,
+      );
+    }
+    const reply = await dispatch(
+      { method: "tools/call", params: { name: "aara_summary" } },
+      companyId,
+      (id) => readBooks(id, fake(401, true), env),
     );
-    return req;
-  };
-  NodeAssert.deepEqual(await readBooks(companyId, fake(200)), fixture);
-  await NodeAssert.rejects(readBooks(companyId, fake(302)));
-});
+    NodeAssert.equal(reply.result.isError, true);
+    NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+  },
+);
 NodeTest.test("stdio requires configuration and lists only read tools", () => {
-  const run = (value) =>
+  const run = (value, port = "43771") =>
     NodeChildProcess.spawnSync(process.execPath, ["adapter.mjs"], {
       cwd: import.meta.dirname,
       encoding: "utf8",
-      env: { ...process.env, AARA_COMPANY_ID: value },
+      env: { AARA_COMPANY_ID: value, RAVEN_PORT: port, RAVEN_ACCESS_KEY: "IGNORE-test-key" },
       input:
         ["initialize", "notifications/initialized", "tools/list"]
           .map((method, i) =>
@@ -136,14 +315,28 @@ NodeTest.test("stdio requires configuration and lists only read tools", () => {
     });
   NodeAssert.equal(run("").status, 1);
   NodeAssert.equal(run("bad").status, 1);
+  const invalid = run(companyId, "IGNORE.invalid");
+  NodeAssert.equal(invalid.status, 1);
+  NodeAssert.doesNotMatch(invalid.stdout + invalid.stderr, /IGNORE/);
   const child = run(companyId);
   NodeAssert.equal(child.status, 0, child.stderr);
+  NodeAssert.doesNotMatch(child.stdout + child.stderr, /IGNORE/);
   const replies = child.stdout
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
   NodeAssert.equal(replies.length, 2);
-  NodeAssert.equal(replies[1].result.tools.length, 3);
+  NodeAssert.deepEqual(
+    replies[1].result.tools.map((t) => t.name),
+    [
+      "aara_summary",
+      "aara_outstanding",
+      "aara_party_ledger",
+      "aara_stock",
+      "aara_vouchers",
+      "aara_quotations",
+    ],
+  );
   NodeAssert.ok(replies[1].result.tools.every((t) => t.annotations.readOnlyHint));
 });
 

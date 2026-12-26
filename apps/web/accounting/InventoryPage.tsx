@@ -1,21 +1,23 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Package, Pencil, Plus, Search } from "lucide-react";
+import { ArrowLeft, Download, Package, Pencil, Plus, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { displayDate, money, type ScreenProps } from "./books.ts";
+import { displayDate, today, type ScreenProps } from "./books.ts";
+import { formatPaise as money } from "./financialStatements.ts";
+import { valuationCsv, valuationReport, valueStock } from "./costing.ts";
 import { Modal, labelClass } from "./Common.tsx";
-import {
-  decimal,
-  rateText,
-  stockBalances,
-  stockHistory,
-  usesStockItem,
-  type StockItem,
-} from "./inventory.ts";
+import { decimal, rateText, stockBalances, usesStockItem, type StockItem } from "./inventory.ts";
 import "./accounts.css";
 import "./inventory.css";
 
 const quantity = (value: number | bigint) => value.toLocaleString("en-IN");
+const amount = (value: bigint | null) => (value === null ? "—" : money(value));
+const documentLabels = {
+  sale: "Sale",
+  purchase: "Purchase",
+  credit: "Credit note",
+  debit: "Debit note",
+};
 
 function ItemEditor({
   p,
@@ -34,6 +36,12 @@ function ItemEditor({
     const data = new FormData(event.currentTarget);
     const field = (key: string) => String(data.get(key) ?? "").trim();
     const rate = decimal(field("rate"));
+    const cost = field("openingUnitCost");
+    const openingUnitCost = cost ? decimal(cost) : undefined;
+    if (openingUnitCost !== undefined && !Number.isSafeInteger(openingUnitCost))
+      return setError(
+        "Enter a non-negative opening cost with up to two decimal places or leave it blank.",
+      );
     const taxBps = decimal(field("tax"));
     if (!Number.isSafeInteger(rate))
       return setError("Enter a non-negative rate with up to two decimal places.");
@@ -49,6 +57,7 @@ function ItemEditor({
           sku: field("sku"),
           unit: field("unit"),
           openingQty: Number(field("openingQty")),
+          ...(openingUnitCost === undefined ? {} : { openingUnitCost }),
           reorderLevel: Number(field("reorderLevel")),
           rate,
           taxBps,
@@ -102,6 +111,21 @@ function ItemEditor({
             />
           </label>
           <label className={labelClass}>
+            Opening unit cost (₹)
+            <Input
+              name="openingUnitCost"
+              inputMode="decimal"
+              placeholder="Optional"
+              defaultValue={
+                item?.openingUnitCost === undefined ? "" : rateText(item.openingUnitCost)
+              }
+            />
+          </label>
+          <small className="col-span-2">
+            Enter cost before GST. Leave blank if unknown. Zero means the stock was free.{" "}
+            {item && "Opening changes recalculate past balances and estimates."}
+          </small>
+          <label className={labelClass + " col-span-2"}>
             Reorder level
             <Input
               required
@@ -130,8 +154,8 @@ function ItemEditor({
             />
           </label>
           <small className="col-span-2">
-            Use whole units. The rate excludes GST.{" "}
-            {item && "Changing the opening quantity recalculates all stock balances for this item."}
+            Use whole units. The default document rate excludes GST and is never used as opening
+            cost.
           </small>
           {error && (
             <p className="col-span-2 text-[13px]" role="alert">
@@ -152,6 +176,179 @@ function ItemEditor({
   );
 }
 
+function ValuationNote() {
+  return (
+    <div className="inv-method">
+      <small>
+        Management estimate only. This report leaves ledger postings and statutory P&amp;L
+        unchanged.
+      </small>
+      <details>
+        <summary>How weighted moving average works</summary>
+        <p>
+          Issued purchases add the linked line cost before GST. Each sale removes its share of the
+          stock value, rounded half up to the nearest paise. The displayed average is rounded
+          separately. Same-day documents follow issue order. Drafts, voids and reversed notes are
+          excluded.
+        </p>
+        <p>
+          Purchases and sales are net of returns. Credit notes restore the original sale cost. Debit
+          notes remove the returned purchase cost before GST. If that exceeds the remaining stock
+          value, review the supplier return before relying on the estimate.
+        </p>
+        <p>
+          A dash means unavailable. Edit the item to supply a missing opening cost. When stock runs
+          out, the next receipt starts a new average. After a backorder, only surplus units are
+          valued at the receipt’s average. The earlier sale cost stays unknown.
+        </p>
+      </details>
+    </div>
+  );
+}
+
+function downloadValuation(report: ReturnType<typeof valuationReport>) {
+  const url = URL.createObjectURL(
+    new Blob([valuationCsv(report)], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "stock-valuation-" + report.asOf + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function Valuation({
+  report,
+  asOf,
+  setAsOf,
+  filtered,
+  open,
+}: {
+  report: ReturnType<typeof valuationReport> | undefined;
+  asOf: string;
+  setAsOf: (date: string) => void;
+  filtered: boolean;
+  open: (id: string) => void;
+}) {
+  return (
+    <>
+      <div className="ac-row">
+        <h2>Weighted moving average</h2>
+        <div className="ac-tools">
+          <label>
+            As of
+            <Input
+              type="date"
+              unstyled
+              required
+              max="9999-12-31"
+              value={asOf}
+              onChange={(event) => setAsOf(event.target.value)}
+            />
+          </label>
+          <Button
+            variant="outline"
+            disabled={!report?.rows.length}
+            onClick={() => report && downloadValuation(report)}
+          >
+            <Download /> Export CSV
+          </Button>
+        </div>
+      </div>
+      {!report ? (
+        <p role="alert">Choose a valid date to calculate the stock value.</p>
+      ) : !report.rows.length ? (
+        <div className="ac-empty">
+          <Package />
+          <h2>No matching items</h2>
+        </div>
+      ) : (
+        <>
+          <section className="ac-profile inv-summary" aria-label="Stock valuation summary">
+            <div>
+              {report.excluded ? "Known closing value" : "Closing value"}
+              <strong>{amount(report.closing)}</strong>
+              <p>
+                {displayDate(asOf)} · {filtered ? "Matching items" : "All items"}
+              </p>
+            </div>
+            <div>
+              SKUs valued
+              <strong>
+                {report.rows.length - report.excluded} / {report.rows.length}
+              </strong>
+              <p>
+                {report.excluded ? report.excluded + " excluded from value" : "All balances valued"}
+              </p>
+            </div>
+            <div>
+              SKUs to review
+              <strong>{report.flagged}</strong>
+              <p>{report.flagged ? "See flagged items below" : "No cost gaps or backorders"}</p>
+            </div>
+          </section>
+          <ValuationNote />
+          <div className="ac-grid inv-valuation" tabIndex={0}>
+            <table aria-label="Stock quantities and values">
+              <thead>
+                <tr>
+                  <th>Item / SKU</th>
+                  <th className="ac-num">Opening</th>
+                  <th className="ac-num">Net purchases</th>
+                  <th className="ac-num">Net sales at cost</th>
+                  <th className="ac-num">Avg. unit cost</th>
+                  <th className="ac-num">Closing</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.rows.map((row) => (
+                  <tr key={row.item.id}>
+                    <td>
+                      <button className="ac-person" onClick={() => open(row.item.id)}>
+                        <div>
+                          {row.item.name}
+                          <small>
+                            {row.item.sku} · {row.item.unit}
+                          </small>
+                        </div>
+                      </button>
+                      {row.notes.map((note) => (
+                        <span key={note} className="ac-tag inv-low">
+                          {note}
+                        </span>
+                      ))}
+                    </td>
+                    <td className="ac-num">
+                      {amount(row.openingValue)}
+                      <small>Qty {quantity(row.opening)}</small>
+                    </td>
+                    <td className="ac-num">
+                      {amount(row.purchases)}
+                      <small>Qty {quantity(row.received)}</small>
+                    </td>
+                    <td className="ac-num">
+                      {amount(row.saleCost)}
+                      <small>Qty {quantity(row.sold)}</small>
+                    </td>
+                    <td className="ac-num">{amount(row.average)}</td>
+                    <td className="ac-num">
+                      <strong>{amount(row.value)}</strong>
+                      <small className={row.onHand < 0n ? "text-loss" : undefined}>
+                        Qty {quantity(row.onHand)}
+                      </small>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <small>Open an item to review movements or edit its opening cost.</small>
+        </>
+      )}
+    </>
+  );
+}
+
 function StockStatus({ item, onHand }: { item: StockItem; onHand: bigint }) {
   if (onHand <= 0n)
     return <span className="ac-tag inv-out">{onHand < 0n ? "Negative" : "Out of stock"}</span>;
@@ -162,14 +359,23 @@ function StockStatus({ item, onHand }: { item: StockItem; onHand: bigint }) {
 export function InventoryPage(p: ScreenProps) {
   const [editing, setEditing] = useState(p.route.page === "inventory" && !!p.route.create);
   const [search, setSearch] = useState("");
-  const [reorder, setReorder] = useState(false);
+  const [view, setView] = useState<"all" | "reorder" | "valuation">("all");
+  const [asOf, setAsOf] = useState(today);
   const balances = useMemo(() => stockBalances(p.books), [p.books]);
+  const valuation = view === "valuation";
+  const report = useMemo(
+    () =>
+      valuation && /^\d{4}-\d\d-\d\d$/.test(asOf)
+        ? valuationReport(balances.values(), asOf, search)
+        : undefined,
+    [asOf, balances, search, valuation],
+  );
   const id = p.route.page === "inventory" ? p.route.id : undefined;
   const current = id ? balances.get(id) : undefined;
   const back = (
     <button className="ac-link" onClick={() => p.go({ page: "inventory" })}>
       <ArrowLeft size={15} />
-      Inventory
+      {valuation ? "Stock valuation" : "Inventory"}
     </button>
   );
   const editor = editing && (
@@ -183,8 +389,9 @@ export function InventoryPage(p: ScreenProps) {
       </div>
     );
   if (current) {
-    const { item, onHand } = current;
-    const movements = stockHistory(current);
+    const { item } = current;
+    const { movements, row } = valueStock(current, report?.asOf);
+    const { onHand } = row;
     return (
       <div className="ac inv">
         {back}
@@ -192,7 +399,8 @@ export function InventoryPage(p: ScreenProps) {
           <div className="min-w-0">
             <h1>{item.name}</h1>
             <small>
-              {item.sku} · {money(item.rate)} per {item.unit} · {item.taxBps / 100}% GST
+              {item.sku} · Default rate {money(item.rate)} per {item.unit} · {item.taxBps / 100}%
+              GST
             </small>
           </div>
           <button className="ac-btn" onClick={() => setEditing(true)} disabled={p.busy}>
@@ -202,24 +410,41 @@ export function InventoryPage(p: ScreenProps) {
         </header>
         <section className="ac-profile">
           <div>
-            On hand
+            On hand {report && "· " + displayDate(report.asOf)}
             <strong>
               {quantity(onHand)} {item.unit}
             </strong>
             <p>
-              <StockStatus {...current} />
+              <StockStatus item={item} onHand={onHand} />
             </p>
           </div>
           <div>
             Opening quantity<strong>{quantity(item.openingQty)}</strong>
+            <p>
+              Opening unit cost ·{" "}
+              {item.openingUnitCost === undefined ? "Unknown" : money(item.openingUnitCost)}
+            </p>
           </div>
           <div>
-            Reorder level<strong>{quantity(item.reorderLevel)}</strong>
+            Estimated value<strong>{amount(row.value)}</strong>
+            <p>Average unit cost · {amount(row.average)}</p>
           </div>
         </section>
+        {row.notes.length > 0 && (
+          <div className="ac-tools">
+            {row.notes.map((note) => (
+              <span key={note} className="ac-tag inv-low">
+                {note}
+              </span>
+            ))}
+          </div>
+        )}
+        <ValuationNote />
         <div className="ac-row">
           <h2>Stock movements</h2>
-          <small>Quantities in {item.unit}</small>
+          <small>
+            Quantities in {item.unit} · Reorder at {quantity(item.reorderLevel)}
+          </small>
         </div>
         {movements.length ? (
           <div className="ac-grid" tabIndex={0}>
@@ -232,6 +457,8 @@ export function InventoryPage(p: ScreenProps) {
                   <th className="ac-num">In</th>
                   <th className="ac-num">Out</th>
                   <th className="ac-num">Balance</th>
+                  <th className="ac-num">Cost in / out</th>
+                  <th className="ac-num">Stock value</th>
                 </tr>
               </thead>
               <tbody>
@@ -239,25 +466,38 @@ export function InventoryPage(p: ScreenProps) {
                   <td>—</td>
                   <td colSpan={4}>Opening quantity</td>
                   <td className="ac-num">{quantity(item.openingQty)}</td>
+                  <td className="ac-num">—</td>
+                  <td className="ac-num">{amount(row.openingValue)}</td>
                 </tr>
-                {movements.map(({ invoice, change, onHand: running }) => (
-                  <tr key={invoice.id}>
-                    <td>{displayDate(invoice.date)}</td>
+                {movements.map(({ invoice, document, change, onHand: running, cost, value }) => (
+                  <tr key={document.id}>
+                    <td>{displayDate(document.date)}</td>
                     <td>
                       <button
                         className="ac-link"
-                        onClick={() => p.go({ page: "invoice", id: invoice.id })}
+                        onClick={() =>
+                          p.go(
+                            "invoiceId" in document
+                              ? { page: "notes", id: document.id }
+                              : { page: "invoice", id: invoice.id },
+                          )
+                        }
                       >
-                        {invoice.number}
+                        {document.number}
                       </button>
                       <small className="block">
-                        {invoice.kind === "sale" ? "Sale" : "Purchase"}
+                        {documentLabels[document.kind]}
+                        {"invoiceId" in document && " · " + invoice.number}
                       </small>
                     </td>
                     <td>{invoice.party.name}</td>
                     <td className="ac-num text-gain">{change > 0n ? quantity(change) : "—"}</td>
                     <td className="ac-num text-loss">{change < 0n ? quantity(-change) : "—"}</td>
                     <td className="ac-num">{quantity(running)}</td>
+                    <td className="ac-num">
+                      {amount(change < 0n && cost !== null ? -cost : cost)}
+                    </td>
+                    <td className="ac-num">{amount(value)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -266,7 +506,7 @@ export function InventoryPage(p: ScreenProps) {
         ) : (
           <div className="ac-empty">
             <Package />
-            <h2>No stock movements</h2>
+            <h2>No stock movements{report && " through " + displayDate(report.asOf)}</h2>
             <p>Select this item on a sale or purchase and issue the document to update stock.</p>
           </div>
         )}
@@ -277,7 +517,7 @@ export function InventoryPage(p: ScreenProps) {
   const all = Array.from(balances.values());
   const low = all.filter((row) => row.onHand <= row.item.reorderLevel);
   const query = search.trim().toLowerCase();
-  const rows = (reorder ? low : all).filter(({ item }) =>
+  const rows = (view === "reorder" ? low : all).filter(({ item }) =>
     (item.sku + " " + item.name).toLowerCase().includes(query),
   );
   return (
@@ -302,11 +542,14 @@ export function InventoryPage(p: ScreenProps) {
         <>
           <div className="ac-row">
             <div className="ac-tabs">
-              <button aria-pressed={!reorder} onClick={() => setReorder(false)}>
+              <button aria-pressed={view === "all"} onClick={() => setView("all")}>
                 All items · {all.length}
               </button>
-              <button aria-pressed={reorder} onClick={() => setReorder(true)}>
+              <button aria-pressed={view === "reorder"} onClick={() => setView("reorder")}>
                 To reorder · {low.length}
+              </button>
+              <button aria-pressed={valuation} onClick={() => setView("valuation")}>
+                Stock valuation
               </button>
             </div>
             <label className="ac-search">
@@ -320,7 +563,15 @@ export function InventoryPage(p: ScreenProps) {
               />
             </label>
           </div>
-          {rows.length ? (
+          {valuation ? (
+            <Valuation
+              asOf={asOf}
+              setAsOf={setAsOf}
+              report={report}
+              filtered={!!query}
+              open={(id) => p.go({ page: "inventory", id })}
+            />
+          ) : rows.length ? (
             <div className="ac-grid" tabIndex={0}>
               <table>
                 <thead>
@@ -369,16 +620,16 @@ export function InventoryPage(p: ScreenProps) {
                 className="ac-link"
                 onClick={() => {
                   setSearch("");
-                  setReorder(false);
+                  setView("all");
                 }}
               >
                 Show all items
               </button>
             </div>
           )}
-          <small>
-            Open an item to see movements. Only issued purchases and sales change stock.
-          </small>
+          {!valuation && (
+            <small>Open an item to see issued purchases, sales and active return notes.</small>
+          )}
         </>
       )}
       {editor}

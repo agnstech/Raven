@@ -1,9 +1,15 @@
 import type { Voucher, VoucherAccount, VoucherCommand } from "./vouchers.ts";
 import type { StockItem, InventoryCommand } from "./inventory.ts";
 import type { Reconciliation, ReconciliationCommand } from "./reconciliation.ts";
+import type { Quotation, QuotationCommand } from "./quotations.ts";
+import type { Note, NoteCommand } from "./notes.ts";
 
 // Browser and local server wire contract. All amounts are integer paise (INR).
 export interface Template {
+  font?: "serif" | "sans" | "mono";
+  spacing?: "compact" | "normal" | "roomy";
+  heading?: "left" | "right";
+  rules?: "lines" | "grid" | "plain";
   logo?: string; // PNG/JPEG data URI for edits, or a logo key in stored invoices
   upiId?: string;
   bankDetails?: string;
@@ -54,6 +60,8 @@ export interface DocumentInput {
   items: Item[];
 }
 export interface Invoice extends DocumentInput {
+  quotationId?: string;
+  quotationTerms?: string;
   id: string;
   number: string;
   status: "draft" | "issued" | "void";
@@ -61,6 +69,7 @@ export interface Invoice extends DocumentInput {
   tax: number;
   total: number;
   paid: number;
+  credited?: number; // Active credit/debit notes, including tax.
   company: Company; // frozen when issued
   party: Party;
 }
@@ -111,11 +120,15 @@ export interface Books {
   company: Company | null;
   revision: number; // per company, 0 on creation request
   parties: Party[];
+  quotations: Quotation[];
   invoices: Invoice[];
+  notes: Note[];
   payments: Payment[];
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | NoteCommand
+  | QuotationCommand
   | VoucherCommand
   | InventoryCommand
   | ReconciliationCommand
@@ -189,10 +202,20 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | { page: "notes"; id?: string; invoiceId?: string; create?: boolean }
+  | { page: "gst" }
+  | { page: "settings"; section?: "company" | "protection" | "providers" }
+  | {
+      page: "quotations";
+      id?: string;
+      create?: boolean;
+      suggestion?: { customer: string; item: Item };
+      partyId?: string;
+    }
   | { page: "banking" | "ageing" | "audit" | "import" }
   | { page: "vouchers" | "inventory"; id?: string; create?: boolean }
   | {
-      page: "home" | "contacts" | "ledger" | "reports" | "settings" | "template";
+      page: "home" | "contacts" | "ledger" | "reports" | "template";
     }
   | { page: "sales" | "purchases"; filter?: "Open" | "Overdue" }
   | { page: "payments"; month?: string }

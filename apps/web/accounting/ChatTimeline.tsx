@@ -13,6 +13,7 @@ import {
 import { parseChatMarkdown } from "@t3tools/shared/markdownPipeline";
 import type { Turn } from "./conversations";
 import type { Route } from "./books";
+import { useCopy } from "./Common";
 
 // Only render formatting. Model-supplied attributes, media, links and interactive
 // elements must never open files, fetch remote resources or trigger book actions.
@@ -77,22 +78,14 @@ const Message = memo(function Message({ text }: { text: string }) {
 });
 
 function CopyMessage({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
+  const { copy, done, dialog } = useCopy(text, "Copy message");
   return (
-    <button
-      aria-label={done ? "Copied" : "Copy message"}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        } catch {
-          window.prompt("Copy message", text);
-        }
-      }}
-    >
-      {done ? <Check size={14} /> : <Copy size={14} />}
-    </button>
+    <>
+      <button aria-label={done ? "Copied" : "Copy message"} onClick={copy}>
+        {done ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+      {dialog}
+    </>
   );
 }
 

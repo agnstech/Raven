@@ -6,6 +6,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeHttp from "node:http";
+import { LocalAccess, reportSnapshot } from "./access.ts";
+import { createProtectedBackup } from "./protectedBackup.ts";
 import { providerService } from "./providers.ts";
 import { Problem, type Ledger } from "./ledger.ts";
 
@@ -41,9 +43,15 @@ async function body(req: NodeHttp.IncomingMessage) {
   }
 }
 
-export function createApp(ledger: Ledger, root = dist, providers = providerService()) {
+export function createApp(
+  ledger: Ledger,
+  root = dist,
+  providers = providerService(),
+  access = new LocalAccess(),
+) {
   return NodeHttp.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     res.setHeader(
@@ -71,23 +79,116 @@ export function createApp(ledger: Ledger, root = dist, providers = providerServi
         throw new Problem("Forbidden origin.", 403);
       if (!req.url?.startsWith("/") || req.url.startsWith("//")) throw new Problem("Invalid URL.");
       const url = new URL(req.url, "http://" + host);
-      if (url.pathname === "/api/providers" || url.pathname === "/api/chat") {
+      if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
+        const header = req.headers["x-aara"] === "1";
+        if (req.method === "POST" && !header) throw new Problem("Missing application header.", 403);
+        const owner = access.allowed(req.headers.cookie);
+        if (url.pathname === "/api/access" && req.method === "GET") {
+          res.end(JSON.stringify({ enabled: access.enabled, locked: !owner }));
+          return;
+        }
+        if (url.pathname === "/api/access" && req.method === "POST") {
+          const input = (await body(req)) as {
+            action?: unknown;
+            password?: unknown;
+            next?: unknown;
+          } | null;
+          const action = input?.action;
+          if (action !== "unlock" && !owner) throw new Problem("Unlock Raven to continue.", 401);
+          let session = "";
+          if (action === "lock") access.lock();
+          else if (
+            action === "unlock" ||
+            action === "change" ||
+            action === "enable" ||
+            action === "disable"
+          )
+            session = await access.authenticate(action, input?.password, input?.next);
+          else throw new Problem("Unknown access action.");
+          res.setHeader(
+            "Set-Cookie",
+            "raven_session=" +
+              session +
+              "; Path=/api; HttpOnly; SameSite=Strict; Max-Age=" +
+              (session ? 43200 : 0),
+          );
+          res.end(JSON.stringify({ enabled: access.enabled, locked: access.enabled && !session }));
+          return;
+        }
+        const companyId = url.searchParams.get("companyId");
+        if (url.pathname === "/api/assistant" && req.method === "GET") {
+          if (!header || !companyId || !access.canRead(companyId, req.headers.authorization))
+            throw new Problem("Assistant access is unavailable for this company.", 403);
+          res.end(JSON.stringify(reportSnapshot(ledger.read(companyId))));
+          return;
+        }
+        if (!owner || req.headers.authorization !== undefined)
+          throw new Problem("Unlock Raven to continue.", 401);
+        if (url.pathname === "/api/connections" && header && companyId) {
+          if (ledger.read(companyId).company?.id !== companyId)
+            throw new Problem("Choose a company.");
+          if (req.method === "GET") {
+            res.end(
+              JSON.stringify({
+                enabled: access.enabled,
+                active: !!access.client(companyId),
+                command: process.execPath,
+                adapter: NodeURL.fileURLToPath(
+                  new URL("../assistant/adapter.mjs", import.meta.url),
+                ),
+              }),
+            );
+            return;
+          }
+          if (req.method === "POST") {
+            const data = (await body(req)) as { action?: unknown } | null;
+            if (data?.action !== "rotate" && data?.action !== "revoke")
+              throw new Problem("Unknown connection action.");
+            if (!access.allowed(req.headers.cookie))
+              throw new Problem("Unlock Raven to continue.", 401);
+            const key = access.rotate(companyId, data.action === "revoke");
+            res.end(JSON.stringify({ key }));
+            return;
+          }
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/protected-backup") {
+        const data = (await body(req)) as { passphrase?: unknown } | null;
+        const backup = await createProtectedBackup(ledger, data?.passphrase);
+        res.setHeader("Content-Type", "application/octet-stream");
+        res.setHeader("Content-Disposition", "attachment; filename=Raven-" + Date.now() + ".raven");
+        res.end(backup);
+        return;
+      }
+      if (
+        url.pathname === "/api/providers" ||
+        url.pathname === "/api/chat" ||
+        url.pathname === "/api/style"
+      ) {
         if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
         if (req.method === "GET" && url.pathname === "/api/providers") {
           res.end(JSON.stringify(await providers.list()));
           return;
         }
-        if (req.method === "POST" && url.pathname === "/api/chat") {
+        if (
+          req.method === "POST" &&
+          (url.pathname === "/api/chat" || url.pathname === "/api/style")
+        ) {
           const ctrl = new AbortController();
           res.once("close", () => ctrl.abort());
-          res.end(JSON.stringify(await providers.ask(await body(req), ctrl.signal)));
+          const input = await body(req);
+          const generate = url.pathname === "/api/style" ? providers.style : providers.ask;
+          res.end(JSON.stringify(await generate(input, ctrl.signal)));
           return;
         }
         throw new Problem("Method not allowed.", 405);
       }
       if (req.method === "POST" && url.pathname === "/api/command") {
         if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
-        res.end(JSON.stringify(ledger.execute(await body(req))));
+        const data = await body(req);
+        if (!access.allowed(req.headers.cookie))
+          throw new Problem("Unlock Raven to continue.", 401);
+        res.end(JSON.stringify(ledger.execute(data)));
         return;
       }
       if (req.method !== "GET") throw new Problem("Method not allowed.", 405);
@@ -125,7 +226,11 @@ export function createApp(ledger: Ledger, root = dist, providers = providerServi
       if (res.writableEnded || res.destroyed) return;
       const problem =
         error instanceof Problem ? error : new Problem("Could not complete the operation.", 500);
-      if (problem.status === 500) console.error(error);
+      if (problem.status === 500)
+        console.error(
+          "Raven request failed",
+          error instanceof Error ? error.name : "Unknown error",
+        );
       res.statusCode = problem.status;
       res.end(JSON.stringify({ error: problem.message }));
     }

@@ -11,18 +11,19 @@ import {
   Clock3,
   ChartNoAxesCombined,
   Check,
+  ChevronRight,
+  FilePenLine,
   UserRoundPlus,
-  Palette,
   ScrollText,
 } from "lucide-react";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
-import { outstanding, sumOpen } from "./Overview";
+import { invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
 import { Badge, Initial, status } from "./Common";
+import { ControlSelect } from "./ControlSelect";
 import "./dashboard.css";
 
 const months = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
 const fy = (day: string) => Number(day.slice(0, 4)) - (Number(day.slice(5, 7)) < 4 ? 1 : 0);
-const sum = (docs: Invoice[]) => docs.reduce((n, d) => n + d.total, 0);
 const short = (value: number) =>
   value === 0
     ? "₹0"
@@ -43,9 +44,8 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
   const rows = months.map((name, i) => {
     const month = year + (i >= 9 ? 1 : 0) + "-" + String(((i + 3) % 12) + 1).padStart(2, "0");
     const items = docs.filter((d) => d.date.startsWith(month));
-    const unpaid = sumOpen(items),
-      late = sumOpen(items.filter((d) => d.dueDate < now));
-    return { name, month, amount: sum(items), values: [sum(items) - unpaid, unpaid - late, late] };
+    const { net, paid, open, overdue } = invoiceSummary(items, now);
+    return { name, month, amount: net, values: [paid, open - overdue, overdue] };
   });
   const peak = Math.max(0, ...rows.map((r) => r.amount));
   const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
@@ -55,7 +55,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
     <section className="surface plot-card">
       <header>
         <div>
-          <h2>Monthly sales</h2>
+          <h2>Sales by invoice month · incl. GST</h2>
           <div className="legend">
             {["Collected", "Not yet overdue", "Overdue"].map((label, i) => (
               <span key={label}>
@@ -68,7 +68,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
         <label className="year">
           <CalendarDays size={14} />
           FY {year}–{String(year + 1).slice(-2)} <ChevronDown size={13} />
-          <select
+          <ControlSelect
             aria-label="Sales financial year"
             value={year}
             onChange={(e) => {
@@ -81,7 +81,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
                 FY {y}–{String(y + 1).slice(-2)}
               </option>
             ))}
-          </select>
+          </ControlSelect>
         </label>
       </header>
       <div className="plot">
@@ -94,7 +94,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
           <button
             key={r.month}
             className="month"
-            aria-label={r.name + " sales " + money(r.amount)}
+            aria-label={r.name + " net sales " + money(r.amount)}
             onFocus={() => focus(r.month)}
             onMouseEnter={() => focus(r.month)}
             onMouseLeave={() => focus("")}
@@ -118,7 +118,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
         {!peak && (
           <div className="plot-empty">
             <ChartNoAxesCombined size={20} />
-            No sales in this financial year
+            No net sales in this financial year
           </div>
         )}
         {point && !!peak && (
@@ -135,7 +135,87 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
     </section>
   );
 }
+function GettingStarted({ books, go, editParty }: ScreenProps) {
+  const count = books.parties.length;
+  const draft = books.invoices.findLast((doc) => doc.status === "draft");
+  const purchase = draft
+    ? draft.kind === "purchase"
+    : count > 0 && books.parties.every((party) => party.role === "supplier");
+  const noun = purchase ? "bill" : "invoice";
+  const steps = [
+    {
+      label: "Company created",
+      detail: books.company.name,
+      done: true,
+      icon: Check,
+      open: () => go({ page: "settings" }),
+    },
+    {
+      label: count ? `${count} contact${count === 1 ? "" : "s"} added` : "Add a contact",
+      detail: count ? "Manage contacts" : "Customer or supplier",
+      done: count > 0,
+      icon: count ? Check : UserRoundPlus,
+      open: () => (count ? go({ page: "contacts" }) : editParty()),
+    },
+    {
+      label: draft
+        ? `Continue draft ${noun}`
+        : purchase
+          ? "Add your first bill"
+          : "Create an invoice",
+      detail: draft ? draft.party.name : purchase ? "Record a purchase" : "Record your first sale",
+      done: false,
+      icon: FileText,
+      open: () =>
+        go(
+          draft
+            ? { page: "compose", kind: draft.kind, id: draft.id }
+            : { page: "compose", kind: purchase ? "purchase" : "sale" },
+        ),
+    },
+  ];
+  const quotes = books.quotations.length;
+  return (
+    <section className="surface company-checklist">
+      <header>
+        <h2>Get started</h2>
+        <small>
+          {steps.filter((step) => step.done).length} of {steps.length} done
+        </small>
+      </header>
+      <ol>
+        {steps.map(({ label, detail, done, icon: Icon, open }) => (
+          <li key={label}>
+            <button className="setup-action" onClick={open} data-complete={done}>
+              <span className="setup-icon">
+                <Icon size={15} />
+              </span>
+              <span>
+                {label}
+                <small dir="auto">{detail}</small>
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          </li>
+        ))}
+      </ol>
+      <footer>
+        <button
+          className="setup-action"
+          onClick={() => go(quotes ? { page: "quotations" } : { page: "quotations", create: true })}
+        >
+          <FilePenLine size={15} />
+          {quotes ? "View quotations" : "Create a quotation"}
+          <ArrowUpRight size={14} />
+        </button>
+      </footer>
+    </section>
+  );
+}
+
 function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
+  if (!p.books.vouchers.length && p.books.invoices.every((doc) => doc.status === "draft"))
+    return <GettingStarted {...p} />;
   const map = new Map<string, number>();
   for (const d of docs)
     if (outstanding(d)) map.set(d.partyId, (map.get(d.partyId) ?? 0) + outstanding(d));
@@ -146,29 +226,6 @@ function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
   const next = docs
     .filter((d) => outstanding(d))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
-  if (!p.books.invoices.length && !p.books.vouchers.length && !p.books.stockItems.length)
-    return (
-      <section className="surface balances">
-        <h2>Get started</h2>
-        <p>Add your first records to see balances here.</p>
-        <div className="setup-row">
-          <button onClick={() => p.editParty()}>
-            {p.books.parties.length ? <Check /> : <UserRoundPlus />}Add a contact
-            <ArrowUpRight />
-          </button>
-          <button onClick={() => p.go({ page: "template" })}>
-            <Palette />
-            Design your invoice
-            <ArrowUpRight />
-          </button>
-          <button onClick={() => p.go({ page: "compose", kind: "sale" })}>
-            <FileText />
-            Create an invoice
-            <ArrowUpRight />
-          </button>
-        </div>
-      </section>
-    );
   return (
     <section className="surface balances">
       <header>
@@ -218,18 +275,17 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
   const [filter, choose] = useState("All"),
     [all, show] = useState(false);
   const order = new Map(p.books.audit.map((e) => [e.target, e.revision]));
-  const rows = [...p.books.invoices, ...p.books.vouchers]
+  const invoices = new Map(p.books.invoices.map((d) => [d.id, d]));
+  const rows = [...p.books.invoices, ...p.books.vouchers, ...p.books.notes]
     .reverse()
-    .filter((d) =>
-      "lines" in d
-        ? !month && (filter === "All" || filter === "Vouchers")
-        : month
-          ? d.kind === "sale" && d.status === "issued" && d.date.startsWith(month)
-          : filter === "All" ||
-            (filter === "Sales" && d.kind === "sale") ||
-            (filter === "Purchases" && d.kind === "purchase") ||
-            (filter === "Overdue" && status(d) === "Overdue"),
-    )
+    .filter((d) => {
+      if (month) return d.kind === "sale" && d.status === "issued" && d.date.startsWith(month);
+      if (filter === "All") return true;
+      if (filter === "Sales") return d.kind === "sale" || d.kind === "credit";
+      if (filter === "Purchases") return d.kind === "purchase" || d.kind === "debit";
+      if (filter === "Vouchers") return "memo" in d;
+      return "status" in d && status(d) === "Overdue";
+    })
     .sort(
       (a, b) => b.date.localeCompare(a.date) || (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0),
     );
@@ -246,7 +302,9 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
                 })
               : "Recent transactions"}
           </h2>
-          <p>{month ? "Issued invoices in this month" : "Invoices, bills and vouchers"}</p>
+          <p>
+            {month ? "Issued invoices after credit notes" : "Invoices, bills, notes and vouchers"}
+          </p>
         </div>
         <div className="filters">
           {month ? (
@@ -273,14 +331,36 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
         </div>
       </header>
       <div className="tx-row tx-head">
-        {["Document", "Contact or memo", "Amount", "Type", "Due date", "Status", "Date"].map(
-          (k) => (
-            <span key={k}>{k}</span>
-          ),
-        )}
+        {[
+          "Document",
+          "Contact or memo",
+          month ? "Net amount" : "Amount",
+          "Type",
+          "Due date",
+          "Status",
+          "Date",
+        ].map((k) => (
+          <span key={k}>{k}</span>
+        ))}
       </div>
       {rows.slice(0, all ? undefined : 7).map((d) =>
-        "lines" in d ? (
+        "invoiceId" in d ? (
+          <button key={d.id} className="tx-row" onClick={() => p.go({ page: "notes", id: d.id })}>
+            <span>{d.number}</span>
+            <span>
+              <b>{invoices.get(d.invoiceId)?.party.name}</b>
+            </span>
+            <span className={d.reversed ? "line-through" : undefined}>{money(-d.total)}</span>
+            <span>{d.kind === "credit" ? "Credit note" : "Debit note"}</span>
+            <span>—</span>
+            <span>
+              <span className={d.reversed ? "text-muted-foreground" : "text-gain"}>
+                {d.reversed ? "Reversed" : "Posted"}
+              </span>
+            </span>
+            <span>{displayDate(d.date)}</span>
+          </button>
+        ) : "lines" in d ? (
           <button
             key={d.id}
             className="tx-row"
@@ -313,7 +393,7 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
               <Initial name={d.party.name} />
               <b>{d.party.name}</b>
             </span>
-            <span>{money(d.total)}</span>
+            <span>{money(month ? netTotal(d) : d.total)}</span>
             <span>
               {d.kind === "sale" ? <FileText size={13} /> : <ReceiptText size={13} />}
               {d.kind === "sale" ? "Sale" : "Purchase"}
@@ -342,20 +422,23 @@ export function Overview(p: ScreenProps) {
   const posted = books.invoices.filter((d) => d.status === "issued"),
     sales = posted.filter((d) => d.kind === "sale"),
     bills = posted.filter((d) => d.kind === "purchase");
+  const now = today();
+  const sold = invoiceSummary(sales, now);
+  const purchased = invoiceSummary(bills, now);
   const cards = [
     {
-      name: "Total sales",
+      name: "Sales incl. GST",
       icon: FileText,
       docs: sales,
-      amount: sum(sales),
+      summary: sold,
       color: "#ef5926",
       page: "sales" as const,
     },
     {
-      name: "Total purchases",
+      name: "Purchases incl. GST",
       icon: ReceiptText,
       docs: bills,
-      amount: sum(bills),
+      summary: purchased,
       color: "#6599ff",
       page: "purchases" as const,
     },
@@ -363,7 +446,7 @@ export function Overview(p: ScreenProps) {
       name: "To collect",
       icon: ArrowDownLeft,
       docs: sales,
-      amount: sumOpen(sales),
+      summary: sold,
       color: "#3ed594",
       page: "sales" as const,
     },
@@ -371,7 +454,7 @@ export function Overview(p: ScreenProps) {
       name: "To pay",
       icon: Wallet,
       docs: bills,
-      amount: sumOpen(bills),
+      summary: purchased,
       color: "#f2c658",
       page: "purchases" as const,
     },
@@ -381,7 +464,7 @@ export function Overview(p: ScreenProps) {
       <div className="dash-header">
         <div>
           <h1>Overview</h1>
-          <p>All-time balances in INR · {displayDate(today())}</p>
+          <p>All-time balances in INR, net of returns · {displayDate(now)}</p>
         </div>
         <div>
           <button onClick={() => go({ page: "compose", kind: "purchase" })}>
@@ -395,13 +478,10 @@ export function Overview(p: ScreenProps) {
         </div>
       </div>
       <div className="metrics">
-        {cards.map(({ name, icon: Icon, amount, docs, color, page }, i) => {
-          const open = sumOpen(docs),
-            total = sum(docs),
-            late = sumOpen(docs.filter((d) => d.dueDate < today()));
-          const percent = Math.round(
-            100 * (i < 2 ? (total - open) / (total || 1) : late / (open || 1)),
-          );
+        {cards.map(({ name, icon: Icon, summary, docs, color, page }, i) => {
+          const { net, paid, open, overdue: late } = summary;
+          const amount = i < 2 ? net : open;
+          const percent = Math.round((100 * (i < 2 ? paid : late)) / (amount || 1));
           return (
             <button
               key={name}
@@ -418,7 +498,7 @@ export function Overview(p: ScreenProps) {
                 <i style={{ width: percent + "%", background: color }} />
               </div>
               <small>
-                {(i < 2 ? total : open) ? (
+                {amount ? (
                   <>
                     <b style={{ color: i < 2 ? "#59d79a" : late ? "#ff9466" : "#59d79a" }}>
                       {percent}%
@@ -426,7 +506,11 @@ export function Overview(p: ScreenProps) {
                     {i === 0 ? "collected" : i === 1 ? "paid" : "overdue"}
                   </>
                 ) : i < 2 ? (
-                  "No issued documents"
+                  docs.length ? (
+                    "Fully adjusted by notes"
+                  ) : (
+                    "No issued documents"
+                  )
                 ) : (
                   "Nothing outstanding"
                 )}
