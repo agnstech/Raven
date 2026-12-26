@@ -12,6 +12,72 @@ import { Ledger } from "./ledger.ts";
 const minute = 60_000;
 const passphrase = NodeCrypto.randomUUID();
 
+NodeTest.test("only a signed-in owner can list sessions and end another sign-in", async (t) => {
+  const start = 1_800_000_000_000;
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const access = new LocalAccess();
+  t.after(() => access.close());
+  NodeAssert.throws(() => access.sessionsFor(undefined), { status: 401 });
+  NodeAssert.throws(() => access.revokeSession(undefined, "unknown"), { status: 401 });
+
+  const prefix = "raven_session=";
+  const owner = prefix + (await access.authenticate("enable", undefined, passphrase));
+  now += minute;
+  access.updateIdle(owner, "activity", undefined);
+  const [current] = access.sessionsFor(owner);
+  NodeAssert.ok(current);
+  NodeAssert.deepEqual(current, {
+    id: current.id,
+    current: true,
+    created: start,
+    lastActivity: now,
+    expires: start + 12 * 60 * minute,
+  });
+  access.updateIdle(owner, "idle", 5);
+  const other = prefix + (await access.authenticate("unlock", passphrase, undefined));
+  now += minute;
+  const third = prefix + (await access.authenticate("unlock", passphrase, undefined));
+  const [target] = access.sessionsFor(other);
+  NodeAssert.ok(target?.current);
+  const listed = access.sessionsFor(owner);
+  NodeAssert.equal(listed.length, 3);
+  NodeAssert.equal(listed.find((s) => s.id === target.id)?.current, false);
+  for (const session of listed) {
+    NodeAssert.equal(access.allowed(prefix + session.id), false);
+  }
+  for (const cookie of [owner, other, third]) {
+    NodeAssert.equal(JSON.stringify(listed).includes(cookie.slice(prefix.length)), false);
+  }
+  NodeAssert.throws(() => access.sessionsFor(prefix + target.id), { status: 401 });
+  NodeAssert.throws(() => access.revokeSession(undefined, target.id), { status: 401 });
+  NodeAssert.throws(() => access.revokeSession(owner, current.id), { status: 400 });
+  NodeAssert.throws(() => access.revokeSession(owner, [target.id]), { status: 400 });
+  NodeAssert.throws(() => access.revokeSession(owner, other.slice(prefix.length)), { status: 404 });
+
+  now += minute;
+  access.updateIdle(owner, "activity", undefined);
+  const removing = access.authenticate("disable", passphrase, undefined, other);
+  now += minute;
+  const remaining = access.revokeSession(owner, target.id);
+  await NodeAssert.rejects(removing, { status: 401 });
+  NodeAssert.equal(access.allowed(other), false);
+  NodeAssert.throws(() => access.revokeSession(other, current.id), { status: 401 });
+  NodeAssert.deepEqual(remaining, access.sessionsFor(owner));
+  NodeAssert.equal(remaining.length, 2);
+  NodeAssert.equal(access.allowed(third), true);
+  NodeAssert.equal(access.status(owner).remainingMs, 4 * minute);
+
+  now += 3 * minute;
+  NodeAssert.deepEqual(access.sessionsFor(owner), [
+    { ...current, lastActivity: start + 3 * minute, expires: start + 8 * minute },
+  ]);
+  NodeAssert.throws(() => access.revokeSession(third, current.id), { status: 401 });
+  NodeAssert.throws(() => access.revokeSession(owner, target.id), { status: 404 });
+  now += minute;
+  NodeAssert.throws(() => access.sessionsFor(owner), { status: 401 });
+});
+
 NodeTest.test(
   "only activity extends the idle deadline, and it cannot revive an expired session",
   async (t) => {
@@ -44,6 +110,34 @@ NodeTest.test(
     NodeAssert.equal(settings.status, 200);
     NodeAssert.equal(settings.headers.get("set-cookie"), null);
     const authorization = "Bearer " + access.rotate("company", false);
+    const sessionsUrl = new URL("sessions", url);
+    const other = "raven_session=" + (await access.authenticate("unlock", passphrase, undefined));
+    const headers = { "X-Aara": "1", "Content-Type": "application/json", cookie };
+    NodeAssert.equal((await fetch(sessionsUrl, { headers: { cookie } })).status, 403);
+    NodeAssert.equal(
+      (await fetch(sessionsUrl, { headers: { ...headers, authorization } })).status,
+      401,
+    );
+    const list = await fetch(sessionsUrl, { headers });
+    NodeAssert.equal(list.status, 200);
+    const [current, target] = await list.json();
+    NodeAssert.equal(current.current, true);
+    NodeAssert.equal(target.current, false);
+    const revoke = (id: string, session = cookie) =>
+      fetch(sessionsUrl, {
+        method: "POST",
+        headers: { ...headers, cookie: session },
+        body: JSON.stringify({ id }),
+      });
+    NodeAssert.equal((await revoke(current.id)).status, 400);
+    NodeAssert.equal((await revoke(target.id, "")).status, 401);
+    const revoked = await revoke(target.id);
+    NodeAssert.equal(revoked.status, 200);
+    NodeAssert.equal(revoked.headers.get("set-cookie"), null);
+    NodeAssert.deepEqual(await revoked.json(), [current]);
+    NodeAssert.equal((await send("activity", undefined, other)).status, 401);
+    NodeAssert.equal((await revoke(current.id, other)).status, 401);
+    NodeAssert.equal(access.canRead("company", authorization), true);
     now += 4 * minute;
     NodeAssert.equal((await (await send()).json()).remainingMs, minute);
     const touch = await send("activity");

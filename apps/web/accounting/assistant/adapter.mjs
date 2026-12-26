@@ -187,16 +187,26 @@ function stockRows(books, { itemId, lowOnly }) {
   return rows;
 }
 
-function voucherRow(v) {
+function allowedVoucherAccounts({ customAccountIds = [] }) {
+  check(Array.isArray(customAccountIds));
+  const allowed = new Set(voucherAccounts);
+  for (const account of customAccountIds) {
+    check(!allowed.has(id(account)));
+    allowed.add(account);
+  }
+  return allowed;
+}
+
+function voucherRow(v, allowed) {
   check(
     voucherKinds.includes(v.kind) && (v.reversed === undefined || typeof v.reversed === "boolean"),
   );
-  check(Array.isArray(v.lines) && v.lines.length >= 2 && v.lines.length <= voucherAccounts.length);
+  check(Array.isArray(v.lines) && v.lines.length >= 2 && v.lines.length <= allowed.size);
   let debits = 0,
     credits = 0;
   const accounts = new Set();
   const lines = v.lines.map(({ account, debit, credit }) => {
-    check(voucherAccounts.includes(account) && !accounts.has(account));
+    check(allowed.has(account) && !accounts.has(account));
     accounts.add(account);
     debits = amount(debits + amount(debit));
     credits = amount(credits + amount(credit));
@@ -225,6 +235,7 @@ function dayBook(books, { from, to }, paged) {
       Array.isArray(books.vouchers),
   );
   const parties = new Set(books.parties.map((party) => id(party.id)));
+  const allowed = allowedVoucherAccounts(books);
   const invoices = new Map();
   for (const invoice of books.invoices) {
     issued(invoice, books.company.id);
@@ -247,7 +258,7 @@ function dayBook(books, { from, to }, paged) {
         vouchers.get(voucherId) === line.date &&
           invoiceId === "" &&
           line.partyId === "" &&
-          voucherAccounts.includes(account),
+          allowed.has(account),
       );
     } else {
       const invoice = invoices.get(invoiceId);
@@ -324,8 +335,9 @@ function report(companyId, books, name, args) {
   const rows = [];
   if (name === "aara_vouchers") {
     check(Array.isArray(books.vouchers));
+    const allowed = allowedVoucherAccounts(books);
     for (const voucher of books.vouchers) {
-      const row = voucherRow(voucher);
+      const row = voucherRow(voucher, allowed);
       if ((!kind || kind === row.kind) && (!status || status === row.status)) rows.push(row);
     }
     rows.sort((a, b) => b.date.localeCompare(a.date) || a.voucherId.localeCompare(b.voucherId));

@@ -14,6 +14,7 @@ import {
   Check,
   Pencil,
   ReceiptText,
+  ScrollText,
   Wallet,
   Clock3,
   ChartNoAxesCombined,
@@ -29,11 +30,13 @@ import { Button } from "~/components/ui/button";
 import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
 import { Modal, useConfirmation } from "./Common";
 import { parseInvoice, suggestInvoice, validateDraft } from "./draft";
+import { expenseExample, expenseReply, isExpenseCommand } from "./expenseDraft";
+import { prepareExpense } from "./voucherDraftStore";
 import type { Selection, ChatRequest } from "./chat";
 import { ravenInstruction } from "./ravenGuide";
 import { ChatGuide } from "./GuideDialog";
 import { questions, draftReply, type Reply } from "./answers";
-import { type ScreenProps, type Route } from "./books";
+import { today, type ScreenProps, type Route } from "./books";
 import { contextFor, promptFor, scopes, type Conversations, type Scope } from "./conversations";
 import { ComposerSurface, composerMainSurfaceClassName } from "~/components/chat/ComposerSurface";
 import { ComposerControl } from "~/components/chat/ComposerControl";
@@ -154,6 +157,8 @@ function Chat({
   const { provider, model, choice } = resolveModel(all, temporary ?? saved);
   const notice = warning || (failed ? "Couldn’t refresh providers. Retry in AI settings." : "");
   const [text, set] = useState(chats.draft);
+  const expense = isExpenseCommand(text);
+  const composerWarning = chats.warning || (expense ? "" : notice);
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
   const [draft, mode] = useState(chats.invoiceMode);
@@ -269,7 +274,7 @@ function Chat({
     };
   }, [input, menu]);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || expense) return;
     function hotkey(e: KeyboardEvent) {
       if (
         document.querySelector("dialog[open]") ||
@@ -286,23 +291,69 @@ function Chat({
     }
     document.addEventListener("keydown", hotkey);
     return () => document.removeEventListener("keydown", hotkey);
-  }, [visible, working]);
+  }, [visible, working, expense]);
   function startDraft() {
     setPick(undefined);
     mode(true);
     input.current?.focus();
     show(undefined);
   }
+  function startExpense() {
+    show(undefined);
+    mode(false);
+    setScope("none");
+    report("");
+    if (!expense) set("/expense " + text);
+    input.current?.focus();
+  }
+  function review(route: Route) {
+    if (route.page === "vouchers" && route.expense) {
+      if (p.busy) {
+        report("Finish saving before opening this expense.");
+        return;
+      }
+      const result = prepareExpense(p.books.company.id, route.expense);
+      if (result === "invalid") {
+        report("This expense suggestion is incomplete. Prepare it again in Chat.");
+        return;
+      }
+      if (result === "unfinished") {
+        request({
+          title: "You have an unfinished voucher",
+          description:
+            "Your existing voucher is unchanged. Finish or discard it in Vouchers before reviewing this suggestion.",
+          action: "Open unfinished voucher",
+          onConfirm: () => {
+            follow({ page: "vouchers", create: true });
+            if (matchMedia("(max-width: 1020px)").matches) close();
+          },
+        });
+        return;
+      }
+      // Reopening the same suggestion still needs to open the editor after a discard.
+      route = { ...route };
+    }
+    if (route.page === "vouchers" && matchMedia("(max-width: 1020px)").matches) close();
+    follow(route);
+  }
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
     if (outdated) return;
     if (!q || controller.current || (approved && (!confirming || reviewChanged))) return;
-    if (!pick && !file && activeScope === "none" && !approved) {
+    const localExpense = isExpenseCommand(q);
+    if (localExpense && (pick || file || activeScope !== "none")) {
+      report("Remove attachments and records to prepare this expense on this PC.");
+      return;
+    }
+    if (localExpense || (!pick && !file && activeScope === "none" && !approved)) {
       try {
         const normalized = q.replace(/^(?:create (?:a )?)?(?:quote|quotation)\s+/i, "Invoice ");
-        const local = parseInvoice(normalized);
-        if (local) {
-          if (!turns.length) chats.change((t) => ({ ...t, choice }));
+        const local = localExpense ? undefined : parseInvoice(normalized);
+        const answer = localExpense
+          ? expenseReply(q, today(), p.books.vouchers)
+          : local && draftReply(p, local, false, normalized !== q);
+        if (answer) {
+          if (!localExpense && !turns.length) chats.change((t) => ({ ...t, choice }));
           chats.append({
             // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local message identity.
             id: crypto.randomUUID(),
@@ -312,17 +363,26 @@ function Chat({
             scope: "none",
             provider: "offline",
             via: "On this PC",
-            invoiceMode: true,
-            answer: draftReply(p, local, false, normalized !== q),
+            ...(localExpense ? {} : { invoiceMode: true }),
+            answer,
           });
           set("");
+          if (localExpense) mode(false);
+          report("");
           show(undefined);
           return;
         }
       } catch (e) {
-        report(e instanceof Error ? e.message : "Check the invoice details.");
+        report(
+          e instanceof Error
+            ? e.message
+            : localExpense
+              ? "Check the expense details."
+              : "Check the invoice details.",
+        );
         return;
       }
+      if (localExpense) return;
     }
     if (loading) return;
     if (!provider || !model) {
@@ -536,6 +596,9 @@ function Chat({
             <button onClick={startDraft}>
               <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
             </button>
+            <button onClick={startExpense}>
+              <ScrollText /> Draft an expense <ArrowUpRight />
+            </button>
             <button onClick={() => follow({ page: "quotations", create: true })}>
               <FileCheck2 /> Create a quotation <ArrowUpRight />
             </button>
@@ -558,7 +621,8 @@ function Chat({
         </div>
       )}
       <ChatTimeline
-        {...{ turns, waiting, visible, follow }}
+        {...{ turns, waiting, visible }}
+        follow={review}
         revision={p.books.revision}
         edit={(t) => {
           const replace = () => {
@@ -589,7 +653,7 @@ function Chat({
         }}
       />
       <div className="aa-foot" data-chat-composer-stack="">
-        {(notice || chats.warning) && <p role="status">{notice || chats.warning}</p>}
+        {composerWarning && <p role="status">{composerWarning}</p>}
         {activeScope !== "none" && (
           <button
             className="chat-attached"
@@ -642,6 +706,11 @@ function Chat({
                       <button onClick={startDraft}>
                         <FilePlus2 size={16} />
                         <span>Draft a sales invoice</span>
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <button onClick={startExpense}>
+                        <ScrollText size={16} />
+                        <span>Draft an expense</span>
                         <ArrowUpRight size={14} />
                       </button>
                     </div>
@@ -716,7 +785,7 @@ function Chat({
                     Books changed. Remove this selection or pick the figure again before sending.
                   </p>
                 )}
-                {!draft && file && (
+                {(!draft || expense) && file && (
                   <button
                     className="aa-file"
                     disabled={working}
@@ -729,6 +798,9 @@ function Chat({
                   </button>
                 )}
                 {fileError && <p role="status">{fileError}</p>}
+                {text.trim().toLowerCase() === "/expense" && !fileError && (
+                  <p className="aa-expense-hint">Try “/expense {expenseExample}”</p>
+                )}
                 <input
                   type="file"
                   hidden
@@ -743,9 +815,13 @@ function Chat({
                 <textarea
                   ref={input}
                   disabled={working}
-                  aria-label="Ask about your books"
+                  aria-label={expense ? "Describe the expense" : "Ask about your books"}
                   placeholder={
-                    draft ? "Invoice Acme for 2 × Chairs at 900 + 18% GST" : "Ask about your books…"
+                    expense
+                      ? expenseExample
+                      : draft
+                        ? "Invoice Acme for 2 × Chairs at 900 + 18% GST"
+                        : "Ask about your books…"
                   }
                   rows={2}
                   maxLength={3000}
@@ -766,14 +842,14 @@ function Chat({
                   <ComposerControl
                     title="Attach a file or choose records"
                     className="rt-plus"
-                    disabled={working}
+                    disabled={working || expense}
                     aria-expanded={menu === "add"}
                     aria-label="Add to chat"
                     onClick={() => show(menu === "add" ? undefined : "add")}
                   >
                     <Plus size={18} />
                   </ComposerControl>
-                  {visible && !draft && !working && !confirming && (
+                  {visible && !draft && !working && !confirming && !expense && (
                     <PickContext
                       key={p.route.page}
                       page={p.route.page}
@@ -787,7 +863,16 @@ function Chat({
                       }}
                     />
                   )}
-                  <div className="rt-actions" data-chat-composer-footer-controls="true">
+                  {expense && (
+                    <span className="aa-expense-local" role="status">
+                      <ScrollText size={15} /> Expense · On this PC
+                    </span>
+                  )}
+                  <div
+                    className="rt-actions"
+                    hidden={expense}
+                    data-chat-composer-footer-controls="true"
+                  >
                     <ActionMenu
                       onOpenChange={(open) => {
                         if (open) show(undefined);
@@ -845,9 +930,9 @@ function Chat({
                     <button
                       type="button"
                       className="aa-send"
-                      disabled={!text.trim() || loading || !!outdated}
+                      disabled={!text.trim() || (!expense && loading) || !!outdated}
                       onClick={() => void ask(text)}
-                      aria-label="Ask question"
+                      aria-label={expense ? "Prepare expense" : "Ask question"}
                     >
                       <ArrowUp size={17} />
                     </button>

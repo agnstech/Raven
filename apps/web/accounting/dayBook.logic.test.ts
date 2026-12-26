@@ -40,7 +40,7 @@ const books = {
 function event(
   groupId: string,
   memo: string,
-  amounts: Partial<Record<Posting["account"], number>>,
+  amounts: Record<Posting["account"], number>,
   fields: Partial<Posting> = {},
 ): Posting[] {
   return Object.entries(amounts).map(([account, value]) => ({
@@ -48,7 +48,7 @@ function event(
     groupId,
     date,
     memo,
-    account: account as Posting["account"],
+    account,
     invoiceId: invoice.id,
     partyId: invoice.partyId,
     debit: Math.max(value, 0),

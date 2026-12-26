@@ -2,12 +2,14 @@
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import type { Books } from "../books.ts";
+import type { Changes } from "../changes.ts";
 import type { VoucherResult } from "../voucherResult.ts";
 
 export interface Workspace {
   read(companyId: string | null): Books;
+  readJson(companyId: string | null): Iterable<string>;
   revision(companyId: string): number | undefined;
-  execute(command: unknown, compact: boolean): Books | VoucherResult;
+  execute(command: unknown, compact: boolean | "changes-v1"): Books | VoucherResult | Changes;
   backup(path: string): Promise<void>;
   protectedBackup(passphrase: unknown): Promise<Buffer>;
 }

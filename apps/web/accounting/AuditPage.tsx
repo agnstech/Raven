@@ -38,6 +38,8 @@ const actions = new Map([
   ["allocatePayment", "Payment allocated"],
   ["reversePayment", "Payment reversed"],
   ["postVoucher", "Voucher posted"],
+  ["createAccount", "Ledger created"],
+  ["setAccountArchived", "Ledger status changed"],
   ["reverseVoucher", "Voucher reversed"],
   ["saveStockItem", "Stock item saved"],
   ["reconcileBank", "Bank entry reconciled"],
@@ -107,6 +109,12 @@ function recordLinks(books: ScreenProps["books"]) {
       case "postVoucher":
       case "reverseVoucher":
         return { route: { page: "vouchers", id }, label: vouchers.get(id) || "Voucher" };
+      case "createAccount":
+      case "setAccountArchived":
+        return {
+          route: { page: "ledger", chart: true },
+          label: books.customAccounts?.find((x) => x.id === id)?.name ?? "Chart of accounts",
+        };
       case "saveStockItem":
         return { route: { page: "inventory", id }, label: stock.get(id) || "Stock item" };
       case "reconcileBank":

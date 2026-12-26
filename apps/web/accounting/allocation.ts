@@ -49,7 +49,11 @@ export function allocationPlan(
     });
 }
 
-export function validateAllocation(books: Books, command: AllocationCommand, today: string) {
+export function validateAllocation(
+  books: Pick<Books, "company" | "parties" | "invoices">,
+  command: AllocationCommand,
+  today: string,
+) {
   const { company } = books;
   const { partyId, kind, date, method, reference, amount, allocations } = command;
   if (!company || !books.parties.some((party) => party.id === partyId))

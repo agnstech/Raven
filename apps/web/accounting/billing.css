@@ -146,6 +146,22 @@
 .bl-section h2 {
   margin-bottom: 16px;
 }
+.bl-line-help {
+  margin: -8px 0 16px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bl-paste {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.bl-paste [role="alert"] {
+  color: var(--color-destructive);
+}
 .bl-line {
   display: grid;
   grid-template-columns: minmax(140px, 2.7fr) 1fr 0.7fr 0.7fr 1.1fr 0.85fr 1.3fr 32px;

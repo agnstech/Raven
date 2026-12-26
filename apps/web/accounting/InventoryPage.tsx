@@ -6,6 +6,7 @@ import { Input } from "~/components/ui/input";
 import { displayDate, today, type ScreenProps } from "./books.ts";
 import { formatPaise as money } from "./financialStatements.ts";
 import { valuationCsv, valuationReport, valueStock } from "./costing.ts";
+import { inventoryReconciliation } from "./inventoryReconciliation.ts";
 import { Modal, labelClass } from "./Common.tsx";
 import { decimal, rateText, stockBalances, usesStockItem, type StockItem } from "./inventory.ts";
 import "./accounts.css";
@@ -350,6 +351,233 @@ function Valuation({
   );
 }
 
+function estimate(value: bigint | null) {
+  return value === null ? <span className="inv-unavailable">Unavailable</span> : money(value);
+}
+
+function Reconciliation({
+  p,
+  balances,
+  from,
+  to,
+  setFrom,
+  setTo,
+}: {
+  p: ScreenProps;
+  balances: ReturnType<typeof stockBalances>;
+  from: string;
+  to: string;
+  setFrom: (value: string) => void;
+  setTo: (value: string) => void;
+}) {
+  const [fromValid, setFromValid] = useState(true);
+  const [toValid, setToValid] = useState(true);
+  const valid = fromValid && toValid && !!to && from <= to;
+  const report = useMemo(
+    () => (valid ? inventoryReconciliation(p.books, { from, to }, balances) : null),
+    [valid, p.books, from, to, balances],
+  );
+  return (
+    <>
+      <div className="ac-row">
+        <h2>Inventory to profit &amp; loss</h2>
+        <div className="ac-tools">
+          <label>
+            From
+            <DateField
+              value={from}
+              onValidityChange={setFromValid}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </label>
+          <label>
+            To
+            <DateField
+              required
+              value={to}
+              onValidityChange={setToValid}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+      {!report ? (
+        <p role="alert">Enter a valid period. Leave From blank to include all earlier records.</p>
+      ) : (
+        <>
+          <small>
+            Management estimate only · All items ·{" "}
+            {from ? displayDate(from) : "From opening balances"} through {displayDate(to)}. Values
+            exclude GST and include active returns. No ledger entries or financial reports change.
+          </small>
+          <div className="inv-checks">
+            <section className="ac-summary">
+              <h2>Stock at moving average cost</h2>
+              <dl>
+                <div>
+                  <dt>Opening inventory</dt>
+                  <dd>{estimate(report.opening)}</dd>
+                </div>
+                <div>
+                  <dt>Plus net stock purchases</dt>
+                  <dd>{money(report.purchases)}</dd>
+                </div>
+                <div>
+                  <dt>Less cost of sales</dt>
+                  <dd>{estimate(report.costOfSales)}</dd>
+                </div>
+                <div>
+                  <dt>Less closing inventory</dt>
+                  <dd>{estimate(report.closing)}</dd>
+                </div>
+                <div>
+                  <dt>Stock difference</dt>
+                  <dd>{estimate(report.difference)}</dd>
+                </div>
+              </dl>
+            </section>
+            <section className="ac-summary">
+              <h2>Purchases in profit &amp; loss</h2>
+              <dl>
+                <div>
+                  <dt>Posted purchases</dt>
+                  <dd>{money(report.posted)}</dd>
+                </div>
+                <div>
+                  <dt>Less unlinked bill lines</dt>
+                  <dd>{money(report.unlinked)}</dd>
+                </div>
+                <div>
+                  <dt>Less net stock purchases</dt>
+                  <dd>{money(report.purchases)}</dd>
+                </div>
+                <div>
+                  <dt>Unexplained difference</dt>
+                  <dd>{money(report.purchaseDifference)}</dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+          <section className="ac-summary">
+            <h2>Effect of replacing stock purchases with cost of sales</h2>
+            <dl>
+              <div>
+                <dt>Posted profit / loss</dt>
+                <dd>{money(report.profit)}</dd>
+              </div>
+              <div>
+                <dt>Stock adjustment</dt>
+                <dd>{estimate(report.adjustment)}</dd>
+              </div>
+              <div>
+                <dt>Estimated profit / loss</dt>
+                <dd>{estimate(report.estimatedProfit)}</dd>
+              </div>
+            </dl>
+          </section>
+          {report.adjustment === null && (
+            <p role="alert">
+              Review flagged items ({report.issues}) and purchase mismatches ({report.mismatches})
+              below. Missing costs, negative stock or differences prevent a reliable estimate.
+            </p>
+          )}
+          {report.details.length > 0 && (
+            <details className="inv-bills" open={report.mismatches > 0}>
+              <summary>
+                Unlinked lines and purchase differences by bill ({report.details.length})
+              </summary>
+              <div className="ac-grid" tabIndex={0}>
+                <table aria-label="Purchase reconciliation by bill">
+                  <thead>
+                    <tr>
+                      <th>Purchase bill</th>
+                      <th className="ac-num">Posted</th>
+                      <th className="ac-num">Stock</th>
+                      <th className="ac-num">Unlinked</th>
+                      <th className="ac-num">Difference</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.details.map((bill) => (
+                      <tr key={bill.id}>
+                        <td>
+                          {bill.invoice ? (
+                            <button
+                              className="ac-link"
+                              onClick={() => p.go({ page: "invoice", id: bill.id })}
+                            >
+                              {bill.invoice.number}
+                            </button>
+                          ) : (
+                            "No issued bill"
+                          )}
+                        </td>
+                        <td className="ac-num">{money(bill.posted)}</td>
+                        <td className="ac-num">{money(bill.linked)}</td>
+                        <td className="ac-num">{money(bill.unlinked)}</td>
+                        <td className={"ac-num" + (bill.difference ? " text-loss" : "")}>
+                          {money(bill.difference)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+          {report.rows.length === 0 ? (
+            <small>No stock items yet. Unlinked purchases remain in posted costs.</small>
+          ) : (
+            <>
+              <div className="ac-row">
+                <h2>Stock by item</h2>
+                <small>Open an item for its history through {displayDate(to)}.</small>
+              </div>
+              <div className="ac-grid inv-valuation" tabIndex={0}>
+                <table aria-label="Inventory reconciliation by item">
+                  <thead>
+                    <tr>
+                      <th>Item / SKU</th>
+                      <th className="ac-num">Opening</th>
+                      <th className="ac-num">Net purchases</th>
+                      <th className="ac-num">Cost of sales</th>
+                      <th className="ac-num">Closing</th>
+                      <th className="ac-num">Difference</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => (
+                      <tr key={row.item.id}>
+                        <td>
+                          <button
+                            className="ac-person"
+                            onClick={() => p.go({ page: "inventory", id: row.item.id })}
+                          >
+                            <div>
+                              {row.item.name}
+                              <small>{row.item.sku}</small>
+                            </div>
+                          </button>
+                          {row.issue && <span className="ac-tag inv-low">{row.issue}</span>}
+                        </td>
+                        <td className="ac-num">{estimate(row.opening)}</td>
+                        <td className="ac-num">{money(row.purchases)}</td>
+                        <td className="ac-num">{estimate(row.costOfSales)}</td>
+                        <td className="ac-num">{estimate(row.closing)}</td>
+                        <td className="ac-num">{estimate(row.difference)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 function StockStatus({ item, onHand }: { item: StockItem; onHand: bigint }) {
   if (onHand <= 0n)
     return <span className="ac-tag inv-out">{onHand < 0n ? "Negative" : "Out of stock"}</span>;
@@ -360,10 +588,13 @@ function StockStatus({ item, onHand }: { item: StockItem; onHand: bigint }) {
 export function InventoryPage(p: ScreenProps) {
   const [editing, setEditing] = useState(p.route.page === "inventory" && !!p.route.create);
   const [search, setSearch] = useState("");
-  const [view, setView] = useState<"all" | "reorder" | "valuation">("all");
+  const [view, setView] = useState<"all" | "reorder" | "valuation" | "reconciliation">("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState(today);
   const [asOf, setAsOf] = useState(today);
   const balances = useMemo(() => stockBalances(p.books), [p.books]);
   const valuation = view === "valuation";
+  const reconciliation = view === "reconciliation";
   const report = useMemo(
     () =>
       valuation && /^\d{4}-\d\d-\d\d$/.test(asOf)
@@ -376,7 +607,7 @@ export function InventoryPage(p: ScreenProps) {
   const back = (
     <button className="ac-link" onClick={() => p.go({ page: "inventory" })}>
       <ArrowLeft size={15} />
-      {valuation ? "Stock valuation" : "Inventory"}
+      {valuation ? "Stock valuation" : reconciliation ? "Reconciliation" : "Inventory"}
     </button>
   );
   const editor = editing && (
@@ -398,7 +629,8 @@ export function InventoryPage(p: ScreenProps) {
     );
   if (current) {
     const { item } = current;
-    const { movements, row } = valueStock(current, report?.asOf);
+    const cutoff = reconciliation ? to : report?.asOf;
+    const { movements, row } = valueStock(current, cutoff);
     const { onHand } = row;
     return (
       <div className="ac inv">
@@ -418,7 +650,7 @@ export function InventoryPage(p: ScreenProps) {
         </header>
         <section className="ac-profile">
           <div>
-            On hand {report && "· " + displayDate(report.asOf)}
+            On hand {cutoff && "· " + displayDate(cutoff)}
             <strong>
               {quantity(onHand)} {item.unit}
             </strong>
@@ -514,7 +746,7 @@ export function InventoryPage(p: ScreenProps) {
         ) : (
           <div className="ac-empty">
             <Package />
-            <h2>No stock movements{report && " through " + displayDate(report.asOf)}</h2>
+            <h2>No stock movements{cutoff && " through " + displayDate(cutoff)}</h2>
             <p>Select this item on a sale or purchase and issue the document to update stock.</p>
           </div>
         )}
@@ -537,7 +769,7 @@ export function InventoryPage(p: ScreenProps) {
           New item
         </button>
       </header>
-      {all.length === 0 ? (
+      {all.length === 0 && !reconciliation ? (
         <div className="ac-empty">
           <Package />
           <h2>No stock items yet</h2>
@@ -545,6 +777,11 @@ export function InventoryPage(p: ScreenProps) {
             Add an item with its opening quantity, then select it on sales and purchases to track
             stock.
           </p>
+          {p.books.postings.some((line) => line.account === "Purchases") && (
+            <button className="ac-btn" onClick={() => setView("reconciliation")}>
+              Reconcile purchases
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -559,19 +796,33 @@ export function InventoryPage(p: ScreenProps) {
               <button aria-pressed={valuation} onClick={() => setView("valuation")}>
                 Stock valuation
               </button>
+              <button aria-pressed={reconciliation} onClick={() => setView("reconciliation")}>
+                Reconciliation
+              </button>
             </div>
-            <label className="ac-search">
-              <Search size={16} />
-              <input
-                type="search"
-                aria-label="Search name or SKU"
-                placeholder="Search name or SKU"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+            {!reconciliation && (
+              <label className="ac-search">
+                <Search size={16} />
+                <input
+                  type="search"
+                  aria-label="Search name or SKU"
+                  placeholder="Search name or SKU"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
+            )}
           </div>
-          {valuation ? (
+          {reconciliation ? (
+            <Reconciliation
+              p={p}
+              balances={balances}
+              from={from}
+              to={to}
+              setFrom={setFrom}
+              setTo={setTo}
+            />
+          ) : valuation ? (
             <Valuation
               asOf={asOf}
               setAsOf={setAsOf}
@@ -635,7 +886,7 @@ export function InventoryPage(p: ScreenProps) {
               </button>
             </div>
           )}
-          {!valuation && (
+          {!valuation && !reconciliation && (
             <small>Open an item to see issued purchases, sales and active return notes.</small>
           )}
         </>

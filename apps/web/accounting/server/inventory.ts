@@ -15,7 +15,10 @@ function whole(value: number, label: string) {
   return value;
 }
 
-export function applyStockItem(books: Books, c: InventoryCommand): StockItem {
+export function applyStockItem(
+  books: Pick<Books, "stockItems" | "invoices" | "orders" | "quotations">,
+  c: InventoryCommand,
+): StockItem {
   const { id, item } = c;
   if (!item || typeof item !== "object" || Array.isArray(item))
     throw new Problem("Invalid stock item.");
@@ -45,7 +48,7 @@ export function applyStockItem(books: Books, c: InventoryCommand): StockItem {
   };
 }
 
-export function validateStockLine(books: Books, line: Item): void {
+export function validateStockLine(books: Pick<Books, "stockItems">, line: Item): void {
   if (line.itemId === undefined) return;
   const item = books.stockItems.find((x) => x.id === line.itemId);
   if (!item) throw new Problem("Select a stock item from this company.");

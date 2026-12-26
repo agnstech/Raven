@@ -1,0 +1,70 @@
+.expense-review header {
+  flex-wrap: wrap;
+}
+.expense-review details {
+  margin-top: 8px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.expense-review details p {
+  max-width: 85ch;
+  margin-top: 6px;
+}
+.expense-review summary {
+  width: fit-content;
+}
+.expense-review summary:hover {
+  color: var(--color-foreground);
+}
+.expense-finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.expense-finding strong {
+  font-weight: 560;
+  font-size: 14px;
+}
+.expense-finding > div:nth-child(2) span {
+  color: #f2c658;
+  font-weight: 510;
+}
+.expense-finding > button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.expense-matches {
+  grid-column: 1 / -1;
+  background: var(--color-background);
+  border-radius: 8px;
+}
+.expense-match {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+.expense-match:hover {
+  background: var(--color-quiet);
+}
+.expense-match small {
+  margin-left: auto;
+  text-align: right;
+}
+@container (max-width: 695px) {
+  .expense-finding {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 5px;
+  }
+  .expense-matches {
+    width: 100%;
+  }
+}

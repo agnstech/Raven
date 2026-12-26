@@ -2,6 +2,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTest from "node:test";
 import { emptyDetails, type Books } from "../books.ts";
+import { statementRows, trialBalance } from "../financialStatements.ts";
+import { mergeVoucher } from "../voucherResult.ts";
 import type { VoucherAccount, VoucherCommand, VoucherInput, VoucherKind } from "../vouchers.ts";
 import { Ledger, Problem } from "./ledger.ts";
 
@@ -40,6 +42,114 @@ function entry(kind: VoucherKind, debit: VoucherAccount, credit: VoucherAccount)
 function post(books: Books, voucher: VoucherInput) {
   return request(books, { type: "postVoucher", voucher } satisfies VoucherCommand);
 }
+
+NodeTest.test(
+  "custom accounts retain their names in the ledger and roll up under their permanent report group",
+  (t) => {
+    const { ledger, books, create } = setup(t);
+    let current = books;
+    for (const [name, group] of [
+      ["Office rent", "Expenses"],
+      ["Deposit", "Other assets"],
+      ["Loan", "Other liabilities"],
+      ["Interest", "Other income"],
+      ["Partners", "Capital"],
+    ]) {
+      current = ledger.execute(request(current, { type: "createAccount", name, group }));
+    }
+    const other = create("Other company");
+    const rent = entry("expense", "Office rent", "Bank");
+    NodeAssert.throws(() => ledger.execute(post(other, rent)), /valid voucher account/);
+    for (const invalid of [
+      entry("opening", "Loan", "Opening equity"),
+      entry("opening", "Office rent", "Opening equity"),
+      entry("expense", "Deposit", "Bank"),
+    ])
+      NodeAssert.throws(() => ledger.execute(post(current, invalid)), Problem);
+    for (const item of [
+      rent,
+      entry("opening", "Deposit", "Opening equity"),
+      entry("opening", "Opening equity", "Loan"),
+      entry("opening", "Opening equity", "Partners"),
+      entry("journal", "Bank", "Interest"),
+    ]) {
+      const saved = ledger.execute(post(current, item), true);
+      NodeAssert.ok("kind" in saved);
+      current = mergeVoucher(current, saved);
+      NodeAssert.deepEqual(current, ledger.read(current.company!.id));
+    }
+    const period = { from: "", to: "" };
+    const rows = statementRows(current.postings, period, "Balance sheet");
+    NodeAssert.deepEqual(Object.fromEntries(rows), {
+      Cash: 0n,
+      Bank: 0n,
+      Receivables: 0n,
+      "Input tax": 0n,
+      "Other assets": 125n,
+      "Total assets": 125n,
+      Payables: 0n,
+      "Output tax": 0n,
+      "Other liabilities": 125n,
+      "Total liabilities": 125n,
+      Capital: 125n,
+      "Opening equity": -125n,
+      "Cumulative profit / loss": 0n,
+      "Total equity": 0n,
+      "Total liabilities and equity": 125n,
+    });
+    const profit = Object.fromEntries(statementRows(current.postings, period, "Profit & loss"));
+    NodeAssert.equal(profit["Other income"], 125n);
+    NodeAssert.equal(profit.Expenses, 125n);
+    NodeAssert.equal(trialBalance(current.postings, period).get("Office rent")?.closing, 125n);
+    NodeAssert.throws(
+      () => ledger.execute(post(current, entry("opening", "Deposit", "Opening equity"))),
+      /already/,
+    );
+  },
+);
+
+NodeTest.test(
+  "system accounts stay protected and archiving prevents only new custom entries",
+  (t) => {
+    const { ledger, books } = setup(t);
+    const add = { type: "createAccount", name: "  Office   rent  ", group: "Expenses" };
+    const created = ledger.execute(request(books, add));
+    const account = created.customAccounts![0]!;
+    NodeAssert.equal(account.name, "Office rent");
+    for (const name of [
+      "Office RENT",
+      "Bank",
+      "SALES",
+      "Input tax",
+      "Ｏｐｅｎｉｎｇ equity",
+      "Rent\nnow",
+      "+cmd",
+      "",
+    ]) {
+      NodeAssert.throws(() => ledger.execute(request(created, { ...add, name })), Problem);
+    }
+    NodeAssert.throws(
+      () => ledger.execute(request(created, { ...add, name: "Current", group: "Bank" })),
+      Problem,
+    );
+    const expense = entry("expense", account.name, "Cash");
+    const posted = ledger.execute(post(created, expense));
+    const archive = { type: "setAccountArchived", id: account.id, archived: true };
+    const archived = ledger.execute(request(posted, archive));
+    NodeAssert.throws(() => ledger.execute(request(archived, add)), Problem);
+    NodeAssert.throws(() => ledger.execute(post(archived, expense)), Problem);
+    const reversed = ledger.execute(
+      request(archived, { type: "reverseVoucher", id: posted.vouchers[0]!.id }),
+    );
+    NodeAssert.equal(
+      Object.fromEntries(statementRows(reversed.postings, { from: "", to: "" }, "Profit & loss"))
+        .Expenses,
+      0n,
+    );
+    const restored = ledger.execute(request(reversed, { ...archive, archived: false }));
+    NodeAssert.equal(ledger.execute(post(restored, expense)).vouchers.length, 2);
+  },
+);
 
 NodeTest.test("voucher groups persist once with exact paise and no invoice or contact", (t) => {
   const { ledger, books } = setup(t);

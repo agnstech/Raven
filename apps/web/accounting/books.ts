@@ -1,4 +1,10 @@
-import type { Voucher, VoucherAccount, VoucherCommand } from "./vouchers.ts";
+import type {
+  Voucher,
+  VoucherAccount,
+  VoucherCommand,
+  AccountGroup,
+  CustomAccount,
+} from "./vouchers.ts";
 import type { StockItem, InventoryCommand } from "./inventory.ts";
 import type { Reconciliation, ReconciliationCommand } from "./reconciliation.ts";
 import type { Quotation, QuotationCommand } from "./quotations.ts";
@@ -95,14 +101,8 @@ export interface Posting {
   partyId: string;
   date: string;
   memo: string;
-  account:
-    | "Receivables"
-    | "Payables"
-    | "Sales"
-    | "Purchases"
-    | "Input tax"
-    | "Output tax"
-    | VoucherAccount;
+  account: VoucherAccount;
+  accountGroup?: AccountGroup;
   debit: number;
   credit: number;
 }
@@ -116,6 +116,7 @@ export interface AuditEvent {
 export interface Books {
   audit: AuditEvent[];
   stockItems: StockItem[];
+  customAccounts?: CustomAccount[];
   vouchers: Voucher[];
   reconciliations: Reconciliation[];
   // Frozen logos are indexed once per company, even across many invoices.
@@ -146,6 +147,8 @@ export type Command =
   | NoteCommand
   | QuotationCommand
   | VoucherCommand
+  | { type: "createAccount"; name: string; group: AccountGroup }
+  | { type: "setAccountArchived"; id: string; archived: boolean }
   | InventoryCommand
   | ReconciliationCommand
   | { type: "setPeriodLock"; through: string; reason: string }
@@ -244,9 +247,16 @@ export type Route =
       partyId?: string;
     }
   | { page: "banking" | "ageing" | "audit" | "import" }
-  | { page: "vouchers" | "inventory"; id?: string; create?: boolean }
   | {
-      page: "home" | "contacts" | "ledger" | "reports" | "template";
+      page: "vouchers";
+      id?: string;
+      create?: boolean;
+      expense?: { cash: "Cash" | "Bank"; memo: string; date: string; amount: string };
+    }
+  | { page: "inventory"; id?: string; create?: boolean }
+  | { page: "ledger"; account?: string; chart?: boolean }
+  | {
+      page: "home" | "contacts" | "reports" | "template";
     }
   | { page: "sales" | "purchases"; filter?: "Open" | "Overdue" }
   | { page: "payments"; month?: string }

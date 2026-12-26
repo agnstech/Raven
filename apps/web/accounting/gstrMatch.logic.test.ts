@@ -1,5 +1,17 @@
 import { expect, it } from "vite-plus/test";
-import { buckets2B, example2B, export2B, match2B, parse2B, template2B } from "./gstrMatch.ts";
+import {
+  buckets2B,
+  example2B,
+  export2B,
+  filter2B,
+  match2B,
+  parse2B,
+  reviewOptions2B,
+  reviewStatus2B,
+  template2B,
+  totals2B,
+  type Decisions2B,
+} from "./gstrMatch.ts";
 
 const bill = {
   kind: "purchase",
@@ -180,4 +192,110 @@ it("exports every source row in a duplicate group, quoting fields and neutralisi
 
 it("keeps the example company self-contained and shows every review outcome", () => {
   expect(example2B("2026-04").map((g) => g.status)).toEqual(buckets2B);
+});
+
+it("combines review, result and search filters while counting all discrepancies separately from matches", () => {
+  const groups = example2B("2026-04");
+  const mismatch = groups[0]!;
+  const duplicate = groups[3]!;
+  const decisions: Decisions2B = new Map([
+    [mismatch.key, { status: "Reviewed", books: mismatch.books }],
+    [duplicate.key, { status: "Follow up", books: duplicate.books }],
+  ]);
+  const result = filter2B(groups, decisions, "Duplicate", "Follow up", "  demo-4 ");
+  expect(result.visible).toEqual([duplicate]);
+  expect(result.counts.get("All")).toBe(6);
+  expect(result.counts.get("To review")).toBe(3);
+  expect(result.counts.get("Reviewed")).toBe(1);
+  expect(result.counts.get("Follow up")).toBe(1);
+  expect(result.counts.get("Matched")).toBe(1);
+  expect(result.totals).toEqual({
+    books: 118000n,
+    statement: 236000n,
+    difference: -118000n,
+    booksTax: 18000n,
+    statementTax: 36000n,
+    taxDifference: -18000n,
+  });
+  expect(filter2B(groups, decisions, "Mismatch", "Follow up", "").visible).toEqual([]);
+  expect(filter2B(groups, decisions, "All", "Reviewed", "tools").visible).toEqual([]);
+  expect(filter2B(groups, decisions, "All", "Reviewed", "paper").visible).toEqual([mismatch]);
+  expect(filter2B(groups, new Map(), "All", "To review", "").visible).toEqual(groups.slice(0, 5));
+});
+
+it("reopens a discrepancy when its bill changes or another candidate appears under the same key", () => {
+  const original = { ...bill, total: 11900 };
+  const group = match2B([original], statement, "2026-03")[0]!;
+  const decisions: Decisions2B = new Map([[group.key, { status: "Reviewed", books: group.books }]]);
+  const review = (bills: Parameters<typeof match2B>[0]) =>
+    reviewStatus2B(match2B(bills, statement, "2026-03")[0]!, decisions);
+  expect(review([{ ...original }])).toBe("Reviewed");
+  expect(review([{ ...original, total: 11901 }])).toBe("To review");
+  expect(review([original, { ...original, id: "other" }])).toBe("To review");
+  expect(review([])).toBe("To review");
+  expect(review([bill])).toBeNull();
+});
+
+it("keeps ambiguous groups open in filters and CSV even when both totals balance", () => {
+  const duplicate = match2B(
+    [bill, { ...bill, id: "second", number: "PUR-002" }],
+    [...statement, { ...statement[0]!, line: 3 }],
+    "2026-03",
+  )[0]!;
+  const wrongRecipient = match2B(
+    [{ ...bill, company: { taxId: "29ABCDE5678G1Z2" } }],
+    statement,
+    "2026-03",
+    "27ABCDE9876F1Z5",
+  )[0]!;
+  for (const group of [duplicate, wrongRecipient]) {
+    expect(reviewOptions2B(group)).toEqual(["To review", "Follow up"]);
+    const decisions: Decisions2B = new Map([
+      [group.key, { status: "Reviewed", books: group.books }],
+    ]);
+    const result = filter2B([group], decisions, "All", "To review", "");
+    expect(result.visible).toEqual([group]);
+    expect(result.totals.difference).toBe(0n);
+    expect(result.totals.taxDifference).toBe(0n);
+    expect(result.counts.has("Reviewed")).toBe(false);
+    const rows = export2B(result.visible, "2026-03", "Demo", decisions).split("\r\n").slice(1);
+    expect(rows).toHaveLength(group.books.length + group.statement.length);
+    for (const line of rows) {
+      expect(line).toContain('"' + group.status + '"');
+      expect(line).toContain('"To review"');
+    }
+  }
+});
+
+it("sums exact tax including unallocated book tax and optional cess across all source rows", () => {
+  const groups = match2B(
+    [{ ...bill, taxMode: "none" }],
+    [
+      { ...statement[0]!, cess: 3n },
+      { ...statement[0]!, reference: "B", cess: null, total: 9007199254740991n },
+    ],
+    "2026-03",
+  );
+  expect(totals2B(groups)).toEqual({
+    books: 11801n,
+    statement: 9007199254752792n,
+    difference: -9007199254740991n,
+    booksTax: 1801n,
+    statementTax: 3605n,
+    taxDifference: -1804n,
+  });
+});
+
+it("exports the review and suggested check on each row but signed differences only once per group", () => {
+  const groups = match2B([bill], [...statement, { ...statement[0]!, line: 3 }], "2026-03");
+  const group = groups[0]!;
+  const decisions: Decisions2B = new Map([
+    [group.key, { status: "Follow up", books: group.books }],
+  ]);
+  const [header, ...rows] = export2B(groups, "2026-03", "Demo", decisions).split("\r\n");
+  expect(header).toContain('"Review status","Suggested check"');
+  expect(rows).toHaveLength(3);
+  for (const line of rows) expect(line).toContain('"Follow up","Check each source row');
+  expect(rows[0]).toMatch(/,-118\.01,-18\.01$/);
+  for (const line of rows.slice(1)) expect(line).toMatch(/,"",""$/);
 });

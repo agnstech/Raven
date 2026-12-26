@@ -2,6 +2,8 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeZlib from "node:zlib";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -69,6 +71,48 @@ function measure(label, operation) {
   const result = operation();
   console.log(label, (performance.now() - start).toFixed(1), "ms");
   return result;
+}
+
+async function measureLoad(url, expected) {
+  const start = performance.now();
+  const response = await new Promise((resolve, reject) => {
+    NodeHttp.get(
+      url,
+      { headers: { "Accept-Encoding": "gzip", "X-Aara": "1" }, timeout: 25000 },
+      resolve,
+    ).on("error", reject);
+  });
+  NodeAssert.equal(response.statusCode, 200);
+  NodeAssert.equal(response.headers["content-encoding"], "gzip");
+  let compressed = 0;
+  response.on("data", (chunk) => {
+    compressed += chunk.length;
+  });
+  const chunks = [];
+  for await (const chunk of response.pipe(NodeZlib.createGunzip())) chunks.push(chunk);
+  console.log(
+    "Streamed books over loopback HTTP including decompression",
+    (performance.now() - start).toFixed(1),
+    "ms,",
+    compressed,
+    "compressed bytes",
+  );
+  const loaded = measure("Parse streamed books", () =>
+    JSON.parse(Buffer.concat(chunks).toString("utf8")),
+  );
+  for (const key of Object.keys(expected)) {
+    if (!Array.isArray(expected[key])) {
+      NodeAssert.deepEqual(loaded[key], JSON.parse(JSON.stringify(expected[key])));
+      continue;
+    }
+    NodeAssert.equal(loaded[key].length, expected[key].length);
+    for (let i = 0; i < expected[key].length; i += batchSize)
+      NodeAssert.ok(
+        JSON.stringify(loaded[key].slice(i, i + batchSize)) ===
+          JSON.stringify(expected[key].slice(i, i + batchSize)),
+        key + " stream mismatch at " + i,
+      );
+  }
 }
 
 function reports(books) {
@@ -159,7 +203,7 @@ async function run(file) {
         headers: {
           "Content-Type": "application/json",
           "X-Aara": "1",
-          "X-Raven-Result": "voucher-v1",
+          "X-Raven-Result": "changes-v1",
         },
         body: JSON.stringify(input),
         signal: AbortSignal.timeout(5000),
@@ -207,6 +251,7 @@ async function run(file) {
     );
     console.log("Uncompressed books JSON", bytes, "bytes");
     reports(books);
+    await measureLoad(new URL("/api/books?companyId=" + companyId, url), books);
   } finally {
     if (server.listening) {
       const closed = NodeEvents.once(server, "close");

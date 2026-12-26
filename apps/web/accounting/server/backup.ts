@@ -31,7 +31,7 @@ export function validateSnapshot(db: NodeSqlite.DatabaseSync) {
   if (
     db
       .prepare(
-        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes')",
+        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes','customAccounts')",
       )
       .get() ||
     db
@@ -76,7 +76,10 @@ export async function backupBeforeUpgrade(directory: string) {
     if (!columns.length) return;
     if (
       columns.some((column) => column.name === "quotes") &&
-      reader.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='order_bill'").get()
+      reader
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='order_bill'")
+        .get() &&
+      reader.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='entry_pages'").get()
     )
       return;
     if (!reader.prepare("SELECT 1 FROM companies LIMIT 1").get()) return;

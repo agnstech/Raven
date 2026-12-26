@@ -1,5 +1,5 @@
 import { DateField } from "./DateField";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowDownLeft,
@@ -30,7 +30,13 @@ import {
   trialTotals,
   type Report,
 } from "./financialStatements";
-import type { VoucherKind } from "./vouchers";
+import {
+  accountGroups,
+  systemAccounts,
+  type AccountGroup,
+  type CustomAccount,
+  type VoucherKind,
+} from "./vouchers";
 import { ControlSelect } from "./ControlSelect";
 import { PagedRegister } from "./PagedRegister";
 import { PartyStatement, PaymentReceipt } from "./PartyDocuments";
@@ -863,16 +869,12 @@ function Trial({
         />
       </div>
       <Grid headers={headers} numeric={headers.slice(1)}>
-        {[...rows, { account: "Totals", values: totals }].map((r) => (
-          <tr key={r.account} className={r.account === "Totals" ? "ac-total" : ""}>
+        {rows.map((r) => (
+          <tr key={r.account}>
             <td>
-              {r.account === "Totals" ? (
-                r.account
-              ) : (
-                <button className="ac-link" onClick={() => select(r.account)}>
-                  {r.account}
-                </button>
-              )}
+              <button className="ac-link" onClick={() => select(r.account)}>
+                {r.account}
+              </button>
             </td>
             {r.values.map((v, i) => (
               <td className="ac-num" key={headers[i + 1]}>
@@ -881,6 +883,14 @@ function Trial({
             ))}
           </tr>
         ))}
+        <tr className="ac-total">
+          <td>Totals</td>
+          {totals.map((value, i) => (
+            <td className="ac-num" key={headers[i + 1]}>
+              {money(value)}
+            </td>
+          ))}
+        </tr>
       </Grid>
     </>
   );
@@ -896,7 +906,7 @@ function Reports({ books }: ScreenProps) {
     [books.postings, from, to, tab],
   );
   const note = balance
-    ? "The start date sets the opening balance. The balance sheet includes all entries through the end date. Stock is tracked by quantity only."
+    ? "The start date sets the opening balance. The balance sheet includes all ledger entries through the end date. Stock valuation estimates are available in Inventory."
     : gst
       ? "Recorded tax includes credit and debit notes on their posting dates. Credit eligibility, tax payable and return filing require separate review."
       : "Sales and purchases include note adjustments on their posting dates. Purchases are expensed in full. Stock quantities do not affect profit.";
@@ -959,9 +969,203 @@ function Reports({ books }: ScreenProps) {
     </>
   );
 }
+const systemGroups = {
+  Cash: "Assets",
+  Bank: "Assets",
+  Receivables: "Assets",
+  "Input tax": "Assets",
+  "Other assets": "Assets",
+  "Other liabilities": "Liabilities",
+  Payables: "Liabilities",
+  "Output tax": "Liabilities",
+  "Opening equity": "Equity",
+  Capital: "Equity",
+  Purchases: "Costs",
+  Expenses: "Costs",
+  Sales: "Income",
+  "Other income": "Income",
+} satisfies Record<(typeof systemAccounts)[number], string>;
+
+function AccountChart({
+  p,
+  select,
+  sums,
+}: {
+  p: ScreenProps;
+  select: (name: string) => void;
+  sums: ReturnType<typeof trialBalance> | null;
+}) {
+  const [query, search] = useState("");
+  const [adding, showForm] = useState(false);
+  const [name, rename] = useState("");
+  const [group, setGroup] = useState<AccountGroup>("Expenses");
+  const [error, fail] = useState("");
+  const [notice, announce] = useState("");
+  const custom = p.books.customAccounts ?? [];
+  const accounts: { name: string; group: string; account?: CustomAccount }[] = [
+    ...custom
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map((account) => ({ name: account.name, group: account.group, account })),
+    ...systemAccounts.map((name) => ({ name, group: systemGroups[name] })),
+  ];
+  const visible = accounts.filter((item) =>
+    matches(
+      query,
+      item.name,
+      item.group,
+      !item.account ? "system" : item.account.archived ? "archived" : "custom",
+    ),
+  );
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (p.busy) return;
+    fail("");
+    announce("");
+    try {
+      await p.save({ type: "createAccount", name, group });
+      search("");
+      showForm(false);
+      rename("");
+      announce(name.trim() + " added. Choose it when entering a voucher.");
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "Unable to add this account.");
+    }
+  }
+  async function toggle(account: CustomAccount) {
+    if (p.busy) return;
+    fail("");
+    announce("");
+    try {
+      await p.save({ type: "setAccountArchived", id: account.id, archived: !account.archived });
+      announce(
+        account.name +
+          (account.archived ? " restored." : " archived. Prior entries remain in your reports."),
+      );
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "Unable to change the account.");
+    }
+  }
+  return (
+    <>
+      <div className="ac-row">
+        <Find label="Search accounts or groups" value={query} set={search} />
+        <div className="ac-tools">
+          <button className="ac-btn" onClick={() => p.go({ page: "vouchers", create: true })}>
+            New voucher
+          </button>
+          {!adding && (
+            <button
+              className="ac-btn primary"
+              disabled={p.busy}
+              onClick={() => {
+                fail("");
+                announce("");
+                showForm(true);
+              }}
+            >
+              <Plus size={15} />
+              New account
+            </button>
+          )}
+        </div>
+      </div>
+      {adding && (
+        <form className="ac-summary ac-create" onSubmit={create}>
+          <div className="ac-tools">
+            <label>
+              Account name
+              <input
+                type="text"
+                value={name}
+                required
+                maxLength={80}
+                disabled={p.busy}
+                onChange={(event) => rename(event.target.value)}
+                placeholder="e.g. Office rent"
+              />
+            </label>
+            <label>
+              Report group
+              <ControlSelect
+                disabled={p.busy}
+                value={group}
+                onChange={(event) => setGroup(event.target.value as AccountGroup)}
+              >
+                {accountGroups.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </ControlSelect>
+            </label>
+            <button type="submit" className="ac-btn primary" disabled={!name.trim() || p.busy}>
+              Create account
+            </button>
+            <button
+              type="button"
+              className="ac-btn"
+              disabled={p.busy}
+              onClick={() => {
+                showForm(false);
+                rename("");
+                fail("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+          <small>
+            Names and groups are permanent. Archive an account to hide it from new vouchers.
+          </small>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {!visible.length ? (
+        <Empty title="No matching accounts" detail="Try a different name or group." />
+      ) : (
+        <PagedRegister key={query} label="Chart of accounts pages" rows={visible}>
+          {(rows) => (
+            <Grid
+              headers={["Account", "Group", "Status", "Closing balance", "Action"]}
+              numeric={["Closing balance"]}
+            >
+              {rows.map(({ name, group, account }) => (
+                <tr key={name}>
+                  <td>
+                    <button className="ac-link ac-account-name" onClick={() => select(name)}>
+                      {name}
+                    </button>
+                  </td>
+                  <td>{group}</td>
+                  <td>{!account ? "System" : account.archived ? "Archived" : "Custom"}</td>
+                  <td className="ac-num">{sums ? signed(sums.get(name)?.closing ?? 0n) : "—"}</td>
+                  <td>
+                    {account && (
+                      <button
+                        className="ac-link"
+                        disabled={p.busy}
+                        aria-label={(account.archived ? "Restore " : "Archive ") + name}
+                        onClick={() => void toggle(account)}
+                      >
+                        {account.archived ? "Restore" : "Archive"}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </Grid>
+          )}
+        </PagedRegister>
+      )}
+    </>
+  );
+}
+
 function Ledger(p: ScreenProps) {
-  const [tab, change] = useState("Journal"),
-    [account, set] = useState("");
+  const route = p.route.page === "ledger" ? p.route : undefined;
+  const [tab, change] = useState(
+      route?.chart ? "Chart of accounts" : route?.account ? "Account ledger" : "Journal",
+    ),
+    [account, set] = useState(route?.account ?? "");
   const period = usePeriod(undefined, p.books.postings);
   const { from, to, invalid } = period;
   const postings = p.books.postings;
@@ -969,8 +1173,18 @@ function Ledger(p: ScreenProps) {
     () => (tab === "Account ledger" || invalid ? null : trialBalance(postings, { from, to })),
     [tab, invalid, postings, from, to],
   );
-  const accounts = useMemo(() => [...new Set(postings.map((x) => x.account))].sort(), [postings]);
-  const current = accounts.find((x) => x === account) ?? accounts[0];
+  const { accounts, defaultAccount } = useMemo(() => {
+    const posted = new Set(postings.map((line) => line.account));
+    const accounts = [
+      ...new Set([
+        ...systemAccounts,
+        ...(p.books.customAccounts ?? []).map((item) => item.name),
+        ...posted,
+      ]),
+    ].sort();
+    return { accounts, defaultAccount: accounts.find((name) => posted.has(name)) ?? accounts[0] };
+  }, [p.books.customAccounts, postings]);
+  const current = accounts.includes(account) ? account : defaultAccount;
   function selectAccount(name: string) {
     set(name);
     change("Account ledger");
@@ -980,7 +1194,7 @@ function Ledger(p: ScreenProps) {
       <Heading title="Ledger">{period.controls}</Heading>
       <div className="ac-row">
         <Tabs
-          options={["Journal", "Account ledger", "Trial balance"]}
+          options={["Journal", "Account ledger", "Trial balance", "Chart of accounts"]}
           value={tab}
           onChange={change}
         />
@@ -996,8 +1210,11 @@ function Ledger(p: ScreenProps) {
           </ControlSelect>
         )}
       </div>
-      {sums && sums.size > 0 && <TrialSummary balances={sums} />}
-      {!period.invalid &&
+      {tab !== "Chart of accounts" && sums && sums.size > 0 && <TrialSummary balances={sums} />}
+      {tab === "Chart of accounts" ? (
+        <AccountChart p={p} sums={sums} select={selectAccount} />
+      ) : (
+        !period.invalid &&
         (tab === "Trial balance" && sums ? (
           <Trial p={p} period={period} select={selectAccount} sums={sums} />
         ) : (
@@ -1007,7 +1224,8 @@ function Ledger(p: ScreenProps) {
             account={tab === "Journal" ? undefined : current}
             select={selectAccount}
           />
-        ))}
+        ))
+      )}
     </>
   );
 }
@@ -1148,7 +1366,10 @@ export function Accounts(p: ScreenProps) {
       ) : route.page === "reports" ? (
         <Reports {...p} />
       ) : route.page === "ledger" ? (
-        <Ledger {...p} />
+        <Ledger
+          key={route.chart ? "chart" : route.account ? "account-" + route.account : "ledger"}
+          {...p}
+        />
       ) : route.page === "payments" ? (
         <Payments key={route.month} {...p} />
       ) : null}

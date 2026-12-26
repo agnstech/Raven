@@ -119,6 +119,37 @@
 .gm-register {
   overflow: hidden;
 }
+.gm-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+}
+.gm-totals > div {
+  display: grid;
+  text-align: right;
+}
+.gm-totals > div:first-child {
+  text-align: left;
+}
+.gm-totals strong {
+  font-weight: 570;
+  font-size: 15px;
+}
+.gm-totals small {
+  font-size: 12px;
+}
+.gm-decision > small {
+  flex: 1 1 230px;
+}
+.gm-status [data-review="Follow up"] {
+  color: var(--violet);
+}
+.gm-status [data-review="Reviewed"] {
+  color: var(--ink);
+}
 .gm-row {
   display: grid;
   width: 100%;
@@ -267,6 +298,19 @@
   }
 }
 @container (max-width: 650px) {
+  .gm-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .gm-totals > div:first-child {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px;
+  }
   .gm-head {
     display: none;
   }
@@ -296,6 +340,17 @@
   }
 }
 @container (max-width: 430px) {
+  .gm-totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gm-totals > div:not(:first-child) {
+    grid-template-columns: 1fr 1fr;
+    align-items: baseline;
+  }
+  .gm-totals small:first-child {
+    text-align: left;
+    grid-row: span 2;
+  }
   .gm-buckets {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

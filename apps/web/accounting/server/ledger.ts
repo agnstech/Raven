@@ -1,4 +1,7 @@
 import { applyVoucher } from "./vouchers.ts";
+import { booksJson } from "./booksJson.ts";
+import type { Changes, Collection, Edit, Entry } from "../changes.ts";
+import { accountGroups, systemAccounts, type CustomAccount } from "../vouchers.ts";
 import type { VoucherResult } from "../voucherResult.ts";
 import { applyPurchaseOrder } from "./purchaseOrders.ts";
 import { validateAllocation } from "../allocation.ts";
@@ -83,18 +86,6 @@ function profile(
   return { id, ...details(command.details), prefix, template };
 }
 
-type Collection =
-  | "orders"
-  | "notes"
-  | "quotations"
-  | "parties"
-  | "invoices"
-  | "payments"
-  | "postings"
-  | "vouchers"
-  | "stockItems"
-  | "reconciliations";
-type Entry = Books[Collection][number];
 type Request = { companyId: string | null; revision: number; requestId: string; command: Command };
 function validate(value: unknown): asserts value is Request {
   record(value);
@@ -117,6 +108,7 @@ function validate(value: unknown): asserts value is Request {
 
 export class Ledger {
   private db: NodeSqlite.DatabaseSync;
+  private pending: { edits: Edit[]; logos?: Record<string, string>; profile?: Company } | undefined;
   constructor(file: string) {
     this.db = new NodeSqlite.DatabaseSync(file);
     this.db.exec(`
@@ -132,6 +124,11 @@ export class Ledger {
         company TEXT NOT NULL REFERENCES companies(id), collection TEXT NOT NULL,
         id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(company,collection,id)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS entry_pages ON entries(company,collection);
+      CREATE INDEX IF NOT EXISTS bank_movements ON entries(company,json_extract(data,'$.groupId'))
+        WHERE collection='postings' AND json_extract(data,'$.account')='Bank';
+      CREATE INDEX IF NOT EXISTS supplier_bills ON entries(company,json_extract(data,'$.partyId'),json_extract(data,'$.reference') COLLATE NOCASE,json_extract(data,'$.date'))
+        WHERE collection='invoices' AND json_extract(data,'$.kind')='purchase' AND json_extract(data,'$.status')='issued';
       CREATE UNIQUE INDEX IF NOT EXISTS invoice_number ON entries(company,json_extract(data,'$.number'))
         WHERE collection='invoices' AND json_extract(data,'$.number')<>'';
       CREATE UNIQUE INDEX IF NOT EXISTS note_number ON entries(company,json_extract(data,'$.number'))
@@ -179,6 +176,10 @@ export class Ledger {
   read(companyId: string | null) {
     return this.transaction(false, () => this.snapshot(companyId));
   }
+  readJson(companyId: string | null) {
+    const header = this.transaction(false, () => this.snapshot(companyId, true));
+    return booksJson(this.db, header);
+  }
   revision(companyId: string) {
     const row = this.db.prepare("SELECT revision FROM companies WHERE id=?").get(companyId);
     return row ? Number(row.revision) : undefined;
@@ -188,7 +189,7 @@ export class Ledger {
       .prepare("SELECT id,json_extract(profile,'$.name') AS name FROM companies ORDER BY rowid")
       .all() as Books["companies"];
   }
-  private snapshot(companyId: string | null): Books {
+  private snapshot(companyId: string | null, headerOnly = false): Books {
     const companies = this.companies();
     const books: Books = {
       companies,
@@ -202,6 +203,7 @@ export class Ledger {
       payments: [],
       postings: [],
       vouchers: [],
+      customAccounts: [],
       stockItems: [],
       reconciliations: [],
       audit: [],
@@ -212,6 +214,7 @@ export class Ledger {
     check(row, "Company not found.", 404);
     books.company = JSON.parse(String(row.profile));
     books.revision = Number(row.revision);
+    if (headerOnly) return books;
     books.audit = this.db
       .prepare(
         "SELECT revision, action, target, detail, strftime('%Y-%m-%dT%H:%M:%SZ',created) AS created FROM audit WHERE company=? ORDER BY revision",
@@ -223,13 +226,17 @@ export class Ledger {
       if (entry.collection === "logos") {
         const { key, src } = JSON.parse(String(entry.data)) as { key: string; src: string };
         (books.logos ??= {})[key] = src;
-      } else books[entry.collection as Collection].push(JSON.parse(String(entry.data)));
+      } else books[entry.collection as Collection]!.push(JSON.parse(String(entry.data)));
     }
     return books;
   }
   execute(value: unknown): Books;
   execute(value: unknown, compact: boolean): Books | VoucherResult;
-  execute(value: unknown, compact = false): Books | VoucherResult {
+  execute(value: unknown, compact: boolean | "changes-v1"): Books | VoucherResult | Changes;
+  execute(
+    value: unknown,
+    compact: boolean | "changes-v1" = false,
+  ): Books | VoucherResult | Changes {
     validate(value);
     const { companyId, command, revision, requestId } = value;
     const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -242,6 +249,8 @@ export class Ledger {
         return this.snapshot(String(prior.company));
       }
       const id = companyId ?? NodeCrypto.randomUUID();
+      const changes: Pick<Changes, "edits" | "logos" | "profile"> | undefined =
+        compact === "changes-v1" && companyId !== null ? { edits: [] } : undefined;
       let target = id;
       let change: ReturnType<typeof applyVoucher> | undefined;
       let detail = "";
@@ -265,9 +274,15 @@ export class Ledger {
         check(row, "Company not found.", 404);
         check(row.revision === revision, "Books changed. Refresh and try again.", 409);
         const company: Company = JSON.parse(String(row.profile));
-        const applied = this.apply(company, command, (value) => {
-          detail = value;
-        });
+        let applied;
+        this.pending = changes;
+        try {
+          applied = this.apply(company, command, (value) => {
+            detail = value;
+          });
+        } finally {
+          this.pending = undefined;
+        }
         if (typeof applied === "string") target = applied;
         else {
           change = applied;
@@ -291,12 +306,21 @@ export class Ledger {
           "INSERT INTO audit(request,digest,company,revision,action,target,detail) VALUES(?,?,?,?,?,?,?)",
         )
         .run(requestId, digest, id, revision + 1, command.type, target, detail);
-      if (compact && change) {
+      if (compact && (change || changes)) {
         const event = this.db
           .prepare(
             "SELECT revision, action, target, detail, strftime('%Y-%m-%dT%H:%M:%SZ',created) AS created FROM audit WHERE request=?",
           )
           .get(requestId) as unknown as VoucherResult["event"];
+        if (!change && changes)
+          return {
+            kind: "changes-v1" as const,
+            companyId: id,
+            companies: this.companies(),
+            event,
+            ...changes,
+          };
+        check(change);
         return {
           kind: "voucher-v1" as const,
           companyId: id,
@@ -309,6 +333,12 @@ export class Ledger {
       return this.snapshot(id);
     });
   }
+  private remove(company: string, collection: Collection, id: string) {
+    this.db
+      .prepare("DELETE FROM entries WHERE company=? AND collection=? AND id=?")
+      .run(company, collection, id);
+    this.pending?.edits.push({ collection, id, value: null });
+  }
   private put(company: string, collection: Collection, entry: Entry) {
     if ("company" in entry && entry.company.template.logo?.startsWith("data:")) {
       const src = entry.company.template.logo;
@@ -316,6 +346,7 @@ export class Ledger {
       this.db
         .prepare("INSERT OR IGNORE INTO entries(company,collection,id,data) VALUES(?,'logos',?,?)")
         .run(company, key, JSON.stringify({ key, src }));
+      if (this.pending) (this.pending.logos ??= {})[key] = src;
       entry = {
         ...entry,
         company: { ...entry.company, template: { ...entry.company.template, logo: key } },
@@ -325,6 +356,7 @@ export class Ledger {
       .prepare(`INSERT INTO entries(company,collection,id,data) VALUES(?,?,?,?)
       ON CONFLICT(company,collection,id) DO UPDATE SET data=excluded.data`)
       .run(company, collection, entry.id, JSON.stringify(entry));
+    this.pending?.edits.push({ collection, id: entry.id, value: entry });
     return entry.id;
   }
   private apply(
@@ -333,7 +365,14 @@ export class Ledger {
     describe: (value: string) => void = () => {},
   ): string | ReturnType<typeof applyVoucher> {
     const id = company.id;
+    // Load only the records used by a command. Preserve insertion order for grouped payments.
+    const entries = <K extends Collection>(collection: K): NonNullable<Books[K]> =>
+      this.db
+        .prepare("SELECT data FROM entries WHERE company=? AND collection=? ORDER BY rowid")
+        .all(id, collection)
+        .map((row) => JSON.parse(String(row.data))) as NonNullable<Books[K]>;
     const saveProfile = (updated: Company) => {
+      if (this.pending) this.pending.profile = updated;
       this.db.prepare("UPDATE companies SET profile=? WHERE id=?").run(JSON.stringify(updated), id);
       return id;
     };
@@ -382,10 +421,11 @@ export class Ledger {
         Array.isArray(input.items) && input.items.length > 0 && input.items.length <= 500,
         "Add between 1 and 500 items.",
       );
-      let snapshot: Books | undefined;
+      let stockItems: Books["stockItems"] | undefined;
       const items = input.items.map((item) => {
         record(item);
-        if (item.itemId !== undefined) validateStockLine((snapshot ??= this.snapshot(id)), item);
+        if (item.itemId !== undefined)
+          validateStockLine({ stockItems: (stockItems ??= entries("stockItems")) }, item);
         check(
           input.taxMode !== "none" || item.taxBps === 0,
           "Remove tax from non-taxable documents.",
@@ -435,7 +475,7 @@ export class Ledger {
           Array.isArray(c.parties) && c.parties.length > 0 && c.parties.length <= 500,
           "Import between 1 and 500 contacts.",
         );
-        const existing = this.snapshot(id).parties;
+        const existing = entries("parties");
         const names = new Set(existing.map((p) => p.name.toLowerCase()));
         const gst = new Set(existing.map((p) => p.taxId).filter(Boolean));
         for (const party of c.parties) {
@@ -449,6 +489,36 @@ export class Ledger {
           this.apply(company, { type: "saveParty", party });
         }
         return id;
+      }
+      case "createAccount": {
+        const name = field(c.name, 80, true).normalize("NFKC").replace(/ +/g, " ");
+        check(
+          name.length <= 80 &&
+            /^[\p{L}\p{N}]/u.test(name) &&
+            !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(name),
+          "Start the account name with a letter or number and use up to 80 visible characters.",
+        );
+        check(accountGroups.includes(c.group), "Choose a valid account group.");
+        const custom = this.customAccounts(id);
+        const taken = [...systemAccounts, ...custom.map((item) => item.name)];
+        check(
+          !taken.some((existing) => existing.toUpperCase() === name.toUpperCase()),
+          "That account already exists. Check archived accounts too.",
+        );
+        describe(name + " · " + c.group);
+        return this.put(id, "customAccounts", {
+          id: NodeCrypto.randomUUID(),
+          name,
+          group: c.group,
+        });
+      }
+      case "setAccountArchived": {
+        check(typeof c.id === "string" && typeof c.archived === "boolean");
+        const account = this.customAccounts(id).find((item) => item.id === c.id);
+        check(account, "Account not found.", 404);
+        check(!!account.archived !== c.archived, "The account already has this status.");
+        describe((c.archived ? "Archived " : "Restored ") + account.name);
+        return this.put(id, "customAccounts", { ...account, archived: c.archived });
       }
       case "postVoucher":
       case "reverseVoucher": {
@@ -468,33 +538,52 @@ export class Ledger {
             .iterate(id))
             vouchers.push(JSON.parse(String(row.data)));
         }
-        const { voucher, postings } = applyVoucher({ vouchers }, c);
+        const { voucher, postings } = applyVoucher(
+          { vouchers, customAccounts: this.customAccounts(id) },
+          c,
+        );
         writable(voucher.date);
         for (const line of postings) this.put(id, "postings", line);
         this.put(id, "vouchers", voucher);
         return { voucher, postings };
       }
       case "saveStockItem": {
-        const books = this.snapshot(id);
-        const item = applyStockItem(books, c);
-        check(
-          !books.quotations.some((q) =>
-            q.items.some((line) => line.itemId === item.id && line.unit !== item.unit),
-          ),
-          "This unit is used on a quotation. Create a new item to change units.",
+        const stockItems = entries("stockItems");
+        const changingUnit =
+          c.id !== undefined &&
+          stockItems.some((item) => item.id === c.id && item.unit !== c.item?.unit);
+        const item = applyStockItem(
+          {
+            stockItems,
+            invoices: changingUnit ? entries("invoices") : [],
+            orders: changingUnit ? entries("orders") : [],
+            quotations: changingUnit ? entries("quotations") : [],
+          },
+          c,
         );
         return this.put(id, "stockItems", item);
       }
       case "reconcileBank":
       case "unreconcileBank": {
-        const { upsert, remove } = applyReconciliation(this.snapshot(id), c);
+        const matching = c.type === "reconcileBank";
+        const { upsert, remove } = applyReconciliation(
+          {
+            company,
+            reconciliations: entries("reconciliations"),
+            postings: matching
+              ? this.db
+                  .prepare(
+                    "SELECT data FROM entries WHERE company=? AND collection='postings' AND json_extract(data,'$.account')='Bank' ORDER BY rowid",
+                  )
+                  .all(id)
+                  .map((row) => JSON.parse(String(row.data)))
+              : [],
+            payments: matching ? entries("payments") : [],
+          },
+          c,
+        );
         for (const match of upsert) this.put(id, "reconciliations", match);
-        for (const key of remove)
-          this.db
-            .prepare(
-              "DELETE FROM entries WHERE company=? AND collection='reconciliations' AND id=?",
-            )
-            .run(id, key);
+        for (const key of remove) this.remove(id, "reconciliations", key);
         return upsert[0]?.id ?? remove[0] ?? id;
       }
       case "updateCompany":
@@ -619,9 +708,7 @@ export class Ledger {
       case "deleteQuotation": {
         const q = lookup("quotations", c.id);
         check(q.status === "draft", "Only draft quotations can be deleted.");
-        this.db
-          .prepare("DELETE FROM entries WHERE company=? AND collection='quotations' AND id=?")
-          .run(id, q.id);
+        this.remove(id, "quotations", q.id);
         describe(q.number + " · Deleted draft");
         return q.id;
       }
@@ -683,9 +770,7 @@ export class Ledger {
           this.put(id, "quotations", q);
           describe(q.number + " · Removed sales draft link");
         }
-        this.db
-          .prepare("DELETE FROM entries WHERE company=? AND collection='invoices' AND id=?")
-          .run(id, c.id);
+        this.remove(id, "invoices", c.id);
         return c.id;
       }
       case "saveInvoice": {
@@ -832,12 +917,14 @@ export class Ledger {
         );
         writable(payment.date);
         if (payment.method === "bank") {
-          const books = this.snapshot(id);
-          const used = matchedPostingIds(books.reconciliations);
+          const used = matchedPostingIds(entries("reconciliations"));
+          const bankRows = this.db
+            .prepare(
+              "SELECT id FROM entries WHERE company=? AND collection='postings' AND json_extract(data,'$.account')='Bank' AND json_extract(data,'$.groupId')=?",
+            )
+            .all(id, payment.id);
           check(
-            !books.postings.some(
-              (p) => p.account === "Bank" && p.groupId === payment.id && used.has(p.id),
-            ),
+            !bankRows.some((row) => used.has(String(row.id))),
             "Undo the bank match before reversing this payment.",
           );
         }
@@ -857,7 +944,20 @@ export class Ledger {
         const reference = field(c.reference);
         let parts;
         try {
-          parts = validateAllocation(this.snapshot(id), c, today());
+          const selected = Array.isArray(c.allocations)
+            ? c.allocations.map((line) => line?.invoiceId).filter((key) => typeof key === "string")
+            : [];
+          const invoices = this.db
+            .prepare(
+              "SELECT data FROM entries WHERE company=? AND collection='invoices' AND id IN (SELECT value FROM json_each(?))",
+            )
+            .all(id, JSON.stringify(selected))
+            .map((row) => JSON.parse(String(row.data)));
+          parts = validateAllocation(
+            { company, parties: entries("parties"), invoices },
+            c,
+            today(),
+          );
         } catch (err) {
           throw new Problem(err instanceof Error ? err.message : "Invalid allocation.");
         }
@@ -905,6 +1005,12 @@ export class Ledger {
       default:
         throw new Problem("Unknown command.");
     }
+  }
+  private customAccounts(companyId: string): CustomAccount[] {
+    return this.db
+      .prepare("SELECT data FROM entries WHERE company=? AND collection='customAccounts'")
+      .all(companyId)
+      .map((row) => JSON.parse(String(row.data)) as CustomAccount);
   }
   private recordPayment(
     invoice: Invoice,

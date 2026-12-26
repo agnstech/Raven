@@ -1,20 +1,24 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
   type FormEvent,
 } from "react";
-import { LockKeyhole, Plug } from "lucide-react";
+import { LockKeyhole, Monitor, Plug } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Brand, Copy, ErrorNote, labelClass, Modal, panel } from "./Common";
+import { Brand, Copy, ErrorNote, labelClass, Modal, panel, useConfirmation } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { idleMinutes, type AccessStatus } from "./idleLock";
+import type { OwnerSession } from "./ownerSessions";
 
 const IdleMinutes = createContext(0);
 const ServiceMode = createContext(false);
+export const SignedInOwner = createContext(false);
 const resume = "raven-stay-unlocked";
 type Connection = { enabled: boolean; active: boolean; command: string; adapter: string };
 type Change = "enable" | "change" | "disable" | "unlock";
@@ -146,6 +150,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
   const [checkingExpiry, setCheckingExpiry] = useState(false);
   const [minutes, setMinutes] = useState(0);
   const [service, setService] = useState(false);
+  const [owner, setOwner] = useState(false);
   const [seconds, warn] = useState(0);
   const [canExtend, setCanExtend] = useState(false);
   useEffect(() => {
@@ -190,6 +195,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
           lock(data.locked);
           fail(false);
           setService(data.service === true);
+          setOwner(data.enabled && !data.locked);
           setMinutes(data.idleMinutes);
           setCanExtend(data.canExtend);
           active = data.idleMinutes > 0 && data.canExtend;
@@ -248,7 +254,11 @@ export function AccessGate({ children }: { children: ReactNode }) {
         tick();
         return;
       }
-      if (active && deadline - now > 30_000 && now - sent >= 5_000) extend();
+      // Record occasional activity even when the 12-hour limit is the only deadline.
+      if (deadline - now > 30_000 && now - sent >= (active ? 5_000 : 60_000)) {
+        sent = now;
+        void sync(true);
+      }
     }
     check();
     const poll = setInterval(check, 60000);
@@ -283,7 +293,9 @@ export function AccessGate({ children }: { children: ReactNode }) {
   if (locked === false)
     return (
       <IdleMinutes value={minutes}>
-        <ServiceMode value={service}>{children}</ServiceMode>
+        <ServiceMode value={service}>
+          <SignedInOwner value={owner}>{children}</SignedInOwner>
+        </ServiceMode>
         {checkingExpiry && (
           <dialog
             aria-label="Raven access check"
@@ -330,6 +342,107 @@ export function AccessGate({ children }: { children: ReactNode }) {
         )}
       </section>
     </main>
+  );
+}
+
+const sessionTime = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function OwnerSessions() {
+  const [sessions, setSessions] = useState<OwnerSession[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const confirmation = useConfirmation();
+  const request = useRef(0);
+  const load = useCallback(async (id?: string) => {
+    const version = ++request.current;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const list = await api<OwnerSession[]>("/api/sessions", id ? { id } : undefined);
+      if (request.current !== version) return;
+      setSessions(list);
+      if (id) setNotice("Session signed out. You’re still signed in here.");
+    } catch (err) {
+      if (request.current === version) {
+        setSessions([]);
+        setError(err instanceof Error ? err.message : "Unable to load sessions. Try refreshing.");
+      }
+    } finally {
+      if (request.current === version) setBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    const refresh = () => void load();
+    refresh();
+    window.addEventListener(channel, refresh);
+    return () => {
+      request.current++;
+      window.removeEventListener(channel, refresh);
+    };
+  }, [load]);
+
+  return (
+    <section className={panel + " grid gap-3 p-5"}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <Monitor size={16} />
+          Owner sessions
+        </h2>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}>
+          {busy ? "Updating…" : "Refresh"}
+        </Button>
+      </div>
+      <ErrorNote text={error} />
+      {notice && (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
+      <ul className="max-h-72 divide-y divide-border overflow-y-auto" aria-busy={busy}>
+        {sessions.map((session) => (
+          <li key={session.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="grid gap-1 text-[13px]">
+              <strong className="font-medium">
+                {session.current ? "Current session" : "Other session"} · Signed in{" "}
+                {sessionTime.format(session.created)}
+              </strong>
+              <p className="flex flex-wrap gap-x-4 text-xs leading-5 text-muted-foreground">
+                <span>Last activity {sessionTime.format(session.lastActivity)}</span>
+                <span>Expires {sessionTime.format(session.expires)}</span>
+              </p>
+            </div>
+            {!session.current && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                aria-label={`Sign out session started ${sessionTime.format(session.created)}`}
+                onClick={() =>
+                  confirmation.request({
+                    title: "Sign out this session?",
+                    description: `The session started on ${sessionTime.format(session.created)} will lose access to all companies. Unsaved edits there may be lost. You’ll stay signed in here.`,
+                    action: "Sign out",
+                    destructive: true,
+                    onConfirm: () => void load(session.id),
+                  })
+                }
+              >
+                Sign out
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {confirmation.dialog}
+    </section>
   );
 }
 
@@ -487,6 +600,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
           )}
         </div>
       )}
+      {!connections && info?.enabled && <OwnerSessions />}
       {connections && info && (
         <div className={panel + " grid gap-3 p-5"}>
           <h2 className="flex items-center gap-2 font-semibold">

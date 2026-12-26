@@ -1,8 +1,9 @@
-import { LockKeyhole, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { FolderClock, LockKeyhole, ShieldCheck } from "lucide-react";
+import { useContext, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { ErrorNote, labelClass, Modal } from "./Common";
+import { Copy, ErrorNote, labelClass, Modal } from "./Common";
+import { SignedInOwner } from "./AccessPanel";
 
 async function download(passphrase: string) {
   const response = await fetch("/api/protected-backup", {
@@ -29,12 +30,37 @@ async function download(passphrase: string) {
   }
 }
 
-function VerifyBackup() {
+function RecoveryInstructions({ directory }: { directory: string }) {
+  return (
+    <>
+      <div className="rounded-lg border border-border bg-muted/40 p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <strong className="text-sm">New workspace folder</strong>
+          <Copy value={directory} />
+        </div>
+        <code className="block text-xs leading-5 wrap-anywhere select-all">{directory}</code>
+      </div>
+      <ol className="grid list-decimal gap-2 pl-5 text-[13px] leading-5">
+        <li>Copy the folder path, save your work and stop the Raven server.</li>
+        <li>
+          Set <code>RAVEN_DATA_DIR</code> to this path and restart Raven in desktop mode. Set an
+          owner passphrase again, then check your companies, balances and recent transactions.
+        </li>
+        <li>To switch back, stop Raven, restore the previous setting and restart.</li>
+      </ol>
+    </>
+  );
+}
+
+function OpenBackup({ mode }: { mode: "verify" | "restore" }) {
+  const restore = mode === "restore";
+  const action = restore ? "Restore to new folder" : "Verify backup";
+  const progress = restore ? "Restoring…" : "Verifying…";
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState("");
-  async function verify(event: FormEvent<HTMLFormElement>) {
+  const [result, setResult] = useState<{ message: string; directory?: string }>();
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const form = event.currentTarget;
@@ -49,7 +75,7 @@ function VerifyBackup() {
     setError("");
     setBusy(true);
     try {
-      const response = await fetch("/api/verify-backup", {
+      const response = await fetch(restore ? "/api/restore" : "/api/verify-backup", {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream", "X-Aara": "1" },
         body: new Blob([passphrase, "\0", file]),
@@ -58,14 +84,27 @@ function VerifyBackup() {
       });
       const data = await response.json();
       if (!response.ok && typeof data.error === "string") return setError(data.error);
-      if (!response.ok || !Number.isInteger(data.companies) || !Number.isInteger(data.auditEntries))
-        throw new Error("Unexpected verification result.");
+      const audit = restore ? data.audit : data.auditEntries;
+      if (
+        !response.ok ||
+        !Number.isInteger(data.companies) ||
+        !Number.isInteger(audit) ||
+        (restore && (typeof data.directory !== "string" || !data.directory))
+      )
+        throw new Error("Unexpected backup result.");
       form.reset();
+      const counts = `${data.companies} ${data.companies === 1 ? "company" : "companies"} and ${audit} audit ${audit === 1 ? "entry" : "entries"}`;
       setResult(
-        `${file.name} passed the recovery checks. It contains ${data.companies} ${data.companies === 1 ? "company" : "companies"} and ${data.auditEntries} audit ${data.auditEntries === 1 ? "entry" : "entries"}.`,
+        restore
+          ? { message: `Restored ${counts} from ${file.name}.`, directory: data.directory }
+          : { message: `${file.name} passed the recovery checks. It contains ${counts}.` },
       );
     } catch {
-      setError("Could not verify the backup. Check that Raven is running and try again.");
+      setError(
+        restore
+          ? "Could not confirm recovery. Before retrying, look beside your current workspace for a new folder starting with Raven-restored-."
+          : "Could not verify the backup. Check that Raven is running and try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -73,32 +112,50 @@ function VerifyBackup() {
   function close() {
     if (busy) return;
     setError("");
-    setResult("");
+    setResult(undefined);
     setOpen(false);
   }
   return (
     <>
       <Button type="button" variant="outline" onClick={() => setOpen(true)}>
-        <ShieldCheck /> Verify backup
+        {restore ? <FolderClock /> : <ShieldCheck />}
+        {restore ? "Restore backup" : "Verify backup"}
       </Button>
       {open && (
-        <Modal title="Verify encrypted backup" close={close}>
+        <Modal
+          title={restore ? "Restore encrypted backup" : "Verify encrypted backup"}
+          close={close}
+        >
           {result ? (
             <div className="grid gap-4">
               <p role="status" className="text-sm wrap-anywhere">
-                {result}
+                {result.message}
               </p>
               <p className="text-[13px] text-muted-foreground">Your current books are unchanged.</p>
+              {result.directory && <RecoveryInstructions directory={result.directory} />}
               <Button className="justify-self-end" onClick={close}>
                 Done
               </Button>
             </div>
           ) : (
-            <form className="grid gap-4" method="post" autoComplete="off" onSubmit={verify}>
-              <p className="text-[13px] leading-5 text-muted-foreground">
-                Check that Raven can decrypt your backup and read its database on this computer.
-                This leaves your current books unchanged.
-              </p>
+            <form className="grid gap-4" method="post" autoComplete="off" onSubmit={submit}>
+              {restore ? (
+                <div className="grid gap-2 text-[13px] leading-5">
+                  <p>
+                    Raven will check the backup and restore all companies to a new folder beside
+                    your current workspace. Your current books stay open and unchanged.
+                  </p>
+                  <p className="text-muted-foreground">
+                    The restored copy is unencrypted and starts without an owner passphrase. Only
+                    restore on a trusted computer.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[13px] leading-5 text-muted-foreground">
+                  Check that Raven can decrypt your backup and read its database on this computer.
+                  This leaves your current books unchanged.
+                </p>
+              )}
               <label className={labelClass}>
                 Backup file (.raven, up to 64 MiB)
                 <Input
@@ -123,12 +180,12 @@ function VerifyBackup() {
                 />
               </label>
               <ErrorNote text={error} />
-              <footer className="flex justify-end gap-2">
+              <footer className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="outline" disabled={busy} onClick={close}>
                   Cancel
                 </Button>
                 <Button type="submit" disabled={busy}>
-                  {busy ? "Verifying…" : "Verify backup"}
+                  {busy ? progress : action}
                 </Button>
               </footer>
             </form>
@@ -140,6 +197,7 @@ function VerifyBackup() {
 }
 
 export function ProtectedBackup() {
+  const owner = useContext(SignedInOwner);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -189,7 +247,14 @@ export function ProtectedBackup() {
         <LockKeyhole />
         Download encrypted backup
       </Button>
-      <VerifyBackup />
+      <OpenBackup mode="verify" />
+      {owner ? (
+        <OpenBackup mode="restore" />
+      ) : (
+        <p className="w-full text-xs leading-5 text-muted-foreground">
+          Set a passphrase under Local access above to restore an encrypted backup to a new folder.
+        </p>
+      )}
       {open && (
         <Modal title="Encrypted backup" close={() => !busy && setOpen(false)}>
           <form className="grid gap-4" method="post" onSubmit={submit} autoComplete="off">
@@ -198,8 +263,8 @@ export function ProtectedBackup() {
               daily snapshots and regular downloads remain unencrypted.
             </p>
             <p className="text-[13px] leading-5">
-              Keep the passphrase separately. Raven cannot recover this file if you lose it.
-              Restoring requires the offline recovery tool.
+              Keep the passphrase separately. Raven cannot recover this file if you lose it. Use
+              Restore backup for files up to 64 MiB or the offline recovery tool for larger files.
             </p>
             <label className={labelClass}>
               Passphrase (12 to 256 characters)

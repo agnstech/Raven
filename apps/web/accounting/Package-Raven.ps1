@@ -37,11 +37,12 @@ foreach ($source in Get-ChildItem -LiteralPath $PSScriptRoot -File) {
 
 $runtime = @(
     'README.md', 'Start Raven.cmd', 'books.ts', 'chat.ts', 'costing.ts', 'draft.ts',
-    'idleLock.ts', 'dayBook.ts', 'purchaseCapture.ts', 'voucherResult.ts',
+    'idleLock.ts', 'dayBook.ts', 'purchaseCapture.ts', 'voucherResult.ts', 'changes.ts',
     'server/capture.ts', 'server/capture.test.ts', 'server/idleLock.test.ts',
     'financialStatements.ts', 'gst.ts', 'inventory.ts', 'notes.ts', 'quotations.ts',
     'reconciliation.ts', 'vouchers.ts', 'purchaseOrders.ts', 'allocation.ts', 'ravenGuide.ts',
-    'server/workspace.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',
+    'server/workspace.ts', 'server/booksJson.ts', 'ownerSessions.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',
+    'inventoryReconciliation.ts', 'server/inventoryReconciliation.test.ts', 'server/changes.test.ts',
     'server/workspace.test.ts', 'server/allocation.test.ts',
     'assistant/adapter.mjs', 'assistant/adapter.test.mjs', 'assistant/README.md', 'assistant/SKILL.md',
     'server/access.ts', 'server/backup.ts', 'server/http.ts', 'server/inventory.ts',

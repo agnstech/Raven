@@ -1,7 +1,23 @@
 import { useLineEntry } from "./useLineEntry";
+import {
+  line,
+  lineError,
+  normalizePastedNumber,
+  parseLine,
+  pasteLines,
+  type Line,
+} from "./billingLines";
 import { DateField } from "./DateField";
 import { BrandingFields, Logo, PaymentBlock } from "./Branding.tsx";
-import { useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  type ClipboardEvent,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -20,7 +36,7 @@ import {
   type Item,
   type Route,
 } from "./books.ts";
-import { decimal, rateText, stockBalances, stockQuantities } from "./inventory.ts";
+import { rateText, stockBalances, stockQuantities } from "./inventory.ts";
 import { paymentDueDate } from "./quotations.ts";
 import { ControlSelect } from "./ControlSelect";
 import { useConfirmation } from "./Common";
@@ -51,6 +67,10 @@ function useEditor<T>(key: string, initial: T) {
     change,
     dirty,
     clear,
+    restore(next: T) {
+      set(next);
+      clear();
+    },
     dialog,
     leave: (next: () => void) => {
       if (!dirty) return next();
@@ -302,30 +322,6 @@ function Paper({
     </article>
   );
 }
-function line(item?: Item, index = 0) {
-  return {
-    key: String(index),
-    itemId: item?.itemId ?? "",
-    hsn: item?.hsn ?? "",
-    unit: item?.unit ?? "",
-    description: item?.description ?? "",
-    quantity: String(item?.quantity ?? 1),
-    rate: item ? rateText(item.rate) : "",
-    tax: item?.taxBps ? String(item.taxBps / 100) : "",
-  };
-}
-type Line = ReturnType<typeof line>;
-function parse(row: Line): Item {
-  return {
-    ...(row.itemId ? { itemId: row.itemId } : {}),
-    hsn: row.hsn,
-    unit: row.unit,
-    description: row.description.trim(),
-    quantity: /^\d+$/.test(row.quantity) ? Number(row.quantity) : NaN,
-    rate: decimal(row.rate),
-    taxBps: row.tax ? decimal(row.tax) : 0,
-  };
-}
 function calculate(items: Item[]) {
   try {
     return totals(items);
@@ -369,10 +365,17 @@ function Compose({
     items: d?.items.map(line) ?? [line(r.suggestion?.item)],
   });
   const f = editor.value;
+  const [paste, setPaste] = useState<{
+    index: number;
+    message: string;
+    error?: true;
+    undo?: { items: Line[]; index: number; cleanIf?: typeof f };
+  }>();
   const entry = useLineEntry(f.items.length, () =>
     update({ items: [...f.items, line(undefined, Number(f.items.at(-1)?.key ?? 0) + 1)] }),
   );
   function update(patch: Partial<typeof f>) {
+    if (patch.items || patch.taxMode) setPaste(undefined);
     const next = { ...f, ...patch };
     editor.change(next, {
       companyId: books.company.id,
@@ -385,12 +388,77 @@ function Compose({
           .filter(Boolean)
           .join(" · ") || (sale ? "Sales invoice" : "Purchase bill"),
     });
+    return next;
   }
   const [error, fail] = useState(""),
     [review, show] = useState(false);
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
     party = parties.find((x) => x.id === f.partyId);
   const stock = useMemo(() => stockBalances(books), [books]);
+  function changeLine(index: number, key: keyof Line, value: string) {
+    update({ items: f.items.map((row, i) => (i === index ? { ...row, [key]: value } : row)) });
+  }
+  function pasteItems(event: ClipboardEvent<HTMLDivElement>, index: number) {
+    const target = event.target;
+    if (
+      busy ||
+      event.defaultPrevented ||
+      !(target instanceof HTMLInputElement) ||
+      !target.dataset.lineCell ||
+      target.readOnly ||
+      target.matches(":disabled")
+    )
+      return;
+    const text = event.clipboardData.getData("text/plain");
+    if (!text.includes("\t") && !/[\r\n]/.test(text.trim())) {
+      const column = target.dataset.lineCell;
+      if (
+        (column === "quantity" || column === "rate" || column === "tax") &&
+        target.selectionStart === 0 &&
+        target.selectionEnd === target.value.length
+      ) {
+        const value = normalizePastedNumber(text, column);
+        if (value && value !== text) {
+          event.preventDefault();
+          changeLine(index, column, value);
+        }
+      }
+      return;
+    }
+    event.preventDefault();
+    let result;
+    try {
+      result = pasteLines(text, f.items, f.taxMode === "none");
+    } catch (cause) {
+      setPaste((previous) => ({
+        ...previous,
+        index,
+        message: "Nothing pasted. " + message(cause),
+        error: true,
+      }));
+      return;
+    }
+    const next = update({ items: result.items });
+    setPaste({
+      index,
+      message: "Added " + result.added + (result.added === 1 ? " manual line." : " manual lines."),
+      undo: { items: f.items, index, ...(editor.dirty ? {} : { cleanIf: next }) },
+    });
+  }
+  function undoPaste() {
+    const undo = paste?.undo;
+    if (!undo) return;
+    entry.container.ref.current
+      ?.querySelectorAll<HTMLInputElement>("input[data-line-description]")
+      .item(undo.index)
+      ?.focus();
+    if (undo.cleanIf === f) {
+      editor.restore({ ...f, items: undo.items });
+      setPaste(undefined);
+    } else {
+      update({ items: undo.items });
+    }
+  }
   function chooseStock(index: number, itemId: string) {
     const selected = stock.get(itemId)?.item;
     update({
@@ -409,7 +477,7 @@ function Compose({
       }),
     });
   }
-  const convert = (row: Line) => parse(f.taxMode === "none" ? { ...row, tax: "" } : row);
+  const convert = (row: Line) => parseLine(row, f.taxMode === "none");
   const input: DocumentInput = { ...f, kind: r.kind, items: f.items.map(convert) },
     amount = calculate(input.items);
   const changes = review && amount ? stockQuantities(input.items) : undefined;
@@ -423,13 +491,8 @@ function Compose({
       const prefix = "Line " + (i + 1) + " — ";
       if (item.itemId && stock.get(item.itemId)?.item.unit !== item.unit)
         return prefix + "select the stock item again to use its current unit.";
-      if (!item.description) return prefix + "enter a description.";
-      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1)
-        return prefix + "enter a positive whole quantity.";
-      if (!Number.isSafeInteger(item.rate))
-        return prefix + "enter a non-negative rate with up to two decimal places.";
-      if (!Number.isSafeInteger(item.taxBps) || item.taxBps > 10000)
-        return prefix + "enter tax from 0 to 100% with up to two decimal places.";
+      const reason = lineError(item);
+      if (reason) return prefix + reason;
     }
     if (!amount) return "The amount is too large.";
     if (issue && !amount.total) return "Enter a positive document total.";
@@ -673,11 +736,16 @@ function Compose({
           </div>
           <div {...entry.container} className="bl-section">
             <h2>Line items</h2>
+            <p className="bl-line-help">
+              Enter moves forward, Shift+Enter goes back and ↑ ↓ move between rows. Paste Excel rows
+              to append manual lines without stock movement. Copy Description, Qty, Rate and
+              optional GST, or use all six columns in the order below.
+            </p>
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
               const balance = stock.get(row.itemId);
               return (
-                <div key={row.key} className="bl-line">
+                <div key={row.key} className="bl-line" onPaste={(event) => pasteItems(event, i)}>
                   {(stock.size > 0 || row.itemId) && (
                     <div className="bl-stock">
                       <ControlSelect
@@ -722,6 +790,7 @@ function Compose({
                           }
                           aria-label={"Line " + (i + 1) + " " + key}
                           data-line-description={key === "description" || undefined}
+                          data-line-cell={key}
                           readOnly={key === "unit" && !!row.itemId}
                           disabled={key === "tax" && f.taxMode === "none"}
                           inputMode={
@@ -733,13 +802,7 @@ function Compose({
                           }
                           placeholder={["Item or service", "Code", "1", "pcs", "0.00", "0"][j]}
                           value={key === "tax" && f.taxMode === "none" ? "" : row[key]}
-                          onChange={(e) =>
-                            update({
-                              items: f.items.map((l, n) =>
-                                n === i ? { ...l, [key]: e.target.value } : l,
-                              ),
-                            })
-                          }
+                          onChange={(e) => changeLine(i, key, e.target.value)}
                         />
                       </label>
                     ),
@@ -757,6 +820,16 @@ function Compose({
                   >
                     <Trash2 />
                   </Button>
+                  {paste?.index === i && (
+                    <div className="bl-paste">
+                      <div role={paste.error ? "alert" : "status"}>{paste.message}</div>
+                      {paste.undo && (
+                        <button type="button" className="bl-link" onClick={undoPaste}>
+                          Undo paste
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

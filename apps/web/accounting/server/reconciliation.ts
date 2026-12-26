@@ -12,7 +12,7 @@ import {
 import { Problem } from "./ledger.ts";
 
 export function applyReconciliation(
-  books: Books,
+  books: Pick<Books, "company" | "payments" | "postings" | "reconciliations">,
   c: ReconciliationCommand,
 ): { upsert: Reconciliation[]; remove: string[] } {
   if (!books.company) throw new Problem("Choose a company.");

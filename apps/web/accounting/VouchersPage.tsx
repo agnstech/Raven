@@ -16,16 +16,18 @@ import {
   journalAccounts,
   openingAccounts,
   openingSide,
-  type OpeningAccount,
+  type CustomAccount,
   type Voucher,
   type VoucherAccount,
+  type VoucherInput,
   type VoucherKind,
   type VoucherLine,
 } from "./vouchers";
 import { PagedRegister } from "./PagedRegister";
 import { ControlSelect } from "./ControlSelect";
 import { useConfirmation } from "./Common";
-import { createDraftStore } from "./draftStore";
+import { expensePaise as paise, validExpenseDate } from "./expenseDraft";
+import { drafts, readVoucherDraft, type DraftLine, type VoucherDraft } from "./voucherDraftStore";
 import "./accounts.css";
 import "./vouchers.css";
 
@@ -37,31 +39,6 @@ const kinds = {
   journal: "Manual journal",
 } satisfies Record<VoucherKind, string>;
 const kindKeys = Object.keys(kinds) as VoucherKind[];
-type DraftLine = {
-  key: number;
-  account: (typeof journalAccounts)[number];
-  debit: string;
-  credit: string;
-};
-type VoucherDraft = {
-  kind: VoucherKind;
-  date: string;
-  cash: "Cash" | "Bank";
-  opening: OpeningAccount;
-  amount: string;
-  memo: string;
-  reference: string;
-  rows: DraftLine[];
-};
-const drafts = createDraftStore<VoucherDraft>();
-
-// Convert the digits directly so fractions never pass through floating-point arithmetic.
-function paise(value: string) {
-  const parts = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
-  if (!parts) return NaN;
-  const amount = Number(parts[1] + (parts[2] ?? "").padEnd(2, "0"));
-  return Number.isSafeInteger(amount) && amount > 0 ? amount : NaN;
-}
 
 // Keep the final paise exact even when dividing a large safe integer by 100 loses precision.
 function money(amount: number) {
@@ -74,17 +51,19 @@ function money(amount: number) {
 function accounts(
   kind: Exclude<VoucherKind, "journal">,
   cash: "Cash" | "Bank",
-  opening: OpeningAccount,
+  opening: VoucherAccount,
+  expense: VoucherAccount,
+  custom: CustomAccount[],
 ): [VoucherAccount, VoucherAccount] {
   switch (kind) {
     case "expense":
-      return ["Expenses", cash];
+      return [expense, cash];
     case "transfer":
       return [cash === "Cash" ? "Bank" : "Cash", cash];
     case "capital":
       return [cash, "Capital"];
     case "opening":
-      return openingSide(opening) === "credit"
+      return openingSide(opening, custom) === "credit"
         ? ["Opening equity", opening]
         : [opening, "Opening equity"];
   }
@@ -94,8 +73,17 @@ function total(lines: VoucherLine[], side: "debit" | "credit") {
   return lines.reduce((sum, line) => sum + line[side], 0);
 }
 
-function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLine[]) => void }) {
-  const unused = journalAccounts.find((account) => !rows.some((row) => row.account === account));
+function Journal({
+  rows,
+  setRows,
+  choices,
+}: {
+  rows: DraftLine[];
+  setRows: (rows: DraftLine[]) => void;
+  choices: VoucherAccount[];
+}) {
+  const used = new Set(rows.map((row) => row.account));
+  const unused = choices.find((account) => !used.has(account));
   return (
     <div className="vo-journal">
       {rows.map((row, i) => {
@@ -108,13 +96,15 @@ function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLi
               <ControlSelect
                 value={row.account}
                 aria-label={`Account ${i + 1}`}
-                onChange={(e) => update({ account: e.target.value as DraftLine["account"] })}
+                onChange={(e) => update({ account: e.target.value })}
               >
-                {journalAccounts.map((account) => (
-                  <option
-                    key={account}
-                    disabled={rows.some((r) => r !== row && r.account === account)}
-                  >
+                {!choices.includes(row.account) && (
+                  <option disabled value={row.account}>
+                    {row.account} (unavailable)
+                  </option>
+                )}
+                {choices.map((account) => (
+                  <option key={account} disabled={row.account !== account && used.has(account)}>
                     {account}
                   </option>
                 ))}
@@ -176,23 +166,19 @@ function Journal({ rows, setRows }: { rows: DraftLine[]; setRows: (rows: DraftLi
 
 function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => void }) {
   const companyId = p.books.company.id;
-  const [form, setForm] = useState<VoucherDraft>(
-    () =>
-      drafts.get(companyId) ?? {
-        kind: "expense",
-        date: today(),
-        cash: "Cash",
-        opening: "Cash",
-        amount: "",
-        memo: "",
-        reference: "",
-        rows: [
-          { key: 0, account: "Expenses", debit: "", credit: "" },
-          { key: 1, account: "Bank", debit: "", credit: "" },
-        ],
-      },
-  );
-  const { kind, date, cash, opening, amount, memo, reference, rows } = form;
+  const [form, setForm] = useState(() => readVoucherDraft(companyId));
+  const { request, dialog } = useConfirmation();
+  const { kind, date, cash, opening, expense, amount, memo, reference, rows } = form;
+  const custom = (p.books.customAccounts ?? []).filter((account) => !account.archived);
+  const openings = [
+    ...openingAccounts,
+    ...custom.filter((account) => openingSide(account.group)).map((account) => account.name),
+  ];
+  const expenses = [
+    "Expenses",
+    ...custom.filter((account) => account.group === "Expenses").map((account) => account.name),
+  ];
+  const journal = [...journalAccounts, ...custom.map((account) => account.name)];
   const [error, fail] = useState("");
   function update(change: Partial<VoucherDraft>) {
     const next = { ...form, ...change };
@@ -206,7 +192,10 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
     () => kind === "opening" && activeOpening(p.books.vouchers, opening),
     [kind, p.books.vouchers, opening],
   );
-  const pair = kind === "journal" ? null : accounts(kind, cash, opening);
+  const pair =
+    kind === "journal"
+      ? null
+      : accounts(kind, cash, opening, expense, p.books.customAccounts ?? []);
   const lines: VoucherLine[] = pair
     ? [
         { account: pair[0], debit: paise(amount), credit: 0 },
@@ -218,16 +207,54 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
         credit: row.credit ? paise(row.credit) : 0,
       }));
   const debit = total(lines, "debit");
+  const unavailable =
+    (kind === "expense" && !expenses.includes(expense)) ||
+    (kind === "opening" && !openings.includes(opening)) ||
+    (kind === "journal" && rows.some((row) => !journal.includes(row.account)));
   const credit = total(lines, "credit");
   const safe = Number.isSafeInteger(debit) && Number.isSafeInteger(credit);
   const invalid = lines.findIndex(
     ({ debit, credit }) => !((debit > 0 && credit === 0) || (credit > 0 && debit === 0)),
   );
   const balanced = safe && invalid < 0 && debit === credit;
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function post(voucher: VoucherInput) {
+    fail("");
+    try {
+      const result = await p.save({ type: "postVoucher", voucher });
+      drafts.delete(companyId);
+      const last = result.vouchers.at(-1);
+      if (last) posted(last);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "Could not post this voucher.");
+    }
+  }
+  const approve = useStableCallback(
+    (
+      approvedForm: VoucherDraft,
+      revision: number,
+      staged: ReturnType<typeof drafts.get>,
+      voucher: VoucherInput,
+    ) => {
+      if (
+        p.busy ||
+        locked ||
+        duplicate ||
+        unavailable ||
+        form !== approvedForm ||
+        p.books.revision !== revision ||
+        !staged ||
+        drafts.get(companyId) !== staged
+      ) {
+        fail("The voucher or books changed. Check the details and review again.");
+        return;
+      }
+      void post(voucher);
+    },
+  );
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (p.busy || locked || duplicate) return;
-    if (!date || date > today()) return fail("Choose today or an earlier date.");
+    if (p.busy || locked || duplicate || unavailable) return;
+    if (!validExpenseDate(date, today())) return fail("Choose today or an earlier date.");
     if (!memo.trim()) return fail("Enter a memo for this voucher.");
     if (invalid >= 0)
       return fail(
@@ -237,21 +264,31 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
       );
     if (!safe) return fail("The journal total is too large.");
     if (!balanced) return fail("Debits and credits must balance before posting.");
-    fail("");
-    try {
-      const result = await p.save({
-        type: "postVoucher",
-        voucher: { kind, date, memo: memo.trim(), reference: reference.trim(), lines },
-      });
-      drafts.delete(companyId);
-      const last = result.vouchers.at(-1);
-      if (last) posted(last);
-    } catch (e) {
-      fail(e instanceof Error ? e.message : "Could not post this voucher.");
+    const voucher = { kind, date, memo: memo.trim(), reference: reference.trim(), lines };
+    if (!form.assistant) {
+      void post(voucher);
+      return;
     }
+    const revision = p.books.revision;
+    const staged = drafts.get(companyId);
+    request({
+      title: "Post voucher?",
+      description: [
+        `${kinds[kind]} · ${displayDate(date)}`,
+        voucher.memo,
+        ...(voucher.reference ? [`Reference ${voucher.reference}`] : []),
+        ...lines.map(
+          (line) =>
+            `${line.debit ? "Debit" : "Credit"} ${line.account} · ${money(line.debit || line.credit)}`,
+        ),
+      ].join("\n"),
+      action: "Post voucher",
+      onConfirm: () => approve(form, revision, staged, voucher),
+    });
   }
   return (
     <form onSubmit={submit}>
+      {dialog}
       <fieldset className="vo-entry" disabled={p.busy}>
         <div className="ac-tabs" role="group" aria-label="Voucher type">
           {kindKeys.map((k) => (
@@ -306,9 +343,14 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                 Opening account
                 <ControlSelect
                   value={opening}
-                  onChange={(e) => update({ opening: e.target.value as OpeningAccount })}
+                  onChange={(e) => update({ opening: e.target.value })}
                 >
-                  {openingAccounts.map((account) => (
+                  {!openings.includes(opening) && (
+                    <option disabled value={opening}>
+                      {opening} (unavailable)
+                    </option>
+                  )}
+                  {openings.map((account) => (
                     <option key={account}>{account}</option>
                   ))}
                 </ControlSelect>
@@ -329,6 +371,24 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                 </ControlSelect>
               </label>
             )}
+            {kind === "expense" && (expenses.length > 1 || expense !== "Expenses") && (
+              <label>
+                Expense account
+                <ControlSelect
+                  value={expense}
+                  onChange={(e) => update({ expense: e.target.value })}
+                >
+                  {!expenses.includes(expense) && (
+                    <option disabled value={expense}>
+                      {expense} (unavailable)
+                    </option>
+                  )}
+                  {expenses.map((account) => (
+                    <option key={account}>{account}</option>
+                  ))}
+                </ControlSelect>
+              </label>
+            )}
             <label>
               Amount (₹)
               <input
@@ -341,7 +401,19 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
             </label>
           </div>
         ) : (
-          <Journal rows={rows} setRows={(rows) => update({ rows })} />
+          <Journal rows={rows} choices={journal} setRows={(rows) => update({ rows })} />
+        )}
+        {(kind === "journal" || kind === "opening" || kind === "expense") && (
+          <button
+            type="button"
+            className="ac-link"
+            onClick={() => p.go({ page: "ledger", chart: true })}
+          >
+            Manage accounts
+          </button>
+        )}
+        {unavailable && (
+          <p role="alert">Choose an available account or restore it from the chart of accounts.</p>
         )}
         {locked && lock && (
           <p role="alert">Books are locked through {displayDate(lock)}. Choose a later date.</p>
@@ -377,8 +449,12 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                 </span>
               ) : null)}
           </div>
-          <button className="ac-btn primary" disabled={!!duplicate || locked} type="submit">
-            Post voucher
+          <button
+            className="ac-btn primary"
+            disabled={!!duplicate || locked || unavailable}
+            type="submit"
+          >
+            {form.assistant ? "Review voucher" : "Post voucher"}
           </button>
         </div>
       </fieldset>
@@ -635,6 +711,7 @@ function Register({ p }: { p: ScreenProps }) {
       onConfirm: () => {
         drafts.delete(companyId);
         toggle(false);
+        if (p.route.page === "vouchers" && p.route.expense) p.go({ page: "vouchers" });
       },
     });
   }

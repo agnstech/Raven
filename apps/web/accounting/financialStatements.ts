@@ -59,11 +59,12 @@ export function formatPaise(value: number | bigint, mode: "display" | "csv" = "d
 }
 
 // Reversals are separate postings. Keep both sides in turnover and let them cancel in balances.
-export function trialBalance(lines: Posting[], { from, to }: Period) {
+export function trialBalance(lines: Posting[], { from, to }: Period, groupAccounts = false) {
   const balances = new Map<Account, Balance>();
   for (const line of lines) {
     if (to && line.date > to) continue;
-    const balance = balances.get(line.account) ?? {
+    const key = groupAccounts ? (line.accountGroup ?? line.account) : line.account;
+    const balance = balances.get(key) ?? {
       opening: 0n,
       debit: 0n,
       credit: 0n,
@@ -78,7 +79,7 @@ export function trialBalance(lines: Posting[], { from, to }: Period) {
       balance.credit += credit;
     }
     balance.closing += net;
-    balances.set(line.account, balance);
+    balances.set(key, balance);
   }
   return balances;
 }
@@ -153,7 +154,7 @@ export function statementRows(lines: Posting[], period: Period, report: Report):
 }
 
 export function financialStatement(lines: Posting[], period: Period, report: Report) {
-  const balances = trialBalance(lines, period);
+  const balances = trialBalance(lines, period, true);
   const opening = (account: Account) => balances.get(account)?.opening ?? 0n;
   const closing = (account: Account) => balances.get(account)?.closing ?? 0n;
   const movement = (account: Account) => closing(account) - opening(account);

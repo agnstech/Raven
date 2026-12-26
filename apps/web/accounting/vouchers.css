@@ -29,7 +29,7 @@
   grid-template-columns: 165px minmax(0, 2fr) minmax(145px, 1fr);
 }
 .vo-simple {
-  grid-template-columns: 165px minmax(0, 205px);
+  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
 }
 .vo-entry label {
   gap: 6px;
@@ -69,6 +69,7 @@
 }
 .vo-footer strong {
   color: var(--ink);
+  overflow-wrap: anywhere;
   margin-left: 4px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;

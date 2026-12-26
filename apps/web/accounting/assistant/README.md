@@ -72,6 +72,8 @@ Use a [masked input in your user MCP configuration](https://code.visualstudio.co
 
 All lists return the matching `count`, one page of `rows` and `nextOffset`. Pass a non-null `nextOffset` as `offset` with the same filters to continue. The default page size is 20, the maximum is 50. Check `companyId` and `revision` across pages, and `asOf` for quotation expiry. Money is in integer INR paise. Stock uses whole quantities in each item's own unit.
 
+In `aara_vouchers` and `aara_day_book`, a line's `account` is a built-in label such as `Bank` or a custom account's UUID. The same UUID identifies that account in both reports, including reversals and entries for archived accounts. Raven replaces custom names with IDs before sending the snapshot. Custom account names and groups stay private.
+
 ### Reading the Day Book
 
 Supply both dates in `YYYY-MM-DD` format. The range includes both dates. For a single day, use the same date twice. Each row is one complete journal entry with its `groupId`, date, account lines, debits, credits and running `cash` and `bank` balances after the entry. Entries on the same date keep posting order. Voids and reversals appear separately from the original entries. To identify the source or status of an entry, check its event ID in Raven’s Day Book.

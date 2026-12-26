@@ -4,20 +4,28 @@ import { ChevronRight, Download, Eye, FileSpreadsheet, Search, Upload } from "lu
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Modal } from "./Common";
+import { ControlSelect } from "./ControlSelect";
 import { createDraftStore } from "./draftStore";
 import { displayDate, today, totals, type Invoice, type ScreenProps } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
 import {
   buckets2B,
+  checks2B,
   columns2B,
   example2B,
   export2B,
   fields2B,
+  filter2B,
   match2B,
   maxBytes2B,
   parse2B,
+  reviewOptions2B,
+  reviewStates2B,
+  reviewStatus2B,
   template2B,
+  type Decisions2B,
   type MatchGroup,
+  type ReviewState2B,
   type StatementRow,
 } from "./gstrMatch.ts";
 import "./accounts.css";
@@ -31,8 +39,19 @@ type Statement = {
   recipient: string;
 };
 type Source = Statement | "demo";
-const reviews = createDraftStore<{ statement: Statement; filter: string; query: string }>();
+const reviews = createDraftStore<{
+  statement: Statement;
+  filter: string;
+  query: string;
+  review: string;
+  decisions: Decisions2B;
+}>();
 type ReviewData = { invoices: Invoice[] | undefined };
+type GroupReview = ReviewData & {
+  group: MatchGroup;
+  status: ReviewState2B | null;
+  onReview: (status: ReviewState2B) => void;
+};
 
 function download(name: string, content: string) {
   const link = document.createElement("a");
@@ -142,7 +161,7 @@ function BillPreview({ bill, close }: { bill: Invoice; close: () => void }) {
   );
 }
 
-function Comparison({ group, invoices }: ReviewData & { group: MatchGroup }) {
+function Comparison({ group, invoices, status, onReview }: GroupReview) {
   const [limit, setLimit] = useState(50);
   const [billId, setBillId] = useState<string>();
   const bill = billId && invoices?.find((invoice) => invoice.id === billId);
@@ -241,12 +260,25 @@ function Comparison({ group, invoices }: ReviewData & { group: MatchGroup }) {
           Show more documents
         </Button>
       )}
+      {status && (
+        <div className="ac-row gm-decision">
+          <small>{checks2B[group.status]}</small>
+          <div className="ac-tabs" role="group" aria-label="Discrepancy review status">
+            {reviewOptions2B(group).map((state) => (
+              <button key={state} aria-pressed={state === status} onClick={() => onReview(state)}>
+                {state}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {bill && <BillPreview bill={bill} close={() => setBillId(undefined)} />}
     </div>
   );
 }
 
-function Result({ group, invoices, month }: ReviewData & { group: MatchGroup; month: string }) {
+function Result({ month, ...props }: GroupReview & { month: string }) {
+  const { group, status } = props;
   const [open, setOpen] = useState(false);
   const doc = group.books[0] ?? group.statement[0]!;
   const outside = !doc.date.startsWith(month);
@@ -256,8 +288,9 @@ function Result({ group, invoices, month }: ReviewData & { group: MatchGroup; mo
         <span>
           <bdi>{doc.reference || "No reference"}</bdi>
           <small>
-            {displayDate(doc.date)}
-            {outside && " · Other month"}
+            {group.status === "Duplicate"
+              ? "FY " + group.fy
+              : displayDate(doc.date) + (outside ? " · Other month" : "")}
           </small>
         </span>
         <span>
@@ -281,10 +314,11 @@ function Result({ group, invoices, month }: ReviewData & { group: MatchGroup; mo
         ))}
         <span className="gm-status" data-status={group.status}>
           {group.status}
+          {status && <small data-review={status}>{status}</small>}
         </span>
         <ChevronRight size={15} />
       </button>
-      {open && <Comparison group={group} invoices={invoices} />}
+      {open && <Comparison {...props} />}
     </div>
   );
 }
@@ -307,31 +341,29 @@ function Review({
   const previous = saved?.statement === source ? saved : undefined;
   const [filter, setFilter] = useState(previous?.filter ?? "All");
   const [query, setQuery] = useState(previous?.query ?? "");
+  const [review, setReview] = useState(previous?.review ?? "All");
+  const [decisions, setDecisions] = useState<Decisions2B>(() => previous?.decisions ?? new Map());
   useEffect(() => {
-    if (source !== "demo") reviews.set(companyId, { statement: source, filter, query });
-  }, [companyId, source, filter, query]);
+    if (source !== "demo")
+      reviews.set(companyId, { statement: source, filter, query, review, decisions });
+  }, [companyId, source, filter, query, review, decisions]);
   const [limit, setLimit] = useState(50);
-  const counts = useMemo(() => {
-    const totals = new Map<string, number>([["All", groups.length]]);
-    for (const group of groups) totals.set(group.status, (totals.get(group.status) ?? 0) + 1);
-    return totals;
-  }, [groups]);
-  const visible = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return groups.filter(
-      (group) =>
-        (filter === "All" || group.status === filter) &&
-        (!term ||
-          [...group.books, ...group.statement].some((row) =>
-            [row.supplier, row.gstin, row.reference, "bill" in row ? row.bill : ""].some((s) =>
-              s.toLowerCase().includes(term),
-            ),
-          )),
-    );
-  }, [groups, filter, query]);
+  const { counts, visible, totals } = useMemo(
+    () => filter2B(groups, decisions, filter, review, query),
+    [groups, decisions, filter, review, query],
+  );
+  const discrepancies = groups.length - (counts.get("Matched") ?? 0);
+  function mark(group: MatchGroup, status: ReviewState2B) {
+    setDecisions((current) => {
+      const next = new Map(current);
+      if (status === "To review") next.delete(group.key);
+      else next.set(group.key, { status, books: group.books });
+      return next;
+    });
+  }
   return (
     <>
-      <div className="gm-buckets" role="group" aria-label="Filter by review status">
+      <div className="gm-buckets" role="group" aria-label="Filter by match result">
         {["All", ...buckets2B].map((label) => (
           <button
             key={label}
@@ -347,13 +379,36 @@ function Review({
         ))}
       </div>
       <div className="ac-row">
-        <h2 aria-live="polite">
-          Invoice groups{" "}
-          <small>
-            · {visible.length} of {groups.length}
-          </small>
-        </h2>
+        <div aria-live="polite">
+          <h2>
+            Invoice groups{" "}
+            <small>
+              · {visible.length} of {groups.length}
+            </small>
+          </h2>
+          {discrepancies > 0 && (
+            <small>
+              Discrepancies reviewed · {counts.get("Reviewed") ?? 0} of {discrepancies} ·{" "}
+              {counts.get("Follow up") ?? 0} for follow-up
+            </small>
+          )}
+        </div>
         <div className="ac-tools">
+          <ControlSelect
+            aria-label="Filter by review status"
+            value={review}
+            onChange={(event) => {
+              setReview(event.target.value);
+              setLimit(50);
+            }}
+          >
+            <option value="All">All review states</option>
+            {reviewStates2B.map((state) => (
+              <option key={state} value={state}>
+                {state} ({counts.get(state) ?? 0})
+              </option>
+            ))}
+          </ControlSelect>
           <label className="ac-search">
             <Search size={15} />
             <Input
@@ -374,7 +429,7 @@ function Review({
             onClick={() =>
               download(
                 (invoices ? "" : "demo-") + "gstr-2b-review-" + month,
-                export2B(visible, month, company),
+                export2B(visible, month, company, decisions),
               )
             }
           >
@@ -384,6 +439,23 @@ function Review({
       </div>
       {visible.length ? (
         <div className="gm-register">
+          <div className="gm-totals">
+            <div>
+              <strong>Filtered totals</strong>
+              <small>Includes duplicate rows</small>
+            </div>
+            {[
+              { label: "Books", value: totals.books, tax: totals.booksTax },
+              { label: "2B", value: totals.statement, tax: totals.statementTax },
+              { label: "Books less 2B", value: totals.difference, tax: totals.taxDifference },
+            ].map(({ label, value, tax }) => (
+              <div key={label}>
+                <small>{label}</small>
+                <strong>{formatPaise(value)}</strong>
+                <small>Tax {formatPaise(tax)}</small>
+              </div>
+            ))}
+          </div>
           <div className="gm-row gm-head" aria-hidden="true">
             <span>Invoice / Date</span>
             <span>Supplier / GSTIN</span>
@@ -392,7 +464,14 @@ function Review({
             <span>Result</span>
           </div>
           {visible.slice(0, limit).map((group) => (
-            <Result key={group.key} group={group} invoices={invoices} month={month} />
+            <Result
+              key={group.key}
+              group={group}
+              invoices={invoices}
+              month={month}
+              status={reviewStatus2B(group, decisions)}
+              onReview={(status) => mark(group, status)}
+            />
           ))}
           {visible.length > limit && (
             <div className="gm-more">
@@ -410,6 +489,8 @@ function Review({
             onClick={() => {
               setQuery("");
               setFilter("All");
+              setReview("All");
+              setLimit(50);
             }}
           >
             Clear filters
@@ -417,8 +498,11 @@ function Review({
         </div>
       )}
       <small>
-        Expand a group to compare dates and amounts. Counts cover all groups. CSV includes every
-        filtered group with one row per source document.
+        Expand a discrepancy to update its review status. Duplicate and Check bill groups stay open
+        until the source data is corrected. Reviewing a group leaves its match result unchanged.
+        Counts cover all groups. Filtered totals and CSV include every source row, including
+        duplicates. Tax includes unallocated book tax and any 2B cess. CSV differences appear once
+        per group.
       </small>
     </>
   );
@@ -619,7 +703,8 @@ function Workspace({ books }: ScreenProps) {
       )}
       <small>
         Offline review only · No changes to books, ITC eligibility decisions, filing or
-        transmission. Statements stay in this tab until you clear them, lock Raven or reload.
+        transmission. Export before replacing or clearing the statement, locking Raven or reloading.
+        Review statuses stay in this tab with the statement.
       </small>
     </div>
   );

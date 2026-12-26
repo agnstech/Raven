@@ -21,18 +21,56 @@ export function useLineEntry(count: number, append: () => void) {
     next.current = null;
   }, [count]);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { target, key, shiftKey } = event;
     if (
-      event.key !== "Enter" ||
-      !(event.ctrlKey || event.metaKey) ||
       event.altKey ||
-      event.shiftKey ||
       event.nativeEvent.isComposing ||
       event.defaultPrevented ||
-      !(event.target instanceof HTMLInputElement)
+      !(target instanceof HTMLInputElement) ||
+      target.matches(":disabled")
     )
       return;
-    event.preventDefault();
-    if (!event.repeat) add();
+    if (event.ctrlKey || event.metaKey) {
+      if (key === "Enter" && !shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) add();
+      }
+      return;
+    }
+    const column = target.dataset.lineCell;
+    if (!column || (shiftKey && key !== "Enter")) return;
+    if (key === "Enter") {
+      event.preventDefault();
+      if (event.repeat) return;
+      target.ownerDocument.documentElement.dataset.keyboard = "true";
+    }
+    const vertical = key === "ArrowUp" || key === "ArrowDown";
+    const backward = shiftKey || key === "ArrowUp" || key === "ArrowLeft";
+    if (!vertical && key !== "Enter") {
+      if (key !== "ArrowLeft" && key !== "ArrowRight") return;
+      const edge = backward ? 0 : target.value.length;
+      if (target.selectionStart !== edge || target.selectionEnd !== edge) return;
+    }
+    const cells = Array.from(
+      event.currentTarget.querySelectorAll<HTMLInputElement>("input[data-line-cell]"),
+    );
+    const step = backward ? -1 : 1;
+    for (let i = cells.indexOf(target) + step; i >= 0 && i < cells.length; i += step) {
+      const cell = cells[i];
+      if (
+        !cell ||
+        cell.readOnly ||
+        cell.matches(":disabled") ||
+        (vertical && cell.dataset.lineCell !== column)
+      )
+        continue;
+      event.preventDefault();
+      target.ownerDocument.documentElement.dataset.keyboard = "true";
+      cell.focus();
+      cell.select();
+      return;
+    }
+    if (key === "Enter" && !backward) add();
   }
   return {
     container: { ref, onKeyDown },

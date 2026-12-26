@@ -10,6 +10,7 @@ import { emptyDetails } from "../books.ts";
 import { LocalAccess } from "./access.ts";
 import { createApp } from "./http.ts";
 import { Ledger } from "./ledger.ts";
+import { mergeChanges } from "../changes.ts";
 import { mergeVoucher } from "../voucherResult.ts";
 import { claimWorkspace } from "./workspace.ts";
 
@@ -219,3 +220,31 @@ NodeTest.test(
     NodeAssert.equal((await fetch(path, { headers: owner })).status, 401);
   },
 );
+
+NodeTest.test("HTTP changes merge to the same books with compressed and plain reads", async (t) => {
+  const { url, create } = await setup(t);
+  const initial = create("Transport");
+  const companyId = initial.company!.id;
+  const response = await fetch(new URL("/api/command", url), {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", "X-Raven-Result": "changes-v1" },
+    body: JSON.stringify({
+      companyId,
+      revision: initial.revision,
+      requestId: "expense-ledger",
+      command: { type: "createAccount", name: "Courier", group: "Expenses" },
+    }),
+  });
+  NodeAssert.equal(response.status, 200);
+  const result = await response.json();
+  NodeAssert.equal(result.kind, "changes-v1");
+  NodeAssert.equal(result.edits.length, 1);
+  const merged = mergeChanges(JSON.parse(JSON.stringify(initial)), result);
+  for (const encoding of ["gzip", "identity", "gzip;q=0"]) {
+    const opened = await fetch(new URL("/api/books?companyId=" + companyId, url), {
+      headers: { ...headers, "Accept-Encoding": encoding },
+    });
+    NodeAssert.equal(opened.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
+    NodeAssert.deepEqual(await opened.json(), merged);
+  }
+});

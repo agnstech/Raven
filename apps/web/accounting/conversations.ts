@@ -267,7 +267,7 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
     asOf,
   );
   const cash = cashData(books);
-  const balances = trialBalance(books.postings, { from: "", to: "" });
+  const balances = trialBalance(books.postings, { from: "", to: "" }, true);
   const inventory = Array.from(stockBalances(books).values());
   const open = rows
     .filter((i) => outstanding(i) > 0)
@@ -326,9 +326,12 @@ export function promptFor(
       (t) =>
         !t.error &&
         !t.attachment &&
+        t.provider !== "offline" &&
         !t.invoiceMode &&
-        // Older invoice suggestions predate the invoiceMode field.
-        !t.answer.links.some((link) => link.route.page === "compose") &&
+        // Older suggestions can still have links even without draft metadata.
+        !t.answer.links.some(
+          ({ route }) => route.page === "compose" || (route.page === "vouchers" && !!route.expense),
+        ) &&
         (scope !== "document" || (!!documentId && t.documentId === documentId)) &&
         t.provider === thread.choice.provider &&
         t.scope === scope &&

@@ -107,6 +107,7 @@ await backups.run();
 const server = createApp(ledger, undefined, undefined, access, backups, {
   service,
   workspaceId: workspaceId(),
+  workspaceDirectory: NodeFS.realpathSync.native(directory),
 });
 server.once("close", () => access.close());
 server.listen(port, "127.0.0.1", () => {

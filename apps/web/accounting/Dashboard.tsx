@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -16,11 +16,16 @@ import {
   UserRoundPlus,
   ScrollText,
 } from "lucide-react";
+import { InlineButton } from "~/components/ui/button";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
+import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
 import { invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
 import { Badge, Initial, status } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { PagedRegister } from "./PagedRegister";
+import type { Voucher } from "./vouchers";
 import "./dashboard.css";
+import "./expenseReview.css";
 
 const months = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
 const fy = (day: string) => Number(day.slice(0, 4)) - (Number(day.slice(5, 7)) < 4 ? 1 : 0);
@@ -416,6 +421,186 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
     </section>
   );
 }
+function ExpenseRow({ finding, go }: { finding: ExpenseFinding; go: ScreenProps["go"] }) {
+  const { vouchers, amount, account, paidFrom, highAgainstMedian } = finding;
+  const first = vouchers[0]!;
+  const duplicate = vouchers.length > 1;
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <li className="expense-finding">
+      <div>
+        <strong>
+          {money(amount)}
+          {duplicate && " each"}
+        </strong>
+        <p>
+          {displayDate(first.date)} · <bdi>{account}</bdi> · {paidFrom}
+        </p>
+      </div>
+      <div>
+        {duplicate && (
+          <div>
+            <span>Possible duplicate</span>
+            <p>
+              {vouchers.length} entries with the same{" "}
+              {first.reference.trim() ? "reference" : "memo"} ·{" "}
+              <bdi>{first.reference.trim() || first.memo}</bdi>
+            </p>
+          </div>
+        )}
+        {highAgainstMedian !== undefined && (
+          <div>
+            <span>Unusually high amount</span>
+            <p>
+              At least 3× this account’s median · {money(highAgainstMedian)} across 5 prior expenses
+            </p>
+          </div>
+        )}
+        {!duplicate && (
+          <p>
+            <bdi>{first.memo}</bdi>
+            {first.reference && (
+              <>
+                {" "}
+                · Ref. <bdi>{first.reference}</bdi>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+      {duplicate ? (
+        <InlineButton aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Hide vouchers" : "Compare vouchers"} <ChevronDown size={14} />
+        </InlineButton>
+      ) : (
+        <InlineButton onClick={() => go({ page: "vouchers", id: first.id })}>
+          Open voucher <ChevronRight size={14} />
+        </InlineButton>
+      )}
+      {duplicate && expanded && (
+        <div className="expense-matches">
+          <PagedRegister rows={vouchers} label="Matching expense vouchers">
+            {(visible) =>
+              visible.map((v) => (
+                <button
+                  className="expense-match"
+                  key={v.id}
+                  onClick={() => go({ page: "vouchers", id: v.id })}
+                >
+                  <bdi>{v.memo}</bdi>
+                  <small>
+                    {v.reference && (
+                      <>
+                        Ref. <bdi>{v.reference}</bdi> ·{" "}
+                      </>
+                    )}
+                    #{v.id.slice(0, 8)}
+                  </small>
+                  <ChevronRight size={14} />
+                </button>
+              ))
+            }
+          </PagedRegister>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const expenseFilters = ["All", "Possible duplicates", "High amounts"] as const;
+
+function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps["go"] }) {
+  const { checked, groups } = useMemo(() => {
+    const { checked, findings } = reviewExpenses(vouchers);
+    return {
+      checked,
+      groups: {
+        All: findings,
+        "Possible duplicates": findings.filter((f) => f.vouchers.length > 1),
+        "High amounts": findings.filter((f) => f.highAgainstMedian !== undefined),
+      },
+    };
+  }, [vouchers]);
+  const [filter, setFilter] = useState<(typeof expenseFilters)[number]>("All");
+  const [all, setAll] = useState(false);
+  const preview = 3;
+  const count = groups.All.length;
+  const showFilters =
+    count > preview &&
+    groups["Possible duplicates"].length > 0 &&
+    groups["High amounts"].length > 0;
+  const selected = showFilters ? filter : "All";
+  const rows = groups[selected];
+  const summary = count
+    ? `${count.toLocaleString("en-IN")} suggestion${count === 1 ? "" : "s"}`
+    : "No matches for these rules";
+  return (
+    <section className="surface expense-review" aria-label="Expense review">
+      <header>
+        <div>
+          <h2>Expense review</h2>
+          <p>
+            {checked === 0
+              ? "No active expense vouchers to check."
+              : `${checked.toLocaleString("en-IN")} checked · ${summary}`}
+          </p>
+        </div>
+        {count > preview && (
+          <div className="filters">
+            {showFilters && (
+              <div role="group" aria-label="Expense review filter">
+                {expenseFilters.map((name) => (
+                  <button
+                    key={name}
+                    aria-pressed={selected === name}
+                    onClick={() => {
+                      setFilter(name);
+                      setAll(false);
+                    }}
+                  >
+                    {name} · {groups[name].length.toLocaleString("en-IN")}
+                  </button>
+                ))}
+              </div>
+            )}
+            {rows.length > preview && (
+              <button aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? "Show less" : "View all"}
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+      <PagedRegister
+        key={selected}
+        label="Expense review pages"
+        rows={all ? rows : rows.slice(0, preview)}
+      >
+        {(visible) => (
+          <ul>
+            {visible.map((finding) => (
+              <ExpenseRow key={finding.vouchers[0]!.id} finding={finding} go={go} />
+            ))}
+          </ul>
+        )}
+      </PagedRegister>
+      <details>
+        <summary>How expenses are checked</summary>
+        <p>
+          Raven checks all dates locally and skips reversed vouchers. Possible duplicates share a
+          date, amount, expense account, payment account and reference. If both references are
+          blank, the memos must match. Case and extra spaces are ignored.
+        </p>
+        <p>
+          A high amount is at least 3× the median of the last five expenses on the same expense
+          account from earlier dates. This check needs all five. Matches can be legitimate.
+          Reviewing them leaves your books unchanged.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 export function Overview(p: ScreenProps) {
   const { books, go } = p,
     [month, setMonth] = useState("");
@@ -529,6 +714,7 @@ export function Overview(p: ScreenProps) {
         />
         <Receivables docs={sales} p={p} />
       </div>
+      <ExpenseReview key={books.company.id} vouchers={books.vouchers} go={go} />
       <Recent p={p} month={month} clear={() => setMonth("")} />
     </div>
   );

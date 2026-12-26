@@ -45,7 +45,9 @@ import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useConversations } from "./conversations";
 import { useWorkspaceSync } from "./workspaceSync";
+import { WorkspaceTabs } from "./WorkspaceTabs";
 import { mergeVoucher } from "./voucherResult";
+import { mergeChanges } from "./changes";
 
 import { Billing } from "./Billing";
 import { Brand, status, Initial, Modal, ErrorNote } from "./Common";
@@ -169,6 +171,7 @@ function Find({
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
     commandLink("Capture bill from image", { page: "capture" }),
     commandLink("New voucher or expense", { page: "vouchers", create: true }),
+    commandLink("Chart of accounts", { page: "ledger", chart: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
     commandLink("AI providers and models", { page: "settings", section: "providers" }),
     commandLink("MCP connections", { page: "settings", section: "connections" }),
@@ -178,6 +181,10 @@ function Find({
   const matches = q
     ? [
         ...options.filter((x) => x.label.toLowerCase().includes(q)),
+        ...(books.customAccounts ?? [])
+          .filter((x) => x.name.toLowerCase().includes(q))
+          .slice(0, 12)
+          .map((x) => commandLink(x.name + " · Ledger", { page: "ledger", account: x.name })),
         ...books.parties
           .filter((x) => [x.name, x.email, x.taxId, x.phone].join(" ").toLowerCase().includes(q))
           .slice(0, 15)
@@ -589,6 +596,13 @@ function Shell({
             <span>Chat</span>
           </button>
         </header>
+        <WorkspaceTabs
+          key={company.id}
+          route={route}
+          go={go}
+          active={active}
+          label={label ?? active}
+        />
         {backupFailed && (
           <div role="alert" className="rv-sync">
             <span>Daily backup failed. Save a separate copy of your books.</span>
@@ -642,7 +656,16 @@ function Shell({
               ) : route.page === "inventory" ? (
                 <InventoryPage key={route.create ? "create" : "browse"} {...p} />
               ) : route.page === "vouchers" ? (
-                <VouchersPage key={route.create ? "create" : "browse"} {...p} />
+                <VouchersPage
+                  key={
+                    route.expense
+                      ? JSON.stringify(route.expense)
+                      : route.create
+                        ? "create"
+                        : "browse"
+                  }
+                  {...p}
+                />
               ) : route.page === "banking" ? (
                 <ReconciliationPage {...p} />
               ) : route.page === "ageing" ? (
@@ -839,16 +862,21 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
     headers: {
       "X-Aara": "1",
       "Content-Type": "application/json",
-      ...(base ? { "X-Raven-Result": "voucher-v1" } : {}),
+      ...(base ? { "X-Raven-Result": "changes-v1" } : {}),
     },
     ...(body ? { method: "POST", body } : {}),
     signal: AbortSignal.timeout(25000),
   });
-  const value = await res.json();
+  const value = await res.json().catch(() => {
+    throw new Error(
+      "The transfer was interrupted. Refresh your books and check recent entries before retrying.",
+    );
+  });
   if (!res.ok) throw new Error(value.error || "Unable to open your books.");
   if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
-  const books: Books = value;
+  const books: Books = base && value.kind === "changes-v1" ? mergeChanges(base, value) : value;
   if (
+    !Array.isArray(books.customAccounts) ||
     !Array.isArray(books.vouchers) ||
     !Array.isArray(books.audit) ||
     !Array.isArray(books.quotations) ||
@@ -919,7 +947,7 @@ function App() {
       const next = await request(
         "/api/command",
         JSON.stringify({ ...payload, requestId: retry.current.id }),
-        command.type === "postVoucher" || command.type === "reverseVoucher" ? data : undefined,
+        create ? undefined : data,
       );
       retry.current = { key: "", id: "" };
       accept(next);

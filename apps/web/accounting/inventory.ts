@@ -29,7 +29,10 @@ export function rateText(paise: number) {
   return Math.floor(paise / 100) + "." + String(paise % 100).padStart(2, "0");
 }
 
-export function usesStockItem(books: Books, id: string) {
+export function usesStockItem(
+  books: Pick<Books, "invoices" | "quotations" | "orders">,
+  id: string,
+) {
   return [books.invoices, books.quotations, books.orders].some((docs) =>
     docs.some((doc) => doc.items.some((line) => line.itemId === id)),
   );

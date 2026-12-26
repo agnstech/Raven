@@ -2,11 +2,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import type { Books } from "../books.ts";
 import { idleMinutes, type AccessStatus } from "../idleLock.ts";
+import type { OwnerSession } from "../ownerSessions.ts";
 import { Problem } from "./ledger.ts";
 
 const fresh = () => NodeCrypto.randomBytes(32).toString("base64url");
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-type Session = { absolute: number; lastActivity: number };
+type Session = { publicId: string; created: number; absolute: number; lastActivity: number };
 
 function derive(password: unknown, salt: string) {
   if (typeof password !== "string" || password.trim().length < 12 || password.length > 256)
@@ -86,10 +87,49 @@ export class LocalAccess {
       canExtend: !!session && this.deadline(session) < session.absolute,
     };
   }
-  updateIdle(cookie: string | undefined, action: "idle" | "activity", value: unknown) {
-    const now = Date.now();
+  private requireSession(cookie: string | undefined, now: number) {
     const session = this.validSession(this.session(cookie), now);
     if (!this.enabled || !session) throw new Problem("Unlock Raven to continue.", 401);
+    return session;
+  }
+  requireOwner(cookie: string | undefined) {
+    this.requireSession(cookie, Date.now());
+  }
+  private listSessions(current: Session, now: number) {
+    const result: OwnerSession[] = [];
+    for (const token of this.sessions.keys()) {
+      const session = this.validSession(token, now);
+      if (!session) continue;
+      result.push({
+        id: session.publicId,
+        current: session === current,
+        created: session.created,
+        lastActivity: session.lastActivity,
+        expires: this.deadline(session),
+      });
+    }
+    return result.sort((a, b) => Number(b.current) - Number(a.current) || b.created - a.created);
+  }
+  sessionsFor(cookie: string | undefined) {
+    const now = Date.now();
+    return this.listSessions(this.requireSession(cookie, now), now);
+  }
+  revokeSession(cookie: string | undefined, id: unknown) {
+    const now = Date.now();
+    const current = this.requireSession(cookie, now);
+    if (typeof id !== "string" || !id || id === current.publicId)
+      throw new Problem("Choose another owner session.");
+    for (const [token, session] of this.sessions) {
+      if (session.publicId === id && this.validSession(token, now)) {
+        this.sessions.delete(token);
+        return this.listSessions(current, now);
+      }
+    }
+    throw new Problem("This session has already ended. Refresh the session list.", 404);
+  }
+  updateIdle(cookie: string | undefined, action: "idle" | "activity", value: unknown) {
+    const now = Date.now();
+    const session = this.requireSession(cookie, now);
     if (action === "idle") {
       if (typeof value !== "number" || !idleMinutes.includes(value))
         throw new Problem("Choose an inactivity timeout.");
@@ -158,7 +198,12 @@ export class LocalAccess {
       const now = Date.now();
       for (const key of this.sessions.keys()) this.validSession(key, now);
       if (this.sessions.size >= 32) this.sessions.delete(this.sessions.keys().next().value!);
-      this.sessions.set(id, { absolute: now + 12 * 3600000, lastActivity: now });
+      this.sessions.set(id, {
+        publicId: NodeCrypto.randomUUID(),
+        created: now,
+        absolute: now + 12 * 3600000,
+        lastActivity: now,
+      });
       return id;
     } finally {
       this.pending = false;
@@ -189,6 +234,33 @@ export class LocalAccess {
 
 export function reportSnapshot(books: Books) {
   const company = { id: books.company?.id };
+  // Only these built-in labels can leave Raven as text, even if a ledger key is missing.
+  const publicAccounts = new Set([
+    "Cash",
+    "Bank",
+    "Expenses",
+    "Capital",
+    "Other income",
+    "Other assets",
+    "Other liabilities",
+    "Opening equity",
+    "Receivables",
+    "Payables",
+    "Sales",
+    "Purchases",
+    "Input tax",
+    "Output tax",
+  ]);
+  const custom = new Map(books.customAccounts?.map(({ name, id }) => [name, id]));
+  const usedIds = new Set<string>();
+  function accountRef(name: string) {
+    if (publicAccounts.has(name)) return name;
+    const id = custom.get(name);
+    if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id))
+      throw new Problem("Invalid ledger account.");
+    usedIds.add(id);
+    return id;
+  }
   return {
     company,
     revision: books.revision,
@@ -236,7 +308,11 @@ export function reportSnapshot(books: Books) {
       id,
       kind,
       date,
-      lines,
+      lines: lines.map(({ account, debit, credit }) => ({
+        account: accountRef(account),
+        debit,
+        credit,
+      })),
       reversed,
     })),
     postings: books.postings.map(
@@ -246,10 +322,11 @@ export function reportSnapshot(books: Books) {
         invoiceId,
         partyId,
         date,
-        account,
+        account: accountRef(account),
         debit,
         credit,
       }),
     ),
+    customAccountIds: [...usedIds],
   };
 }

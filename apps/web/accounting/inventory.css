@@ -70,3 +70,44 @@
   margin-top: 6px;
   max-width: 100ch;
 }
+.inv-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
+  gap: 14px;
+}
+.inv-checks .ac-summary {
+  display: flex;
+  flex-direction: column;
+}
+.inv-checks .ac-summary dl {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 9px;
+}
+.inv-checks .ac-summary dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inv-checks .ac-summary dd {
+  font-size: 14px;
+  text-align: right;
+}
+.inv-checks dl > div:last-child {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.inv-unavailable {
+  color: #ffbe76;
+  font-size: 13px;
+}
+.inv-bills summary {
+  cursor: pointer;
+  color: var(--violet);
+}
+.inv-bills .ac-grid {
+  margin-top: 12px;
+}

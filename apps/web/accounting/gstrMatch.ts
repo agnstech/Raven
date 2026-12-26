@@ -44,6 +44,99 @@ type Bucket = (typeof buckets2B)[number];
 type Group = { key: string; fy: string; books: PurchaseRow[]; statement: StatementRow[] };
 export type MatchGroup = Group & { status: Bucket; reason: string; differences: Field[] };
 
+const openStates2B = ["To review", "Follow up"] as const;
+export const reviewStates2B = [...openStates2B, "Reviewed"] as const;
+export type ReviewState2B = (typeof reviewStates2B)[number];
+export type Decisions2B = ReadonlyMap<string, { status: ReviewState2B; books: PurchaseRow[] }>;
+
+export function reviewOptions2B(group: MatchGroup): readonly ReviewState2B[] {
+  if (group.status === "Matched") return [];
+  return group.status === "Duplicate" || group.status === "Check bill"
+    ? openStates2B
+    : reviewStates2B;
+}
+
+export const checks2B: Record<Bucket, string> = {
+  Mismatch: "Compare the flagged fields with the supplier invoice.",
+  "Only in books": "Check other statement months and confirm the reference with the supplier.",
+  "Only in 2B": "Look for a missing bill or a different supplier reference in purchases.",
+  Duplicate: "Check each source row for repeated invoices or split entries.",
+  "Check bill": "Verify the bill reference and both GSTINs against the invoice.",
+  Matched: "",
+};
+
+export function reviewStatus2B(group: MatchGroup, decisions: Decisions2B) {
+  if (group.status === "Matched") return null;
+  const saved = decisions.get(group.key);
+  // Each statement owns its decisions, but the books can change while it stays open.
+  if (
+    !saved ||
+    !reviewOptions2B(group).includes(saved.status) ||
+    saved.books.length !== group.books.length
+  )
+    return "To review";
+  const unchanged = group.books.every((book, i) => {
+    const previous = saved.books[i]!;
+    return (
+      book === previous ||
+      (Object.keys(book) as (keyof PurchaseRow)[]).every((key) => book[key] === previous[key])
+    );
+  });
+  return unchanged ? saved.status : "To review";
+}
+
+export function totals2B(groups: readonly MatchGroup[]) {
+  let books = 0n;
+  let statement = 0n;
+  let booksTax = 0n;
+  let statementTax = 0n;
+  for (const group of groups) {
+    for (const bill of group.books) {
+      books += bill.total;
+      booksTax += bill.igst + bill.cgst + bill.sgst + bill.unallocated;
+    }
+    for (const row of group.statement) {
+      statement += row.total;
+      statementTax += row.igst + row.cgst + row.sgst + (row.cess ?? 0n);
+    }
+  }
+  return {
+    books,
+    statement,
+    booksTax,
+    statementTax,
+    difference: books - statement,
+    taxDifference: booksTax - statementTax,
+  };
+}
+
+export function filter2B(
+  groups: readonly MatchGroup[],
+  decisions: Decisions2B,
+  filter: string,
+  review: string,
+  query: string,
+) {
+  const term = query.trim().toLowerCase();
+  const counts = new Map<string, number>([["All", groups.length]]);
+  const visible = groups.filter((group) => {
+    const status = reviewStatus2B(group, decisions);
+    counts.set(group.status, (counts.get(group.status) ?? 0) + 1);
+    if (status) counts.set(status, (counts.get(status) ?? 0) + 1);
+    if (filter !== "All" && group.status !== filter) return false;
+    if (review !== "All" && status !== review) return false;
+    return (
+      !term ||
+      [...group.books, ...group.statement].some((row) =>
+        [row.supplier, row.gstin, row.reference, "bill" in row ? row.bill : ""].some((s) =>
+          s.toLowerCase().includes(term),
+        ),
+      )
+    );
+  });
+  return { counts, visible, totals: totals2B(visible) };
+}
+
 // Worksheet exports may have title rows, two header levels and quoted line breaks.
 function worksheet(source: string) {
   if (source.length > maxBytes2B || source.includes("\0"))
@@ -395,14 +488,19 @@ function csvLine(values: (string | bigint | null)[]) {
     .join(",");
 }
 
-export function export2B(groups: MatchGroup[], month: string, company: string) {
+export function export2B(
+  groups: MatchGroup[],
+  month: string,
+  company: string,
+  decisions: Decisions2B = new Map(),
+) {
   const lines = [
     csvLine([
       "Company",
       "Statement month",
       "Group",
       "Status",
-      "Review",
+      "Reason",
       "FY",
       "Source",
       "Bill / CSV line",
@@ -411,10 +509,16 @@ export function export2B(groups: MatchGroup[], month: string, company: string) {
       "Invoice number",
       ...columns2B.map((k) => fields2B[k]),
       "Unallocated book tax",
+      "Review status",
+      "Suggested check",
+      "Group invoice value (books less 2B, once per group)",
+      "Group tax (books less 2B, once per group)",
     ]),
   ];
   groups.forEach((group, i) => {
-    for (const doc of [...group.books, ...group.statement]) {
+    const status = reviewStatus2B(group, decisions);
+    const totals = totals2B([group]);
+    for (const [index, doc] of [...group.books, ...group.statement].entries()) {
       lines.push(
         csvLine([
           company,
@@ -430,6 +534,10 @@ export function export2B(groups: MatchGroup[], month: string, company: string) {
           doc.reference,
           ...columns2B.map((k) => doc[k]),
           "unallocated" in doc ? doc.unallocated : null,
+          status,
+          checks2B[group.status],
+          index === 0 ? totals.difference : null,
+          index === 0 ? totals.taxDifference : null,
         ]),
       );
     }

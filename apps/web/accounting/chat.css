@@ -639,6 +639,23 @@
 .aa-composer > p[role="status"] {
   padding: 10px 16px 0;
 }
+.aa-expense-hint {
+  padding: 10px 14px 0;
+  color: #ababb2;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rt-actions[hidden] {
+  display: none;
+}
+.aa-expense-local {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #d1d1d5;
+  font-size: 12px;
+}
 
 @media (max-height: 420px) {
   .aa-toolbar {

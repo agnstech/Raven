@@ -8,7 +8,31 @@ export const journalAccounts = [
   "Other liabilities",
 ] as const;
 export const voucherAccounts = [...journalAccounts, "Opening equity"] as const;
-export type VoucherAccount = (typeof voucherAccounts)[number];
+export const systemAccounts = [
+  ...voucherAccounts,
+  "Receivables",
+  "Payables",
+  "Sales",
+  "Purchases",
+  "Input tax",
+  "Output tax",
+] as const;
+export const accountGroups = [
+  "Expenses",
+  "Other income",
+  "Other assets",
+  "Other liabilities",
+  "Capital",
+] as const;
+export type AccountGroup = (typeof accountGroups)[number];
+export interface CustomAccount {
+  id: string;
+  name: string;
+  group: AccountGroup;
+  archived?: boolean;
+}
+// Names are immutable ledger keys. Archiving an account keeps prior postings readable.
+export type VoucherAccount = string;
 export type VoucherKind = "expense" | "transfer" | "capital" | "opening" | "journal";
 
 export interface VoucherLine {
@@ -39,11 +63,13 @@ const openingSides = {
   "Other liabilities": "credit",
   Capital: "credit",
 } as const satisfies Partial<Record<VoucherAccount, "debit" | "credit">>;
-export type OpeningAccount = keyof typeof openingSides;
-export const openingAccounts = Object.keys(openingSides) as OpeningAccount[];
+export const openingAccounts = Object.keys(openingSides);
 
-export function openingSide(account: VoucherAccount) {
-  return Object.hasOwn(openingSides, account) ? openingSides[account as OpeningAccount] : undefined;
+export function openingSide(account: VoucherAccount, customAccounts: CustomAccount[] = []) {
+  const key = customAccounts.find((item) => item.name === account)?.group ?? account;
+  return Object.hasOwn(openingSides, key)
+    ? openingSides[key as keyof typeof openingSides]
+    : undefined;
 }
 
 export function activeOpening(vouchers: Voucher[], account: VoucherAccount) {

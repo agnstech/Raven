@@ -12,7 +12,7 @@ import {
 
 const period = { from: "2026-02-01", to: "2026-02-28" };
 
-function entry(date: string, amounts: Partial<Record<Posting["account"], number>>): Posting[] {
+function entry(date: string, amounts: Record<Posting["account"], number>): Posting[] {
   return Object.entries(amounts).map(([account, value]) => ({
     id: date + account,
     groupId: date,
@@ -20,7 +20,7 @@ function entry(date: string, amounts: Partial<Record<Posting["account"], number>
     partyId: "",
     date,
     memo: "",
-    account: account as Posting["account"],
+    account,
     debit: Math.max(value, 0),
     credit: Math.max(-value, 0),
   }));

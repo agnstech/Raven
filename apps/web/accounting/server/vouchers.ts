@@ -4,6 +4,7 @@ import {
   activeOpening,
   openingSide,
   voucherAccounts,
+  type CustomAccount,
   type Voucher,
   type VoucherAccount,
   type VoucherCommand,
@@ -12,10 +13,12 @@ import {
 } from "../vouchers.ts";
 import { Problem } from "./ledger.ts";
 
-type VoucherHistory = Pick<Books, "vouchers">;
+type VoucherHistory = Pick<Books, "vouchers" | "customAccounts">;
 
-function validateLines(input: VoucherLine[]) {
-  if (!Array.isArray(input) || input.length < 2 || input.length > voucherAccounts.length)
+function validateLines(input: VoucherLine[], custom: CustomAccount[] = []) {
+  const valid = new Set<string>(voucherAccounts);
+  for (const account of custom) if (!account.archived) valid.add(account.name);
+  if (!Array.isArray(input) || input.length < 2 || input.length > valid.size)
     throw new Problem("Enter at least two lines and use each account only once.");
 
   const lines: VoucherLine[] = [];
@@ -23,8 +26,7 @@ function validateLines(input: VoucherLine[]) {
   let debits = 0;
   let credits = 0;
   for (const line of input) {
-    if (!line || !voucherAccounts.includes(line.account))
-      throw new Problem("Choose a valid voucher account.");
+    if (!line || !valid.has(line.account)) throw new Problem("Choose a valid voucher account.");
     const { account, debit, credit } = line;
     if (accounts.has(account)) throw new Problem("Use each account only once per voucher.");
     if (
@@ -48,7 +50,7 @@ function validateOpening(books: VoucherHistory, lines: VoucherLine[]) {
   const line = lines.find((item) => item.account !== "Opening equity");
   if (lines.length !== 2 || !line || !lines.some((item) => item.account === "Opening equity"))
     throw new Problem("Balance one opening account against Opening equity.");
-  const side = openingSide(line.account);
+  const side = openingSide(line.account, books.customAccounts);
   if (!side || !line[side])
     throw new Problem("Debit opening assets or credit opening liabilities and capital.");
   if (activeOpening(books.vouchers, line.account))
@@ -64,8 +66,13 @@ function validateKind(books: VoucherHistory, kind: VoucherInput["kind"], lines: 
   const fromFunds = credit === "Cash" || credit === "Bank";
   switch (kind) {
     case "expense":
-      if (lines.length !== 2 || debit !== "Expenses" || !fromFunds)
-        throw new Problem("Debit Expenses and credit Cash or Bank.");
+      if (
+        lines.length !== 2 ||
+        !fromFunds ||
+        (debit !== "Expenses" &&
+          !books.customAccounts?.some((item) => item.name === debit && item.group === "Expenses"))
+      )
+        throw new Problem("Debit an expense account and credit Cash or Bank.");
       break;
     case "transfer":
       if (lines.length !== 2 || !toFunds || !fromFunds)
@@ -104,7 +111,7 @@ function createVoucher(books: VoucherHistory, input: VoucherInput): Voucher {
     throw new Problem("Enter a memo of up to 500 characters.");
   if (typeof reference !== "string" || reference.length > 200 || reference.includes("\0"))
     throw new Problem("Enter a reference of up to 200 characters or leave it blank.");
-  const lines = validateLines(input.lines);
+  const lines = validateLines(input.lines, books.customAccounts);
   validateKind(books, kind, lines);
   return {
     id: NodeCrypto.randomUUID(),
@@ -132,6 +139,7 @@ export function applyVoucher(
     throw new Problem("Invalid voucher command.");
   }
   const groupId = voucher.reversed ? NodeCrypto.randomUUID() : voucher.id;
+  const groups = new Map(books.customAccounts?.map((item) => [item.name, item.group]));
   const postings = voucher.lines.map(({ account, debit, credit }) => ({
     id: NodeCrypto.randomUUID(),
     groupId,
@@ -141,6 +149,7 @@ export function applyVoucher(
     date: voucher.date,
     memo: voucher.reversed ? "Reverse " + voucher.memo : voucher.memo,
     account,
+    ...(groups.has(account) ? { accountGroup: groups.get(account)! } : {}),
     debit: voucher.reversed ? credit : debit,
     credit: voucher.reversed ? debit : credit,
   }));

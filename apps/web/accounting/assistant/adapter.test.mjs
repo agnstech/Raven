@@ -160,6 +160,61 @@ NodeTest.test("vouchers keep original balanced lines and identify reversals", as
   NodeAssert.equal((await data("vouchers", { kind: "transfer" }, books)).count, 0);
 });
 const period = { from: "2024-02-01", to: "2024-02-29" };
+NodeTest.test("voucher and Day Book lines share only verified custom account IDs", async () => {
+  const customAccounts = Array.from({ length: 8 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    name: secret + i,
+    group: "Other assets",
+    archived: i === 0,
+  }));
+  const ids = customAccounts.map(({ id }) => id);
+  const unused = { id: uuid(9), name: secret, group: "Expenses" };
+  const lines = [
+    ...customAccounts.map(({ name }) => ({ account: name, debit: 1, credit: 0, note: secret })),
+    { account: "Bank", debit: 0, credit: ids.length },
+  ];
+  const books = {
+    ...fixture,
+    stockItems: [],
+    invoices: [],
+    notes: [],
+    quotations: [],
+    customAccounts: [...customAccounts, unused],
+    vouchers: [{ ...voucher, kind: "journal", date: period.from, lines }],
+    postings: lines.map((line) => ({
+      ...line,
+      groupId: voucher.id,
+      voucherId: voucher.id,
+      invoiceId: "",
+      partyId: "",
+      date: period.from,
+    })),
+  };
+  const snapshot = reportSnapshot(books);
+  NodeAssert.doesNotMatch(JSON.stringify(snapshot), /IGNORE|Other assets|archived/);
+  NodeAssert.deepEqual(snapshot.customAccountIds, ids);
+  NodeAssert.throws(
+    () => reportSnapshot({ ...books, customAccounts: [] }),
+    /Invalid ledger account/,
+  );
+  for (const [tool, args] of [
+    ["vouchers", {}],
+    ["day_book", period],
+  ]) {
+    const report = await data(tool, args, snapshot);
+    NodeAssert.deepEqual(
+      report.rows[0].lines.map((line) => line.account),
+      [...ids, "Bank"],
+    );
+    NodeAssert.equal(report.customAccountIds, undefined);
+    for (const customAccountIds of [undefined, ids.slice(1), [...ids, secret], [...ids, ids[0]]]) {
+      const reply = await call(tool, args, { ...snapshot, customAccountIds });
+      NodeAssert.equal(reply.result.isError, true);
+      NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+    }
+  }
+});
+
 NodeTest.test(
   "Day Book pages use one company's posted entries and retain period totals",
   async (t) => {
@@ -365,6 +420,7 @@ NodeTest.test(
       { postings: [{ ...line, invoiceId: uuid(9) }] },
       { postings: [{ ...line, partyId: uuid(9) }] },
       { postings: [{ ...line, account: secret }] },
+      { customAccountIds: [uuid(9)], postings: [{ ...line, account: uuid(9) }] },
       { postings: [{ ...line, account: "Opening equity" }] },
       { postings: [{ ...line, groupId: secret }] },
       { postings: [{ ...line, date: "2024-02-30" }] },
