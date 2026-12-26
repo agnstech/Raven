@@ -35,7 +35,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "import",
     steps:
-      "Settings → Import contacts → Import CSV → Choose CSV (500 contacts max). Map columns and roles, preview, resolve duplicates and Confirm import.",
+      "Settings → Import data → Import CSV → Choose CSV (500 contacts max). Map columns and roles, preview, resolve duplicates and Confirm import.",
   },
   {
     title: "Issue a sales invoice",
@@ -206,6 +206,27 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "gstrmatch",
     steps:
       "GSTR-2B matching → Statement month → Choose CSV (UTF-8, one regular B2B invoice per row). Check recipient GSTIN and month. Match by supplier GSTIN, bill number and April–March FY. Expand discrepancies → Follow up or Reviewed. Reviews stay in this tab. Export filtered CSV before replacing, clearing, locking or reloading.",
+  },
+  {
+    title: "Apply or refund an advance",
+    keywords: "customer supplier deposit prepayment retainer unused money refund",
+    page: "advances",
+    steps:
+      "Advances & refunds > Record advance. Open it to apply against an issued invoice or bill for the same contact, or refund unused funds. Review movements in GST review > Advances. Tax classification is manual.",
+  },
+  {
+    title: "Import opening balances",
+    keywords: "migration CSV accounting opening equity",
+    page: "openings",
+    steps:
+      "Settings > Import data > Import balances. Review up to 500 existing accounts and the Opening equity offset before confirming. Correct an opening by reversing its voucher.",
+  },
+  {
+    title: "Close a financial year",
+    keywords: "financial year opening carry forward trial balance",
+    page: "yearEnd",
+    steps:
+      "Year-end close > choose a completed year, check balances and adjustments, then Close year with a reason. The date lock covers all earlier dates. Never repost the opening worksheet.",
   },
   {
     title: "Check the audit trail or lock a period",

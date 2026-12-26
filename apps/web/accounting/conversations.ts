@@ -6,11 +6,11 @@ import {
   netTotal,
   outstanding,
 } from "./financialStatements";
+import { appliedAdvance } from "./advances";
 import { stockBalances } from "./inventory";
-import type { Reply } from "./answers";
+import { cashContext, type Reply } from "./answers";
 import { initialSelection, type Selection } from "./chat";
-import { today, money, type Books, type Route } from "./books";
-import { cashData } from "./Overview";
+import { today, money, type Books, type Invoice, type Route } from "./books";
 import { status, useConfirmation } from "./Common";
 
 export type Scope = "none" | "totals" | "open" | "document";
@@ -220,6 +220,15 @@ export function useConversations(company: string) {
   };
 }
 export type Conversations = ReturnType<typeof useConversations>;
+const settlementBasis = "Paid combines direct payments and applied advances.";
+function documentPayments(books: Books, invoice: Invoice) {
+  const advance = appliedAdvance(books, invoice.id);
+  return {
+    paid: money(invoice.paid),
+    directPayments: money(invoice.paid - advance),
+    advanceApplied: money(advance),
+  };
+}
 export function contextFor(scope: Scope, books: Books, route: Route) {
   if (scope === "none") return "";
   const rows = books.invoices.filter((d) => d.status === "issued");
@@ -241,10 +250,11 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
         status: d.status,
         total: money(d.total),
         tax: money(d.tax),
-        paid: money(d.paid),
+        ...documentPayments(books, d),
         ...(d.status === "issued"
           ? {
               paymentStatus: status(d),
+              settlementBasis,
               noteKind: d.kind === "sale" ? "credit" : "debit",
               credited: money(d.credited ?? 0),
               netTotal: money(netTotal(d)),
@@ -266,7 +276,6 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
     rows.filter((i) => i.kind === "purchase"),
     asOf,
   );
-  const cash = cashData(books);
   const balances = trialBalance(books.postings, { from: "", to: "" }, true);
   const inventory = Array.from(stockBalances(books).values());
   const open = rows
@@ -283,9 +292,7 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
       totalsBasis: "Sales and purchases are net of active notes. Notes do not move cash.",
       receivable: money(sales.open),
       payable: money(bills.open),
-      receipts: formatPaise(cash.receipts),
-      payments: formatPaise(cash.payments),
-      cashFlowBasis: "Excludes opening balances and internal transfers. Includes capital paid in.",
+      ...cashContext(books),
       cashLedgerBalance: formatPaise(balances.get("Cash")?.closing ?? 0n),
       bankLedgerBalance: formatPaise(balances.get("Bank")?.closing ?? 0n),
       expenses: formatPaise(balances.get("Expenses")?.closing ?? 0n),
@@ -297,12 +304,13 @@ export function contextFor(scope: Scope, books: Books, route: Route) {
       openCount: open.length,
       ...(scope === "open"
         ? {
+            settlementBasis,
             earliest20: open.slice(0, 20).map((i) => ({
               number: i.number,
               contact: i.party.name,
               kind: i.kind,
               due: i.dueDate,
-              paid: money(i.paid),
+              ...documentPayments(books, i),
               credited: money(i.credited ?? 0),
               balance: money(outstanding(i)),
             })),

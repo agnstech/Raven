@@ -7,6 +7,8 @@ export function tabDestination(route: Route, previous?: Route): Route {
     return previous ?? { page: route.kind === "sale" ? "sales" : "purchases" };
   if (route.page === "quotations" && route.suggestion) return previous ?? { page: "quotations" };
   if (route.page === "capture") return previous ?? { page: "purchases" };
+  if (route.page === "advances" && (route.create || route.invoiceId))
+    return previous ?? { page: "advances" };
   if (route.page === "allocate") return previous ?? { page: "payments" };
   return route;
 }

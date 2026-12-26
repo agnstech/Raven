@@ -42,7 +42,7 @@ const categories = [
     "business GSTIN address email phone name tax invoice prefix details",
   ],
   ["invoices", "Invoices", Palette, "template style design reference image UPI logo appearance"],
-  ["import", "Import contacts", FileInput, "CSV customer supplier"],
+  ["import", "Import data", FileInput, "CSV customer supplier contacts opening balances"],
   [
     "providers",
     "AI providers",
@@ -437,7 +437,7 @@ export function SettingsDialog({
             )}
             {section === "import" && (
               <>
-                <h2>Bring contacts into Raven</h2>
+                <h2>Import data into Raven</h2>
                 <div className="rs-group">
                   <Row
                     title="Customers and suppliers"
@@ -445,6 +445,17 @@ export function SettingsDialog({
                   >
                     <Button variant="outline" onClick={() => leave(() => p.go({ page: "import" }))}>
                       Import CSV
+                    </Button>
+                  </Row>
+                  <Row
+                    title="Opening balances"
+                    hint="Bring in account balances from a CSV and review the offset to Opening equity."
+                  >
+                    <Button
+                      variant="outline"
+                      onClick={() => leave(() => p.go({ page: "openings" }))}
+                    >
+                      Import balances
                     </Button>
                   </Row>
                 </div>

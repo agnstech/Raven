@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { appliedAdvance, availableAdvance } from "./advances.ts";
 import {
   money,
   today,
@@ -125,12 +126,14 @@ function Summary({
   mode,
   amount,
   paid = 0,
+  advanceApplied = 0,
   credited = 0,
   voided = false,
 }: {
   mode?: DocumentInput["taxMode"];
   amount: ReturnType<typeof totals> | null;
   paid?: number;
+  advanceApplied?: number;
   credited?: number;
   voided?: boolean;
 }) {
@@ -161,7 +164,12 @@ function Summary({
         <>
           {paid > 0 && (
             <div>
-              Paid<span>{money(paid)}</span>
+              Direct payments<span>{money(paid - advanceApplied)}</span>
+            </div>
+          )}
+          {advanceApplied > 0 && (
+            <div>
+              Advance applied<span>{money(advanceApplied)}</span>
             </div>
           )}
           {credited > 0 && (
@@ -198,10 +206,12 @@ function Address({ title, person }: { title: string; person: Details }) {
 }
 function Paper({
   doc,
+  advanceApplied = 0,
   stamp,
   preview = false,
 }: {
   doc: Invoice;
+  advanceApplied?: number;
   stamp?: string;
   preview?: boolean;
 }) {
@@ -295,6 +305,7 @@ function Paper({
         mode={doc.taxMode}
         amount={doc}
         paid={doc.paid}
+        advanceApplied={advanceApplied}
         credited={doc.credited ?? 0}
         voided={doc.status === "void"}
       />
@@ -872,6 +883,16 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const returns = books.notes.filter((n) => n.invoiceId === d.id);
   const order = linkedOrder(books, d);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
+  const advanceApplied = appliedAdvance(books, d.id);
+  const asOf = today();
+  const canApplyAdvance =
+    open &&
+    balance > 0 &&
+    d.date <= asOf &&
+    (!books.company.lockedThrough || books.company.lockedThrough < asOf) &&
+    (books.advances ?? []).some(
+      (a) => a.partyId === d.partyId && a.kind === d.kind && availableAdvance(a) > 0,
+    );
   const quantities = stockQuantities(d.items);
   const linked = (books.stockItems ?? []).filter((item) => quantities.has(item.id));
   const [error, fail] = useState("");
@@ -925,20 +946,23 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const paper = (
     <Paper
       doc={doc}
+      advanceApplied={advanceApplied}
       stamp={
         draft
           ? "Draft"
           : !open
             ? "Void"
             : !balance
-              ? d.credited
+              ? d.credited || advanceApplied
                 ? "Settled"
                 : "Paid"
-              : d.paid
-                ? "Part paid"
-                : d.credited
-                  ? "Adjusted"
-                  : "Unpaid"
+              : advanceApplied
+                ? "Partially settled"
+                : d.paid
+                  ? "Part paid"
+                  : d.credited
+                    ? "Adjusted"
+                    : "Unpaid"
       }
     />
   );
@@ -954,6 +978,15 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
           <Printer />
           Print / Save PDF
         </Button>
+        {canApplyAdvance && (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => go({ page: "advances", invoiceId: d.id })}
+          >
+            Apply advance
+          </Button>
+        )}
         {draft ? (
           <Button disabled={busy} onClick={() => go({ page: "compose", kind: d.kind, id: d.id })}>
             <Pencil />
@@ -982,9 +1015,11 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                   ? "Voided"
                   : balance
                     ? "Due " + displayDate(d.dueDate)
-                    : d.credited
-                      ? "Settled with returns"
-                      : "Paid in full"}
+                    : advanceApplied
+                      ? "Settled in full"
+                      : d.credited
+                        ? "Settled with returns"
+                        : "Paid in full"}
             </p>
           </div>
           {d.quotationId && (
@@ -1028,7 +1063,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
             </div>
           )}
           <div className="bl-box">
-            <h3>Payment history</h3>
+            <h3>Direct payment history</h3>
             {history.length ? (
               history.map((x) => (
                 <div className="bl-payment" key={x.id}>
@@ -1055,7 +1090,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                 </div>
               ))
             ) : (
-              <p>No payments recorded.</p>
+              <p>No direct payments recorded.</p>
             )}
           </div>
           {linked.length > 0 && (
@@ -1330,7 +1365,12 @@ function Studio({ p }: { p: ScreenProps }) {
             )}
           </div>
           <div key={preview.id} className="bl-preview-page" ref={page}>
-            <Paper doc={preview} stamp={invoice ? "Preview" : "Sample"} preview />
+            <Paper
+              doc={preview}
+              advanceApplied={invoice ? appliedAdvance(p.books, invoice.id) : 0}
+              stamp={invoice ? "Preview" : "Sample"}
+              preview
+            />
           </div>
           {(t.upiId || t.bankDetails) &&
             invoice &&

@@ -1,3 +1,4 @@
+import type { Advance, AdvanceCommand } from "./advances.ts";
 import type {
   Voucher,
   VoucherAccount,
@@ -93,6 +94,9 @@ export interface Payment {
   reference: string;
 }
 export interface Posting {
+  advanceId?: string;
+  advanceEventId?: string;
+  reversesAdvanceId?: string; // Original posting group offset by this correction.
   id: string; // unique line
   groupId: string;
   reversesPaymentId?: string; // A correction and its source cancel without a bank transfer.
@@ -114,6 +118,7 @@ export interface AuditEvent {
   detail: string;
 }
 export interface Books {
+  advances?: Advance[];
   audit: AuditEvent[];
   stockItems: StockItem[];
   customAccounts?: CustomAccount[];
@@ -133,6 +138,7 @@ export interface Books {
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | AdvanceCommand
   | PurchaseOrderCommand
   | {
       type: "allocatePayment";
@@ -151,6 +157,12 @@ export type Command =
   | { type: "setAccountArchived"; id: string; archived: boolean }
   | InventoryCommand
   | ReconciliationCommand
+  | {
+      type: "importOpenings";
+      date: string;
+      rows: { account: string; debit: number; credit: number }[];
+    }
+  | { type: "closeYear"; through: string; reason: string }
   | { type: "setPeriodLock"; through: string; reason: string }
   | { type: "importParties"; parties: Omit<Party, "id">[] }
   | { type: "createCompany"; details: Details; prefix: string }
@@ -221,6 +233,14 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | {
+      page: "advances";
+      id?: string;
+      partyId?: string;
+      kind?: "sale" | "purchase";
+      create?: boolean;
+      invoiceId?: string;
+    }
   | { page: "capture" }
   | { page: "daybook" | "gstrmatch" }
   | { page: "allocate"; partyId?: string; kind?: "sale" | "purchase" }
@@ -246,7 +266,7 @@ export type Route =
       suggestion?: { customer: string; item: Item };
       partyId?: string;
     }
-  | { page: "banking" | "ageing" | "audit" | "import" }
+  | { page: "banking" | "ageing" | "audit" | "yearEnd" | "openings" | "import" }
   | {
       page: "vouchers";
       id?: string;

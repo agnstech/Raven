@@ -388,6 +388,28 @@
   letter-spacing: -0.035em;
   margin-top: 7px;
 }
+.ac-advance-balances {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 12px;
+}
+.ac-advance-balances > div {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #171719;
+  padding: 14px 16px;
+  color: var(--dim);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ac-advance-balances strong {
+  display: block;
+  margin: 4px 0 8px;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 610;
+  font-variant-numeric: tabular-nums;
+}
 .ac-picker {
   padding: 18px;
   background: #212123;

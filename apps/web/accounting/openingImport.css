@@ -1,0 +1,90 @@
+.opening-import {
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.opening-import p,
+.oi-totals dt {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.opening-import strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.opening-import :is(h1, h2) + p {
+  margin-top: 4px;
+}
+.oi-panel,
+.oi-totals {
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+.oi-file {
+  flex: 1 1 210px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.oi-file svg {
+  flex-shrink: 0;
+  color: var(--violet);
+}
+.oi-date {
+  width: min(100%, 175px);
+}
+.oi-guide {
+  display: grid;
+  gap: 10px;
+}
+.oi-guide code {
+  font-size: 13px;
+  color: var(--violet);
+  background: #101011;
+  border-radius: 7px;
+  padding: 10px 12px;
+}
+.opening-import .ac-grid {
+  max-height: min(44dvh, 500px);
+}
+.opening-import .ac-grid th {
+  position: sticky;
+  top: 0;
+}
+.opening-import .ac-grid :is(th, td) {
+  padding: 10px 12px;
+}
+.opening-import .ac-grid td:first-child {
+  min-width: 48px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.opening-import .ac-grid td:nth-child(2),
+.opening-import .ac-grid td.oi-issue {
+  min-width: 165px;
+}
+.oi-issue {
+  color: #ff958a;
+}
+.oi-ready {
+  color: #75d8a4;
+}
+.oi-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 12px;
+}
+.oi-totals dd {
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 580;
+}
+.opening-import dialog .oi-totals {
+  margin-block: 16px;
+}
+.opening-import footer p {
+  flex: 1 1 260px;
+}

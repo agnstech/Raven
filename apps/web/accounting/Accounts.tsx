@@ -1,10 +1,10 @@
+import { LedgerExport as Export } from "./LedgerExport";
 import { DateField } from "./DateField";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowDownLeft,
   ArrowUpRight,
-  Download,
   Plus,
   Search,
   BookOpen,
@@ -20,6 +20,7 @@ import {
   type Posting,
 } from "./books";
 import { status } from "./Common";
+import { availableAdvance, type Advance } from "./advances";
 import {
   financialStatement,
   financialYears,
@@ -39,45 +40,9 @@ import {
 } from "./vouchers";
 import { ControlSelect } from "./ControlSelect";
 import { PagedRegister } from "./PagedRegister";
-import { PartyStatement, PaymentReceipt } from "./PartyDocuments";
+import { advancePostingLabel, PartyStatement, PaymentReceipt } from "./PartyDocuments";
 import "./accounts.css";
 
-type Cell = string | number | bigint;
-function Export({ name, rows }: { name: string; rows: Cell[][] | (() => Cell[][]) }) {
-  function download() {
-    const data = (typeof rows === "function" ? rows() : rows)
-      .map((row) =>
-        row
-          .map((value) => {
-            const s =
-              typeof value !== "string"
-                ? money(value, "csv")
-                : /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value)
-                  ? "'" + value
-                  : value;
-            return '"' + s.replaceAll('"', '""') + '"';
-          })
-          .join(","),
-      )
-      .join("\r\n");
-    const a = document.createElement("a");
-    const url = URL.createObjectURL(new Blob(["\ufeff", data], { type: "text/csv;charset=utf-8" }));
-    a.href = url;
-    a.download = name + ".csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
-  return (
-    <button
-      className="ac-btn"
-      onClick={download}
-      disabled={typeof rows !== "function" && rows.length < 2}
-    >
-      <Download size={15} />
-      Export CSV
-    </button>
-  );
-}
 function Heading({ title, children }: { title: string; children: ReactNode }) {
   return (
     <header className="ac-row">
@@ -261,6 +226,16 @@ function balances(invoices: Invoice[]) {
   }
   return (id: string) => totals.get(id) ?? { sale: 0, purchase: 0 };
 }
+const advanceKinds = ["sale", "purchase"] as const;
+const advanceNames = { sale: "Customer advances", purchase: "Supplier advances" };
+function supportsAdvance(party: Party, kind: Advance["kind"]) {
+  return party.role === "both" || party.role === (kind === "sale" ? "customer" : "supplier");
+}
+function advanceTotals(advances: Advance[]) {
+  const totals = { sale: 0n, purchase: 0n };
+  for (const advance of advances) totals[advance.kind] += BigInt(availableAdvance(advance));
+  return totals;
+}
 function links({ books, go }: ScreenProps) {
   const parties = new Map(books.parties.map((p) => [p.id, p.name])),
     numbers = new Map(books.invoices.map((i) => [i.id, i.number]));
@@ -390,6 +365,17 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
   const invoices = p.books.invoices.filter((i) => i.partyId === party.id);
   const rows = invoices.filter(period.includes).sort(byDate).reverse();
   const b = balances(invoices)(party.id);
+  const advances = (p.books.advances ?? []).filter((advance) => advance.partyId === party.id);
+  const available = advanceTotals(advances);
+  const applications = new Map<string, number>();
+  for (const advance of advances) {
+    if (advance.reversed) continue;
+    for (const event of advance.events) {
+      if (event.type === "apply" && !event.reversed) {
+        applications.set(event.invoiceId, (applications.get(event.invoiceId) ?? 0) + event.amount);
+      }
+    }
+  }
   return (
     <>
       <button className="ac-link" onClick={() => p.go({ page: "contacts" })}>
@@ -400,6 +386,9 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
         <button className="ac-btn" onClick={() => p.editParty(party)}>
           <Pencil size={14} />
           Edit contact
+        </button>
+        <button className="ac-btn" onClick={() => p.go({ page: "advances", partyId: party.id })}>
+          Advances
         </button>
         <NewInvoice p={p} party={party} />
       </Heading>
@@ -417,7 +406,7 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
           <div key={kind}>
             <span>
               {kind === "sale" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
-              {kind === "sale" ? "To receive" : "To pay"}
+              {kind === "sale" ? "Unpaid sales invoices" : "Unpaid purchase bills"}
             </span>
             <strong>{money(b[kind])}</strong>
             {b[kind] > 0 && (
@@ -430,6 +419,36 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
             )}
           </div>
         ))}
+      </div>
+      <div className="ac-advance-balances" aria-label="Current unallocated advances" role="group">
+        {advanceKinds
+          .filter(
+            (kind) =>
+              supportsAdvance(party, kind) || advances.some((advance) => advance.kind === kind),
+          )
+          .map((kind) => (
+            <div key={kind}>
+              <span>{advanceNames[kind]} available</span>
+              <strong>{money(available[kind])}</strong>
+              <div className="ac-tools">
+                {supportsAdvance(party, kind) && (
+                  <InlineButton
+                    disabled={p.busy}
+                    onClick={() =>
+                      p.go({ page: "advances", create: true, partyId: party.id, kind })
+                    }
+                  >
+                    Record advance
+                  </InlineButton>
+                )}
+                {advances.some((advance) => advance.kind === kind) && (
+                  <InlineButton onClick={() => p.go({ page: "advances", partyId: party.id, kind })}>
+                    View advances
+                  </InlineButton>
+                )}
+              </div>
+            </div>
+          ))}
       </div>
       <div className="ac-row">
         <Tabs options={["Invoices", "Statement"]} value={tab} onChange={change} />
@@ -456,7 +475,8 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
                     "Type",
                     "Status",
                     "Total",
-                    "Paid",
+                    "Invoice payments",
+                    "Advance applied",
                     "Credit / debit notes",
                     "Outstanding",
                   ],
@@ -466,7 +486,8 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
                     i.kind,
                     status(i),
                     i.total,
-                    i.paid,
+                    i.paid - (applications.get(i.id) ?? 0),
+                    applications.get(i.id) ?? 0,
                     i.credited ?? 0,
                     due(i),
                   ]),
@@ -480,38 +501,58 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
                 "Type",
                 "Status",
                 "Total",
-                "Paid",
+                "Payments",
+                "Advance applied",
                 "Notes",
                 "Outstanding",
                 "Action",
               ]}
-              numeric={["Total", "Paid", "Notes", "Outstanding"]}
+              numeric={["Total", "Payments", "Advance applied", "Notes", "Outstanding"]}
             >
-              {rows.map((i) => (
-                <tr key={i.id}>
-                  <td>{displayDate(i.date)}</td>
-                  <td>
-                    <button className="ac-link" onClick={() => p.go({ page: "invoice", id: i.id })}>
-                      {i.number || "Draft"}
-                    </button>
-                  </td>
-                  <td className="capitalize">{i.kind}</td>
-                  <td>
-                    <span className="ac-tag">{status(i)}</span>
-                  </td>
-                  <td className="ac-num">{money(i.total)}</td>
-                  <td className="ac-num">{i.paid ? money(i.paid) : "—"}</td>
-                  <td className="ac-num">{i.credited ? money(i.credited) : "—"}</td>
-                  <td className="ac-num">{money(due(i))}</td>
-                  <td>
-                    {due(i) > 0 && (
-                      <button className="ac-link" disabled={p.busy} onClick={() => p.pay(i)}>
-                        {i.kind === "sale" ? "Receive" : "Pay"}
+              {rows.map((i) => {
+                const applied = applications.get(i.id) ?? 0;
+                const paid = i.paid - applied;
+                return (
+                  <tr key={i.id}>
+                    <td>{displayDate(i.date)}</td>
+                    <td>
+                      <button
+                        className="ac-link"
+                        onClick={() => p.go({ page: "invoice", id: i.id })}
+                      >
+                        {i.number || "Draft"}
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="capitalize">{i.kind}</td>
+                    <td>
+                      <span className="ac-tag">{status(i)}</span>
+                    </td>
+                    <td className="ac-num">{money(i.total)}</td>
+                    <td className="ac-num">{paid ? money(paid) : "—"}</td>
+                    <td className="ac-num">{applied ? money(applied) : "—"}</td>
+                    <td className="ac-num">{i.credited ? money(i.credited) : "—"}</td>
+                    <td className="ac-num">{money(due(i))}</td>
+                    <td>
+                      {due(i) > 0 && (
+                        <div className="ac-source">
+                          <button className="ac-link" disabled={p.busy} onClick={() => p.pay(i)}>
+                            {i.kind === "sale" ? "Receive" : "Pay"}
+                          </button>
+                          {available[i.kind] > 0n && (
+                            <button
+                              className="ac-link"
+                              disabled={p.busy}
+                              onClick={() => p.go({ page: "advances", invoiceId: i.id })}
+                            >
+                              Apply advance
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </Grid>
           </>
         ) : (
@@ -603,9 +644,13 @@ function Entries({
   select?: (account: string) => void;
 }) {
   const l = links(p);
-  const { vouchers: voucherList, notes: noteList, postings } = p.books;
+  const { advances: advanceList, vouchers: voucherList, notes: noteList, postings } = p.books;
   const vouchers = useMemo(() => new Map(voucherList.map((v) => [v.id, v])), [voucherList]);
   const notes = useMemo(() => new Map(noteList.map((n) => [n.id, n])), [noteList]);
+  const advances = useMemo(
+    () => new Map(advanceList?.map((advance) => [advance.id, advance])),
+    [advanceList],
+  );
   function voucherLabel(id: string) {
     const voucher = vouchers.get(id);
     if (!voucher) return "Voucher " + id.slice(0, 8);
@@ -617,6 +662,17 @@ function Entries({
     return vouchers.get(voucherId)?.reversed ? "Reversed" : "Posted";
   }
   function source(line: Posting) {
+    if (line.advanceId) {
+      const id = line.advanceId;
+      return (
+        <div className="ac-source">
+          <button className="ac-link" onClick={() => p.go({ page: "advances", id })}>
+            {advancePostingLabel(line, advances.get(id))}
+          </button>
+          {line.invoiceId && l.invoice(line.invoiceId)}
+        </div>
+      );
+    }
     const note = notes.get(line.groupId);
     if (note) {
       return (
@@ -641,6 +697,17 @@ function Entries({
       </div>
     );
   }
+  function csvSource(line: Posting) {
+    if (line.advanceId) {
+      return [
+        advancePostingLabel(line, advances.get(line.advanceId)),
+        line.invoiceId && l.number(line.invoiceId),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    return line.voucherId ? voucherLabel(line.voucherId) : l.number(line.invoiceId);
+  }
   const running = !!(account || party);
   const { from, to } = period;
   const { opening, closing, debit, credit, rows, hasPrior } = useMemo(() => {
@@ -659,7 +726,7 @@ function Entries({
   }, [postings, party, account, from, to, running]);
   const headers = [
     "Date",
-    party ? "Invoice" : "Source",
+    "Source",
     ...(party ? [] : ["Contact"]),
     ...(account ? [] : ["Account"]),
     "Memo",
@@ -696,11 +763,13 @@ function Entries({
       )}
       <div className="ac-row">
         <div>
-          <h2>{party ? "Statement" : account ? "Account entries" : "Journal entries"}</h2>
+          <h2>
+            {party ? "Invoice and bill activity" : account ? "Account entries" : "Journal entries"}
+          </h2>
           {running && (
             <small>
-              {party ? "Dr means they owe you. Cr means you owe them. " : ""}CSV shows credits as
-              negative balances.
+              {party ? "Dr means receivable. Cr means payable. " : ""}CSV shows credits as negative
+              balances.
             </small>
           )}
         </div>
@@ -716,7 +785,7 @@ function Entries({
             ...rows.map((x) => [
               party?.name ?? account ?? x.groupId,
               x.date,
-              x.voucherId ? voucherLabel(x.voucherId) : l.number(x.invoiceId),
+              csvSource(x),
               ...(party ? [] : [x.partyId ? l.party(x.partyId) : ""]),
               ...(account ? [] : [x.account]),
               x.memo,
@@ -794,10 +863,10 @@ function NoEntries({
 }) {
   return (
     <Empty
-      title="No ledger entries"
+      title={party ? "No invoice or bill activity" : "No ledger entries"}
       detail={
         party
-          ? "Issued invoices, credit and debit notes, and payments create entries automatically."
+          ? "Issued documents, notes, invoice payments and advance applications appear here."
           : "Post a voucher, issue an invoice or record a payment to see entries here."
       }
     >
@@ -1250,6 +1319,9 @@ function Payments(p: ScreenProps) {
   return (
     <>
       <Heading title="Invoice payments">
+        <button className="ac-btn" onClick={() => p.go({ page: "advances" })}>
+          Advances
+        </button>
         {!reversed && !period.invalid && (
           <Export
             name="invoice-payments"

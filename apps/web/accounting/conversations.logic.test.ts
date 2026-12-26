@@ -2,7 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { contextFor, promptFor, type Thread, type Turn } from "./conversations";
 import { defaultTemplate, emptyDetails, type Books, type Invoice } from "./books";
 
-it("keeps active returns separate from money moved and limits note details to the selected document", () => {
+it("separates returns and advance applications from cash movement within each records scope", () => {
   const company = { ...emptyDetails, id: "c", prefix: "INV", template: defaultTemplate };
   const party = { ...emptyDetails, id: "p", name: "Example", role: "both" as const };
   const date = "2025-01-01";
@@ -100,6 +100,97 @@ it("keeps active returns separate from money moved and limits note details to th
   const draft = JSON.parse(contextFor("document", books, { ...route, id: "draft" }));
   expect(draft).toMatchObject({ status: "draft", total: "₹236", outstanding: "₹0" });
   expect(draft).not.toHaveProperty("paymentStatus");
+
+  const funding = { partyId: party.id, date, method: "bank" as const, reference: "Private" };
+  const movement = { date, reference: "Private" };
+  const withAdvances: Books = {
+    ...books,
+    invoices: books.invoices.map((i) => (i.id === "bill" ? { ...i, paid: 4000 } : i)),
+    payments: [
+      { ...funding, id: "receipt", invoiceId: sale.id, amount: 7800 },
+      { ...funding, id: "bill-payment", invoiceId: "bill", amount: 1000 },
+      { ...funding, id: "reversed-payment", invoiceId: "bill", amount: 500, reversed: true },
+    ],
+    advances: [
+      {
+        ...funding,
+        id: "customer-advance",
+        kind: "sale",
+        amount: 10000,
+        events: [
+          { ...movement, id: "sale-apply", type: "apply", invoiceId: sale.id, amount: 4000 },
+          { ...movement, id: "sale-refund", type: "refund", method: "cash", amount: 2000 },
+          {
+            ...movement,
+            id: "undo-apply",
+            type: "apply",
+            invoiceId: sale.id,
+            amount: 500,
+            reversed: true,
+          },
+        ],
+      },
+      {
+        ...funding,
+        id: "supplier-advance",
+        kind: "purchase",
+        amount: 8000,
+        events: [
+          { ...movement, id: "bill-apply", type: "apply", invoiceId: "bill", amount: 3000 },
+          { ...movement, id: "bill-refund", type: "refund", method: "bank", amount: 1000 },
+          {
+            ...movement,
+            id: "undo-refund",
+            type: "refund",
+            method: "bank",
+            amount: 500,
+            reversed: true,
+          },
+        ],
+      },
+      { ...funding, id: "reversed-advance", kind: "sale", amount: 500, reversed: true, events: [] },
+    ],
+  };
+  const totals = contextFor("totals", withAdvances, route);
+  expect(totals).not.toMatch(/Private|Example|INV-1|BILL-1/);
+  expect(JSON.parse(totals)).toMatchObject({
+    receipts: "₹188",
+    payments: "₹110",
+    customerAdvances: {
+      received: "₹100",
+      refundedToCustomers: "₹20",
+      appliedToInvoices: "₹40",
+      available: "₹40",
+    },
+    supplierAdvances: {
+      paid: "₹80",
+      refundedBySuppliers: "₹10",
+      appliedToBills: "₹30",
+      available: "₹40",
+    },
+  });
+  expect(JSON.parse(contextFor("open", withAdvances, route))).toMatchObject({
+    receivable: "₹0",
+    payable: "₹78",
+    earliest20: [
+      {
+        number: "BILL-1",
+        balance: "₹78",
+        paid: "₹40",
+        directPayments: "₹10",
+        advanceApplied: "₹30",
+      },
+    ],
+  });
+  const selected = contextFor("document", withAdvances, route);
+  expect(selected).not.toMatch(/Private|BILL-1|supplierAdvances/);
+  expect(JSON.parse(selected)).toMatchObject({
+    paid: "₹118",
+    directPayments: "₹78",
+    advanceApplied: "₹40",
+    outstanding: "₹0",
+  });
+  expect(contextFor("none", withAdvances, route)).toBe("");
 });
 
 it("limits follow-ups to the same account, revision and invoice, including legacy history", () => {

@@ -8,7 +8,7 @@ Use this read-only [stdio MCP adapter](https://modelcontextprotocol.io/specifica
 2. Choose a configuration below. Replace the sample UUID and both absolute paths. In PowerShell, run `(Get-Command node.exe).Source` and `(Resolve-Path .\adapter.mjs).Path` from this folder to find them. JSON accepts forward slashes in Windows paths.
 3. Use Raven's production port. Omit `RAVEN_PORT` for the default 43771. Only decimal ports from 1 to 65535 are accepted. Keep a separate entry and process for each company. Changing companies in the Raven window leaves the adapter on its configured company.
 4. If local access control is enabled, pass the **raw** key through the client's protected environment or secret input as `RAVEN_ACCESS_KEY`. The adapter adds the Bearer prefix. Leave the variable unset otherwise. Keep keys out of chat, command arguments, shared config and version control.
-5. Restart the client or reload its MCP configuration. Verify that it discovers seven tools. Ask for the company UUID and revision using `aara_summary` and check the UUID before relying on any figures. If you want the companion guidance, load [SKILL.md](SKILL.md) through your client's skill loader separately.
+5. Restart the client or reload its MCP configuration. Verify that it discovers eight tools. Ask for the company UUID and revision using `aara_summary` and check the UUID before relying on any figures. If you want the companion guidance, load [SKILL.md](SKILL.md) through your client's skill loader separately.
 
 ### Clients using mcpServers
 
@@ -64,6 +64,7 @@ Use a [masked input in your user MCP configuration](https://code.visualstudio.co
 | ---------------------------------------------------- | ------------------- | ---------------------------------------------------- |
 | How much remains open on issued sales and purchases? | `aara_summary`      | `{}`                                                 |
 | Show the ten earliest unpaid sales.                  | `aara_outstanding`  | `{"kind":"sale","limit":10}`                         |
+| Which customer advances still have money available?  | `aara_advances`     | `{"kind":"sale","availableOnly":true}`               |
 | Show the ledger for this verified party ID.          | `aara_party_ledger` | `{"partyId":"00000000-0000-4000-8000-000000000002"}` |
 | Which items are at or below reorder level?           | `aara_stock`        | `{"lowOnly":true}`                                   |
 | Show the five latest posted expense vouchers.        | `aara_vouchers`     | `{"kind":"expense","status":"posted","limit":5}`     |
@@ -73,6 +74,12 @@ Use a [masked input in your user MCP configuration](https://code.visualstudio.co
 All lists return the matching `count`, one page of `rows` and `nextOffset`. Pass a non-null `nextOffset` as `offset` with the same filters to continue. The default page size is 20, the maximum is 50. Check `companyId` and `revision` across pages, and `asOf` for quotation expiry. Money is in integer INR paise. Stock uses whole quantities in each item's own unit.
 
 In `aara_vouchers` and `aara_day_book`, a line's `account` is a built-in label such as `Bank` or a custom account's UUID. The same UUID identifies that account in both reports, including reversals and entries for archived accounts. Raven replaces custom names with IDs before sending the snapshot. Custom account names and groups stay private.
+
+### Reading advances
+
+`aara_advances` returns one row per advance, newest first. Filter by `partyId` or `kind` (`sale` for a customer receipt, `purchase` for a supplier payment). Set `availableOnly` to `true` to see only positive balances. The original `amount` and dated `events` include reversed history. Each application identifies its invoice, and each refund identifies Cash or Bank. Only posted events contribute to `applied` and `refunded`. The current `available` amount equals the original amount less those two totals, or zero for a reversed advance.
+
+The summary's paid amount and each document's open balance already reflect applications. The party ledger shows applications and corrections on Receivables or Payables. Keep unused advances separate from invoice balances. Only funding and refunds affect Cash or Bank. In the Day Book, `advanceId` links to the advance, `advanceEventId` identifies an application or refund, and `reversesAdvanceId` identifies the original group for a correction.
 
 ### Reading the Day Book
 

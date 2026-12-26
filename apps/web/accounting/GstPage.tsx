@@ -8,12 +8,13 @@ import {
   Search,
   TriangleAlert,
 } from "lucide-react";
-import { Button } from "~/components/ui/button";
+import { Button, InlineButton } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { displayDate, today, type ScreenProps } from "./books.ts";
 import { ControlSelect } from "./ControlSelect";
+import { PagedRegister } from "./PagedRegister";
 import { formatPaise as amount } from "./financialStatements.ts";
-import { checks, filterGst, gstCsv, gstReport, type GstRow } from "./gst.ts";
+import { checks, filterGst, gstAdvanceCsv, gstCsv, gstReport, type GstRow } from "./gst.ts";
 import { gstGuides, gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import "./accounts.css";
 import "./gst.css";
@@ -83,7 +84,7 @@ function Summary({ data, sales, go }: { data: Report["sale"]; sales: boolean; go
           <Check size={14} /> Pre-tax and tax match ledger
         </span>
       ) : (
-        <small>No activity in this period</small>
+        <small>No documents in this period</small>
       )}
     </section>
   );
@@ -376,6 +377,131 @@ function Documents({ report, go, month }: { report: Report; go: Go; month: strin
 
 type Form = keyof typeof gstGuides;
 
+function AdvanceGroup({ group, go }: { group: Report["advances"][number]; go: Go }) {
+  if (!group.rows.length)
+    return <small>No {group.side.toLowerCase()} advance movements this month.</small>;
+  return (
+    <PagedRegister label={group.side + " advance pages"} rows={group.rows}>
+      {(visible) => (
+        <section className="ac-grid gst-paper" tabIndex={0}>
+          <div className="ac-row gst-held">
+            <h2>
+              {group.side} advances · {group.rows.length}
+            </h2>
+            <small>
+              {group.funding} {amount(group.funded)} · Refunded {amount(group.refunded)} · Applied{" "}
+              {amount(group.applied)}
+            </small>
+          </div>
+          <table aria-label={group.side + " advance movements"}>
+            <thead>
+              <tr>
+                <th>Movement</th>
+                <th>{group.side}</th>
+                <th>Original advance</th>
+                <th>Invoice or bill</th>
+                <th className="ac-num">Book amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map(({ advance, movement, party, invoice, label }) => (
+                <tr key={movement.id}>
+                  <td>
+                    <div className="ac-source">
+                      <span>
+                        {label}
+                        {"method" in movement && " · " + movement.method}
+                      </span>
+                      <small>{displayDate(movement.date)}</small>
+                      {"type" in movement && movement.reference && <bdi>{movement.reference}</bdi>}
+                    </div>
+                  </td>
+                  <td>
+                    {party ? (
+                      <InlineButton onClick={() => go({ page: "party", id: party.id })}>
+                        <bdi>{party.name}</bdi>
+                      </InlineButton>
+                    ) : (
+                      <bdi>{advance.partyId}</bdi>
+                    )}
+                  </td>
+                  <td>
+                    <div className="ac-source">
+                      <InlineButton onClick={() => go({ page: "advances", id: advance.id })}>
+                        {displayDate(advance.date)} <ArrowUpRight size={14} />
+                      </InlineButton>
+                      <small>
+                        <bdi>{advance.reference || "No reference"}</bdi>
+                      </small>
+                    </div>
+                  </td>
+                  <td>
+                    {invoice ? (
+                      <div className="ac-source">
+                        <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
+                          <bdi>{invoice.number}</bdi> <ArrowUpRight size={14} />
+                        </InlineButton>
+                        <small>{displayDate(invoice.date)}</small>
+                      </div>
+                    ) : "invoiceId" in movement ? (
+                      <span className="gst-warning">Missing document</span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="ac-num">{amount(movement.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+    </PagedRegister>
+  );
+}
+
+function AdvanceWorkpaper({ report, gstin, go }: { report: Report; gstin: string; go: Go }) {
+  return (
+    <>
+      <header className="ac-row">
+        <div>
+          <h2>Advance movements</h2>
+          <small>
+            {report.month} · {gstin || "Missing company GSTIN"} · Review only
+          </small>
+        </div>
+        <Button
+          variant="outline"
+          disabled={!report.advances.some((group) => group.rows.length)}
+          onClick={() => download(gstAdvanceCsv(report, gstin), report.month, "gst-advances")}
+        >
+          <Download /> Export advances CSV
+        </Button>
+      </header>
+      <p>
+        Classify customer advances as goods or services. For services, check same-period invoices
+        and refunds before reviewing GSTR-1 table 11A. Match applications to earlier declarations
+        and invoices for 11B. Verify place of supply and rate manually.
+      </p>
+      <small>
+        Reversed movements are removed from their original dates. This workpaper shows gross book
+        amounts only. It leaves GST totals unchanged and calculates no tax or input credit.
+      </small>
+      {report.advances.map((group) => (
+        <AdvanceGroup key={group.side} group={group} go={go} />
+      ))}
+      <div className="ac-row">
+        <a className="ac-link" href={gstGuides["GSTR-1"]} target="_blank" rel="noreferrer">
+          GST Portal guide · Tables 11A and 11B <ArrowUpRight size={14} />
+        </a>
+        <Button size="sm" variant="outline" onClick={() => go({ page: "advances" })}>
+          Open advances <ArrowUpRight />
+        </Button>
+      </div>
+    </>
+  );
+}
+
 function Workpaper({
   report,
   gstin,
@@ -560,12 +686,13 @@ function Workpaper({
 export function GstPage({ books, go }: ScreenProps) {
   const current = today().slice(0, 7);
   const [month, setMonth] = useState(current);
-  const [view, setView] = useState<"Register" | Form>("Register");
+  const [view, setView] = useState<"Register" | Form | "Advances">("Register");
   const report = useMemo(() => gstReport(books, month), [books, month]);
   const months = [...new Set([current, ...report.months, ...(month ? [month] : [])])]
     .sort()
     .reverse();
   const flagged = report.rows.filter((r) => r.flags.length).length;
+  const advanceCount = report.advances.reduce((sum, group) => sum + group.rows.length, 0);
   const hasLedgerActivity = [report.sale, report.purchase].some(
     (side) => side.ledgerBase !== 0n || side.ledgerTax !== 0n,
   );
@@ -609,9 +736,10 @@ export function GstPage({ books, go }: ScreenProps) {
       )}
       <div className="ac-row">
         <div className="ac-tabs" role="group" aria-label="GST view">
-          {(["Register", "GSTR-1", "GSTR-3B"] as const).map((name) => (
+          {(["Register", "GSTR-1", "GSTR-3B", "Advances"] as const).map((name) => (
             <button key={name} aria-pressed={view === name} onClick={() => setView(name)}>
               {name}
+              {name === "Advances" && advanceCount > 0 && " · " + advanceCount}
             </button>
           ))}
         </div>
@@ -625,6 +753,8 @@ export function GstPage({ books, go }: ScreenProps) {
             Use latest month
           </Button>
         </section>
+      ) : view === "Advances" ? (
+        <AdvanceWorkpaper key={month} report={report} gstin={books.company.taxId} go={go} />
       ) : view !== "Register" && (report.rows.length > 0 || hasLedgerActivity) ? (
         <Workpaper
           key={month + view}

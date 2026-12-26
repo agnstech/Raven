@@ -140,6 +140,34 @@
 .metric b {
   font-weight: 560;
 }
+.dash-funds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 13px;
+}
+.dash-funds header {
+  flex-wrap: wrap;
+}
+.dash-funds dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.dash-funds dt,
+.dash-funds .dash-funds-note {
+  color: #a2a2a6;
+  font-size: 12px;
+}
+.dash-funds dd {
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+  font-size: 16px;
+  font-weight: 560;
+}
+.dash-funds .dash-funds-note {
+  font-weight: 400;
+}
 .dash-charts {
   display: grid;
   grid-template-columns: minmax(0, 2.3fr) minmax(280px, 1fr);

@@ -8,6 +8,7 @@ import {
   filterDayBook,
 } from "./dayBook.ts";
 import { trialBalance } from "./financialStatements";
+import { reviewStatement } from "./reconciliation";
 
 const date = "2026-04-01";
 const period = { from: date, to: "2026-04-30" };
@@ -218,6 +219,142 @@ it("keeps voids, payment and return reversals distinct and routes reversal group
   ]);
   expect(balances.Cash).toMatchObject({ inflow: 3000n, outflow: 3000n, closing: 0n });
   expect(balances.Bank).toMatchObject({ inflow: 450n, outflow: 450n, closing: 0n });
+});
+
+it("links advance applications and corrections to the advance and matches each real bank movement once", () => {
+  const funding = { advanceId: "a", invoiceId: "" };
+  const applied = { advanceId: "a", advanceEventId: "use", invoiceId: invoice.id };
+  const refund = { ...funding, advanceEventId: "mistake" };
+  const postings = [
+    ...event("a", "Customer advance", { Bank: 5000, "Other liabilities": -5000 }, funding),
+    ...event("use", "Applied", { Receivables: -1000, "Other liabilities": 1000 }, applied),
+    ...event(
+      "undo-use",
+      "Correction",
+      { Receivables: 1000, "Other liabilities": -1000 },
+      {
+        ...applied,
+        reversesAdvanceId: "use",
+      },
+    ),
+    ...event("mistake", "Refund", { Bank: -2000, "Other liabilities": 2000 }, refund),
+    ...event(
+      "undo-refund",
+      "Correction",
+      { Bank: 2000, "Other liabilities": -2000 },
+      {
+        ...refund,
+        reversesAdvanceId: "mistake",
+      },
+    ),
+    ...event(
+      "real",
+      "Refund",
+      { Bank: -2000, "Other liabilities": 2000 },
+      {
+        ...funding,
+        advanceEventId: "real",
+      },
+    ),
+  ];
+  const bank = { date, method: "bank" } as const;
+  const { rows, balances } = dayBookReport(
+    {
+      ...books,
+      postings,
+      advances: [
+        {
+          ...bank,
+          id: "a",
+          partyId: invoice.partyId,
+          kind: "sale",
+          amount: 5000,
+          reference: "A1",
+          events: [
+            {
+              id: "use",
+              type: "apply",
+              date,
+              amount: 1000,
+              invoiceId: invoice.id,
+              reference: "U1",
+              reversed: true,
+            },
+            {
+              ...bank,
+              id: "mistake",
+              type: "refund",
+              amount: 2000,
+              reference: "R1",
+              reversed: true,
+            },
+            { ...bank, id: "real", type: "refund", amount: 2000, reference: "R2" },
+          ],
+        },
+      ],
+    },
+    period,
+  );
+  expect(rows.map((r) => [r.type, r.status, r.reference, r.bank])).toEqual([
+    ["Customer advance", "Posted", "A1", 5000n],
+    ["Advance applied", "Reversed", "U1", 5000n],
+    ["Advance applied", "Reversal", "U1", 5000n],
+    ["Advance refund", "Reversed", "R1", 3000n],
+    ["Advance refund", "Reversal", "R1", 5000n],
+    ["Advance refund", "Posted", "R2", 3000n],
+  ]);
+  for (const row of rows) expect(row.source).toEqual({ page: "advances", id: "a" });
+  expect(filterDayBook(rows, "U1", "Reversals", "Receivables")).toEqual([rows[2]]);
+  const limited = dayBookReport({ ...books, postings, invoices: [], parties: [] }, period);
+  expect(limited.balances).toEqual(balances);
+  expect(limited.rows.map((r) => r.status)).toEqual(rows.map((r) => r.status));
+  const { open, preview } = reviewStatement(
+    { postings, reconciliations: [] },
+    [5000, -2000].map((amount) => ({ date, description: "Transfer", reference: "", amount })),
+  );
+  expect(open.map((p) => p.groupId)).toEqual(["a", "real"]);
+  expect(preview.map((item) => item.suggestion?.groupId)).toEqual(["a", "real"]);
+});
+
+it("keeps a corrected supplier advance in the day book and excludes both bank lines from matching", () => {
+  const fields = { advanceId: "s", invoiceId: "" };
+  const postings = [
+    ...event("s", "Supplier advance", { Bank: -2500, "Other assets": 2500 }, fields),
+    ...event(
+      "undo",
+      "Correction",
+      { Bank: 2500, "Other assets": -2500 },
+      {
+        ...fields,
+        reversesAdvanceId: "s",
+      },
+    ),
+  ];
+  const { rows } = dayBookReport(
+    {
+      ...books,
+      postings,
+      advances: [
+        {
+          id: "s",
+          partyId: invoice.partyId,
+          kind: "purchase",
+          date,
+          amount: 2500,
+          method: "bank",
+          reference: "S1",
+          reversed: true,
+          events: [],
+        },
+      ],
+    },
+    period,
+  );
+  expect(rows.map((r) => [r.type, r.status, r.reference, r.bank])).toEqual([
+    ["Supplier advance", "Reversed", "S1", -2500n],
+    ["Supplier advance", "Reversal", "S1", 0n],
+  ]);
+  expect(reviewStatement({ postings, reconciliations: [] }, []).open).toEqual([]);
 });
 
 it("distinguishes a purchase from its settlement and flags individually incomplete groups even if the register balances", () => {

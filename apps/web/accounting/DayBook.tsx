@@ -89,9 +89,18 @@ function Running({ label, value, change }: { label: string; value: bigint; chang
   );
 }
 
+function sourceLabel({ source, type }: DayBookEntry) {
+  if (source?.page === "advances") return "Open advance";
+  if (source?.page === "notes") return "Open note";
+  if (source?.page === "vouchers") return "Open voucher";
+  return type === "Purchase" || type === "Payment" ? "Open bill" : "Open invoice";
+}
+
 function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
   const [open, setOpen] = useState(false);
-  const { source, party, memo, reference, reason } = row;
+  const { source, party, memo, reason } = row;
+  const reference =
+    source?.page === "advances" && memo.endsWith(" · " + row.reference) ? "" : row.reference;
   const detail = [party ? memo : row.lines.map((l) => l.account).join(" · "), reference]
     .filter(Boolean)
     .join(" · ");
@@ -144,14 +153,7 @@ function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
             </div>
             {source && (
               <Button size="compact" variant="outline" onClick={() => go(source)}>
-                {source.page === "notes"
-                  ? "Open note"
-                  : source.page === "vouchers"
-                    ? "Open voucher"
-                    : row.type === "Purchase" || row.type === "Payment"
-                      ? "Open bill"
-                      : "Open invoice"}{" "}
-                <ArrowUpRight />
+                {sourceLabel(row)} <ArrowUpRight />
               </Button>
             )}
           </div>
@@ -249,13 +251,16 @@ export function DayBook(p: ScreenProps) {
   const search = useDeferredValue(term);
   const pending = term !== search;
   const invalid = !!to && from > to;
-  const { postings, invoices, payments, notes, vouchers, parties } = p.books;
+  const { postings, invoices, payments, notes, vouchers, parties, advances } = p.books;
   const report = useMemo(
     () =>
       invalid
         ? null
-        : dayBookReport({ postings, invoices, payments, notes, vouchers, parties }, { from, to }),
-    [postings, invoices, payments, notes, vouchers, parties, from, to, invalid],
+        : dayBookReport(
+            { postings, invoices, payments, notes, vouchers, parties, advances: advances ?? [] },
+            { from, to },
+          ),
+    [postings, invoices, payments, notes, vouchers, parties, advances, from, to, invalid],
   );
   const rows = useMemo(() => {
     if (!report) return [];
@@ -342,6 +347,10 @@ export function DayBook(p: ScreenProps) {
                 "Purchase",
                 "Receipt",
                 "Payment",
+                "Customer advance",
+                "Supplier advance",
+                "Advance applied",
+                "Advance refund",
                 "Credit note",
                 "Debit note",
                 "Expense",

@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
+import type { Advance } from "./advances.ts";
 import { defaultTemplate, emptyDetails, type Invoice, type Posting } from "./books.ts";
-import { filterGst, gstCsv, gstReport } from "./gst.ts";
+import { filterGst, gstAdvanceCsv, gstCsv, gstReport } from "./gst.ts";
 import { gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import type { Note } from "./notes.ts";
 
@@ -188,6 +189,89 @@ it("keeps purchase debit notes on the input side and ignores settlement, drafts,
   expect(result.purchase).toMatchObject({ count: 2, ledgerTax: 1n, igst: 1n, tax: 1n });
   expect(result.rows.map((r) => r.type)).toEqual(["Debit note", "Bill", "Invoice"]);
   expect(result.months).not.toContain("2026-05");
+});
+
+it("reviews advances by movement month without netting customer and supplier activity into GST", () => {
+  const customer: Advance = {
+    id: "receipt",
+    partyId: invoice.partyId,
+    kind: "sale",
+    date: "2026-02-28",
+    reference: "=deposit",
+    method: "bank",
+    amount: 100,
+    events: [
+      {
+        type: "apply",
+        id: "a",
+        date: invoice.date,
+        amount: 14,
+        reference: "",
+        invoiceId: invoice.id,
+      },
+      {
+        type: "refund",
+        id: "r",
+        date: "2026-03-01",
+        amount: 86,
+        reference: "@refund",
+        method: "cash",
+      },
+      {
+        type: "refund",
+        id: "x",
+        date: "2026-04-01",
+        amount: 1,
+        reference: "",
+        method: "bank",
+        reversed: true,
+      },
+    ],
+  };
+  const supplier: Advance = {
+    ...customer,
+    kind: "purchase",
+    id: "payment",
+    date: invoice.date,
+    reference: "vendor",
+    events: [],
+  };
+  const docs = {
+    invoices: [invoice],
+    notes: [],
+    postings: post(invoice),
+    parties: [invoice.party],
+  };
+  const books = {
+    ...docs,
+    advances: [
+      customer,
+      supplier,
+      { ...supplier, id: "cancelled", date: "2026-01-01", reversed: true },
+    ],
+  };
+  const feb = gstReport(books, "2026-02");
+  expect(feb.months).toEqual(["2026-03", "2026-02"]);
+  expect(feb.rows).toHaveLength(0);
+  expect(feb.advances[0]).toMatchObject({ funded: 100n, applied: 0n, refunded: 0n });
+  expect(gstAdvanceCsv(feb, invoice.company.taxId).split("\r\n")).toHaveLength(2);
+  const march = gstReport(books, "2026-03");
+  expect(march.advances).toMatchObject([
+    { side: "Customer", funded: 0n, applied: 14n, refunded: 86n },
+    { side: "Supplier", funded: 100n, applied: 0n, refunded: 0n },
+  ]);
+  const csv = gstAdvanceCsv(march, invoice.company.taxId);
+  expect(csv.split("\r\n")).toHaveLength(4);
+  expect(csv).toContain('"2026-02-28","\'=deposit","a","2026-03-31","Applied","0.14"');
+  expect(csv).toContain('"INV-1","2026-03-31"');
+  expect(csv).toContain('"Refunded","0.86","cash","\'@refund"');
+  expect(csv).toContain('"Supplier","Shop"');
+  expect(csv).toContain('"Paid","1.00"');
+  expect(() => gstAdvanceCsv(gstReport(books), invoice.company.taxId)).toThrow("posting month");
+  const before = gstWorkpapers(gstReport(docs, march.month), invoice.company.taxId);
+  const after = gstWorkpapers(march, invoice.company.taxId);
+  expect(gstr1Csv(after)).toEqual(gstr1Csv(before));
+  expect(gstr3bCsv(after)).toEqual(gstr3bCsv(before));
 });
 
 it("uses posting dates and exposes differences even for tax with no matching source", () => {

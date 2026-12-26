@@ -26,7 +26,7 @@ export function ReconciliationPage(p: ScreenProps) {
   return <Workspace key={p.books.company.id} {...p} />;
 }
 
-function Workspace({ books, save, busy }: ScreenProps) {
+function Workspace({ books, save, busy, go }: ScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [statement, setStatement] = useState<{ name: string; rows: StatementRow[] }>();
   const [tab, setTab] = useState<Tab>("Statement");
@@ -44,11 +44,23 @@ function Workspace({ books, save, busy }: ScreenProps) {
   const label = useMemo(() => {
     const references = new Map(books.payments.map((p) => [p.id, p.reference]));
     for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
+    for (const advance of books.advances ?? []) {
+      references.set(advance.id, advance.reference);
+      for (const event of advance.events) {
+        if (event.type === "refund") references.set(event.id, event.reference);
+      }
+    }
     const parties = new Map(books.parties.map((p) => [p.id, p.name]));
-    return (p: BankEntry) =>
-      [p.memo, parties.get(p.partyId), references.get(p.voucherId ?? p.groupId)]
+    return (p: BankEntry) => {
+      const reference = references.get(p.voucherId ?? p.groupId);
+      return [
+        p.memo,
+        parties.get(p.partyId),
+        p.advanceId && p.memo.endsWith(" · " + reference) ? "" : reference,
+      ]
         .filter(Boolean)
         .join(" · ");
+    };
   }, [books]);
   const matched = books.reconciliations;
   const counts = {
@@ -162,11 +174,20 @@ function Workspace({ books, save, busy }: ScreenProps) {
     );
   }
   function entry(posting: BankEntry | undefined) {
+    const advanceId = posting?.advanceId;
     return posting ? (
       <>
         {label(posting)}
         <small>
           Bank {posting.debit ? "Dr" : "Cr"} · {posting.id.slice(0, 8)}
+          {advanceId && (
+            <button
+              className="ac-link ml-2"
+              onClick={() => go({ page: "advances", id: advanceId })}
+            >
+              Open advance
+            </button>
+          )}
         </small>
         {allocations(posting)}
       </>
@@ -301,7 +322,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
         <small>
           {tab === "Matched"
             ? "Undo a match to reopen the Bank entry and all its allocations."
-            : "Payment corrections and their linked offsets stay in the ledger. A statement credit corresponds to a Bank debit in your books."}
+            : "Payment and advance corrections stay in the ledger. Match actual refunds separately. A statement credit corresponds to a Bank debit in your books."}
         </small>
       )}
       {!length && tab !== "Statement" && (

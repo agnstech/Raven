@@ -131,6 +131,30 @@ header .pd-name {
   background: #eff3f6;
   break-before: avoid;
 }
+.pd-statement-summary {
+  display: grid;
+  gap: 10px;
+}
+.pd-statement-summary dl > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+}
+.pd-statement-summary dt {
+  color: var(--pd-muted);
+}
+.pd-statement-summary dd {
+  font-weight: 670;
+}
+.pd-statement-section + .pd-statement-section {
+  margin-top: 22px;
+}
+.pd-statement-section h3 {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 680;
+  break-after: avoid;
+}
 .pd-note {
   margin-top: 14px;
   font-size: 11px;

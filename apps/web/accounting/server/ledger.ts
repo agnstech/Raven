@@ -1,3 +1,5 @@
+import { yearEnd } from "../yearEnd.ts";
+import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
 import { booksJson } from "./booksJson.ts";
 import type { Changes, Collection, Edit, Entry } from "../changes.ts";
@@ -124,6 +126,7 @@ export class Ledger {
         company TEXT NOT NULL REFERENCES companies(id), collection TEXT NOT NULL,
         id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(company,collection,id)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS advance_party ON entries(company,json_extract(data,'$.partyId')) WHERE collection='advances';
       CREATE INDEX IF NOT EXISTS entry_pages ON entries(company,collection);
       CREATE INDEX IF NOT EXISTS bank_movements ON entries(company,json_extract(data,'$.groupId'))
         WHERE collection='postings' AND json_extract(data,'$.account')='Bank';
@@ -203,6 +206,7 @@ export class Ledger {
       payments: [],
       postings: [],
       vouchers: [],
+      advances: [],
       customAccounts: [],
       stockItems: [],
       reconciliations: [],
@@ -288,7 +292,7 @@ export class Ledger {
           change = applied;
           target = applied.voucher.id;
         }
-        if (command.type === "setPeriodLock")
+        if (command.type === "setPeriodLock" || command.type === "closeYear")
           detail =
             (company.lockedThrough || "Unlocked") +
             " → " +
@@ -376,7 +380,7 @@ export class Ledger {
       this.db.prepare("UPDATE companies SET profile=? WHERE id=?").run(JSON.stringify(updated), id);
       return id;
     };
-    const lookup = <K extends "invoices" | "parties" | "quotations" | "orders">(
+    const lookup = <K extends "advances" | "invoices" | "parties" | "quotations" | "orders">(
       collection: K,
       key: string,
     ) => {
@@ -385,13 +389,14 @@ export class Ledger {
         .prepare("SELECT data FROM entries WHERE company=? AND collection=? AND id=?")
         .get(id, collection, key);
       const label = {
+        advances: "Advance",
         invoices: "Document",
         parties: "Contact",
         quotations: "Quotation",
         orders: "Purchase order",
       };
       check(row, label[collection] + " not found.", 404);
-      return JSON.parse(String(row.data)) as Books[K][number];
+      return JSON.parse(String(row.data)) as NonNullable<Books[K]>[number];
     };
     const find = (key: string) => lookup("invoices", key);
     const writable = (when: string) => {
@@ -400,6 +405,18 @@ export class Ledger {
         "Books are locked through " +
           company.lockedThrough +
           ". Review the period in Audit & locks.",
+      );
+    };
+    const requireUnmatched = (groupId: string) => {
+      const used = matchedPostingIds(entries("reconciliations"));
+      const rows = this.db
+        .prepare(
+          "SELECT id FROM entries WHERE company=? AND collection='postings' AND json_extract(data,'$.account')='Bank' AND json_extract(data,'$.groupId')=?",
+        )
+        .all(id, groupId);
+      check(
+        !rows.some((row) => used.has(String(row.id))),
+        "Undo the bank match before reversing this payment.",
       );
     };
     const documentFields = (
@@ -461,7 +478,22 @@ export class Ledger {
       };
     };
     switch (c.type) {
+      case "closeYear":
       case "setPeriodLock": {
+        if (c.type === "closeYear") {
+          check(
+            date(c.through).endsWith("-03-31") && c.through < today() && c.through >= "0002-03-31",
+            "Choose a completed financial year ending 31 March.",
+          );
+          check(
+            !company.lockedThrough || company.lockedThrough < c.through,
+            "This financial year is already locked.",
+          );
+          check(
+            yearEnd(entries("postings"), c.through).balanced,
+            "Resolve the trial balance difference before closing this year.",
+          );
+        }
         check(
           c.through === "" || date(c.through) <= today(),
           "Choose today or an earlier lock date.",
@@ -519,6 +551,41 @@ export class Ledger {
         check(!!account.archived !== c.archived, "The account already has this status.");
         describe((c.archived ? "Archived " : "Restored ") + account.name);
         return this.put(id, "customAccounts", { ...account, archived: c.archived });
+      }
+      case "importOpenings": {
+        check(
+          Array.isArray(c.rows) && c.rows.length > 0 && c.rows.length <= 500,
+          "Import between 1 and 500 opening balances.",
+        );
+        writable(date(c.date));
+        const history = {
+          vouchers: [] as Books["vouchers"],
+          customAccounts: this.customAccounts(id),
+        };
+        for (const row of this.db
+          .prepare(
+            "SELECT data FROM entries WHERE company=? AND collection='vouchers' AND json_extract(data,'$.kind')='opening'",
+          )
+          .iterate(id))
+          history.vouchers.push(JSON.parse(String(row.data)));
+        for (const row of c.rows) {
+          record(row);
+          const { voucher, postings } = applyVoucher(history, {
+            type: "postVoucher",
+            voucher: {
+              kind: "opening",
+              date: c.date,
+              reference: "CSV import",
+              memo: "Opening balance import",
+              lines: [row, { account: "Opening equity", debit: row.credit, credit: row.debit }],
+            },
+          });
+          history.vouchers.push(voucher);
+          for (const line of postings) this.put(id, "postings", line);
+          this.put(id, "vouchers", voucher);
+        }
+        describe(c.rows.length + " opening balances dated " + c.date);
+        return id;
       }
       case "postVoucher":
       case "reverseVoucher": {
@@ -916,18 +983,7 @@ export class Ledger {
           "This payment cannot be reversed.",
         );
         writable(payment.date);
-        if (payment.method === "bank") {
-          const used = matchedPostingIds(entries("reconciliations"));
-          const bankRows = this.db
-            .prepare(
-              "SELECT id FROM entries WHERE company=? AND collection='postings' AND json_extract(data,'$.account')='Bank' AND json_extract(data,'$.groupId')=?",
-            )
-            .all(id, payment.id);
-          check(
-            !bankRows.some((row) => used.has(String(row.id))),
-            "Undo the bank match before reversing this payment.",
-          );
-        }
+        if (payment.method === "bank") requireUnmatched(payment.id);
         this.post(
           invoice,
           payment.date,
@@ -937,6 +993,23 @@ export class Ledger {
         );
         this.put(id, "invoices", { ...invoice, paid: invoice.paid - payment.amount });
         return this.put(id, "payments", { ...payment, reversed: true });
+      }
+      case "recordAdvance":
+      case "refundAdvance":
+      case "applyAdvance":
+      case "reverseAdvance": {
+        const result = advanceChange(c, {
+          today: today(),
+          party: (key) => lookup("parties", key),
+          advance: (key) => lookup("advances", key),
+          invoice: find,
+          writable,
+          requireUnmatched,
+        });
+        describe(result.detail);
+        for (const line of result.postings) this.put(id, "postings", line);
+        if (result.invoice) this.put(id, "invoices", result.invoice);
+        return this.put(id, "advances", result.advance);
       }
       case "allocatePayment": {
         date(c.date);

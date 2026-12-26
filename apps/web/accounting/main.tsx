@@ -2,11 +2,13 @@ import { lazy, Suspense, StrictMode, useState, useRef, useEffect, useLayoutEffec
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeftRight,
+  Wallet,
   BookOpenCheck,
   ClipboardList,
   FileSpreadsheet,
   Boxes,
   History,
+  CalendarCheck2,
   Landmark,
   ScrollText,
   FileInput,
@@ -74,6 +76,9 @@ const PurchaseCapture = lazy(() =>
 );
 const DayBook = lazy(() => import("./DayBook.tsx").then((m) => ({ default: m.DayBook })));
 const GstrMatch = lazy(() => import("./GstrMatch.tsx").then((m) => ({ default: m.GstrMatch })));
+const AdvancesPage = lazy(() =>
+  import("./AdvancesPage").then((m) => ({ default: m.AdvancesPage })),
+);
 const PaymentAllocation = lazy(() =>
   import("./PaymentAllocation").then((m) => ({ default: m.PaymentAllocation })),
 );
@@ -94,6 +99,10 @@ const ReconciliationPage = lazy(() =>
   import("./ReconciliationPage").then((m) => ({ default: m.ReconciliationPage })),
 );
 const AgeingPage = lazy(() => import("./AgeingPage").then((m) => ({ default: m.AgeingPage })));
+const YearEndPage = lazy(() => import("./YearEndPage"));
+const OpeningImportPage = lazy(() =>
+  import("./OpeningImportPage").then((m) => ({ default: m.OpeningImportPage })),
+);
 const AuditPage = lazy(() => import("./AuditPage").then((m) => ({ default: m.AuditPage })));
 const ImportPage = lazy(() => import("./ImportPage").then((m) => ({ default: m.ImportPage })));
 const navigation = [
@@ -105,6 +114,7 @@ const navigation = [
   ["purchases", "Purchase bills", ReceiptText],
   ["notes", "Credit & debit notes", FileMinus2],
   ["payments", "Payments", ArrowLeftRight],
+  ["advances", "Advances & refunds", Wallet],
   ["vouchers", "Vouchers", ScrollText],
   ["banking", "Bank reconciliation", Landmark],
   ["contacts", "Contacts", Users],
@@ -114,7 +124,9 @@ const navigation = [
   ["gst", "GST review", ListChecks],
   ["gstrmatch", "GSTR-2B matching", FileSpreadsheet],
   ["ageing", "Outstanding ageing", Clock3],
+  ["yearEnd", "Year-end close", CalendarCheck2],
   ["audit", "Audit & locks", History],
+  ["openings", "Import opening balances", FileInput],
   ["import", "Import contacts", FileInput],
   ["template", "Invoice style", Palette],
   ["settings", "Settings", Settings2],
@@ -125,7 +137,7 @@ const sectionStarts = new Map<string, string>([
   ["contacts", "Business"],
   ["ledger", "Reports"],
 ]);
-const entries = navigation.slice(1, -3);
+const entries = navigation.slice(1, -4);
 const sidebarLinks = entries.map(([page, title, Icon], i) => ({
   page,
   title,
@@ -167,6 +179,7 @@ function Find({
     commandLink("New quotation", { page: "quotations", create: true }),
     commandLink("New sales invoice", { page: "compose", kind: "sale" }),
     commandLink("New purchase order", { page: "orders", create: true }),
+    commandLink("Record an advance", { page: "advances", create: true }),
     commandLink("Receive or pay across invoices", { page: "allocate" }),
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
     commandLink("Capture bill from image", { page: "capture" }),
@@ -178,6 +191,7 @@ function Find({
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
   ];
+  const names = new Map(books.parties.map((p) => [p.id, p.name]));
   const matches = q
     ? [
         ...options.filter((x) => x.label.toLowerCase().includes(q)),
@@ -222,6 +236,28 @@ function Find({
               page: "orders",
               id: d.id,
             }),
+          ),
+        ...(books.advances ?? [])
+          .filter((a) =>
+            [a.reference, names.get(a.partyId), ...a.events.map((e) => e.reference)]
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+          )
+          .reverse()
+          .slice(0, 12)
+          .map((a) =>
+            commandLink(
+              [
+                a.reversed ? "Reversed advance" : "Advance",
+                names.get(a.partyId),
+                a.reference,
+                money(a.amount),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              { page: "advances", id: a.id },
+            ),
           ),
         ...books.invoices
           .filter((d) => invoiceMatches(d, q))
@@ -499,7 +535,9 @@ function Shell({
       <button
         className="rail-prefs"
         aria-current={
-          settings || ["settings", "import", "template"].includes(active) ? "page" : undefined
+          settings || ["settings", "import", "template", "openings"].includes(active)
+            ? "page"
+            : undefined
         }
         onClick={() => go({ page: "settings" })}
       >
@@ -559,9 +597,11 @@ function Shell({
             <span className="crumb-section">
               {active === "home" || active === "daybook"
                 ? "Workspace"
-                : ["ledger", "reports", "ageing", "audit", "gst", "gstrmatch"].includes(active)
+                : ["ledger", "reports", "ageing", "yearEnd", "audit", "gst", "gstrmatch"].includes(
+                      active,
+                    )
                   ? "Reports"
-                  : ["settings", "template", "import"].includes(active)
+                  : ["settings", "template", "import", "openings"].includes(active)
                     ? "Preferences"
                     : ["contacts", "inventory"].includes(active)
                       ? "Business"
@@ -632,6 +672,8 @@ function Shell({
                 <DayBook {...p} />
               ) : route.page === "gstrmatch" ? (
                 <GstrMatch {...p} />
+              ) : route.page === "advances" ? (
+                <AdvancesPage key={JSON.stringify(route)} {...p} />
               ) : route.page === "allocate" ? (
                 <PaymentAllocation key={(route.partyId ?? "") + route.kind} {...p} />
               ) : route.page === "orders" ? (
@@ -670,6 +712,10 @@ function Shell({
                 <ReconciliationPage {...p} />
               ) : route.page === "ageing" ? (
                 <AgeingPage {...p} />
+              ) : route.page === "yearEnd" ? (
+                <YearEndPage key={company.id} {...p} />
+              ) : route.page === "openings" ? (
+                <OpeningImportPage key={company.id} {...p} />
               ) : route.page === "audit" ? (
                 <AuditPage {...p} />
               ) : route.page === "import" ? (
@@ -803,6 +849,11 @@ function Shell({
               action: () => go({ page: "allocate" }),
             },
             {
+              label: "Advance",
+              icon: Wallet,
+              action: () => go({ page: "advances", create: true }),
+            },
+            {
               label: "Purchase bill",
               icon: ReceiptText,
               action: () => go({ page: "compose", kind: "purchase" }),
@@ -876,6 +927,7 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
   if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
   const books: Books = base && value.kind === "changes-v1" ? mergeChanges(base, value) : value;
   if (
+    !Array.isArray(books.advances) ||
     !Array.isArray(books.customAccounts) ||
     !Array.isArray(books.vouchers) ||
     !Array.isArray(books.audit) ||

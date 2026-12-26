@@ -233,6 +233,7 @@ export function bankEntries(books: BankSource) {
   const corrected = new Set<string>();
   for (const line of bank) {
     if (line.reversesPaymentId) corrected.add(line.reversesPaymentId);
+    if (line.reversesAdvanceId) corrected.add(line.reversesAdvanceId);
   }
   for (const payment of books.payments ?? []) {
     if (!payment.batchId || corrected.has(payment.id)) continue;
@@ -248,7 +249,7 @@ export function bankEntries(books: BankSource) {
 
   const entries = new Map<string, BankEntry>();
   for (const line of bank) {
-    if (line.reversesPaymentId || corrected.has(line.groupId)) continue;
+    if (line.reversesPaymentId || line.reversesAdvanceId || corrected.has(line.groupId)) continue;
     const batch = byPayment.get(line.groupId);
     if (batch && line !== batch.lines[0]) continue;
     const entry = batch ? combineBatch(batch) : line;

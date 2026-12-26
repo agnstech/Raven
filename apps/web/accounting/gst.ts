@@ -1,8 +1,10 @@
-import { totals, type Books, type Invoice } from "./books.ts";
+import type { Advance, AdvanceEvent } from "./advances.ts";
+import { totals, type Books, type Invoice, type Party } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
 import type { Note } from "./notes.ts";
 
-type Register = Pick<Books, "invoices" | "notes" | "postings">;
+type Register = Pick<Books, "invoices" | "notes" | "postings" | "advances"> &
+  Partial<Pick<Books, "parties">>;
 export const checks = [
   "GSTIN",
   "HSN / SAC",
@@ -179,6 +181,57 @@ function review(invoice: Invoice, note: Note | undefined, entry: Journal | undef
 
 export type GstRow = ReturnType<typeof review>;
 
+type AdvanceRow = {
+  advance: Advance;
+  movement: Advance | AdvanceEvent;
+  party: Party | undefined;
+  invoice: Invoice | undefined;
+  label: string;
+};
+
+function advanceGroup(side: string, funding: string) {
+  return { side, funding, rows: [] as AdvanceRow[], funded: 0n, applied: 0n, refunded: 0n };
+}
+
+function advanceMovements(
+  books: Register,
+  invoices: ReadonlyMap<string, Invoice>,
+  month: string,
+  months: Set<string>,
+) {
+  const customers = advanceGroup("Customer", "Received");
+  const suppliers = advanceGroup("Supplier", "Paid");
+  const groups = [customers, suppliers];
+  if (!books.advances?.length) return groups;
+  const parties = new Map(books.parties?.map((party) => [party.id, party]));
+  for (const advance of books.advances) {
+    if (advance.reversed) continue;
+    const group = advance.kind === "sale" ? customers : suppliers;
+    const party = parties.get(advance.partyId);
+    // Corrections cancel the original movement. Later applications have their own period.
+    for (const movement of [advance, ...advance.events]) {
+      if (movement.reversed) continue;
+      months.add(movement.date.slice(0, 7));
+      if (!movement.date.startsWith(month)) continue;
+      let label = group.funding;
+      let invoice: Invoice | undefined;
+      if (!("type" in movement)) group.funded += BigInt(movement.amount);
+      else if (movement.type === "apply") {
+        label = "Applied";
+        invoice = invoices.get(movement.invoiceId);
+        group.applied += BigInt(movement.amount);
+      } else {
+        label = "Refunded";
+        group.refunded += BigInt(movement.amount);
+      }
+      group.rows.push({ advance, movement, party, invoice, label });
+    }
+  }
+  for (const group of groups)
+    group.rows.sort((a, b) => b.movement.date.localeCompare(a.movement.date));
+  return groups;
+}
+
 export function gstReport(books: Register, month = "") {
   const { sale, purchase, entries, months } = journal(books, month);
   const invoices = new Map<string, Invoice>();
@@ -207,7 +260,8 @@ export function gstReport(books: Register, month = "") {
     if (invoice && !note.reversed) add(invoice, note);
   }
   rows.sort((a, b) => b.date.localeCompare(a.date) || a.doc.number.localeCompare(b.doc.number));
-  return { month, sale, purchase, rows, months: [...months].sort().reverse() };
+  const advances = advanceMovements(books, invoices, month, months);
+  return { month, sale, purchase, rows, advances, months: [...months].sort().reverse() };
 }
 
 export function filterGst(rows: GstRow[], side: string, check: string, search: string) {
@@ -297,6 +351,60 @@ export function gstCsv(rows: GstRow[]) {
         r.flags.map((f) => f.message).join(" | "),
       ]),
     );
+  }
+  return "\ufeff" + output.join("\r\n");
+}
+
+export function gstAdvanceCsv(report: ReturnType<typeof gstReport>, companyTaxId: string) {
+  if (!/^\d{4}-(?:0[1-9]|1[012])$/.test(report.month))
+    throw new Error("Select one posting month for the workpaper.");
+  const output = [
+    gstCsvLine([
+      "Posting month",
+      "Review GSTIN",
+      "Side",
+      "Current party",
+      "Current party GSTIN",
+      "Advance ID",
+      "Advance date",
+      "Advance reference",
+      "Movement ID",
+      "Movement date",
+      "Movement",
+      "Book amount (INR)",
+      "Method",
+      "Movement reference",
+      "Invoice or bill",
+      "Document date",
+      "Review only",
+    ]),
+  ];
+  for (const group of report.advances) {
+    for (const { advance, party, movement, label, invoice } of group.rows) {
+      output.push(
+        gstCsvLine([
+          report.month,
+          companyTaxId.trim().toUpperCase(),
+          group.side,
+          party?.name || advance.partyId,
+          party?.taxId ?? "",
+          advance.id,
+          advance.date,
+          advance.reference,
+          movement.id,
+          movement.date,
+          label,
+          BigInt(movement.amount),
+          "method" in movement ? movement.method : "",
+          movement.reference,
+          invoice?.number ?? ("invoiceId" in movement ? movement.invoiceId : ""),
+          invoice?.date ?? "",
+          advance.kind === "sale"
+            ? "Classify supply and verify invoices, refunds and prior declarations manually."
+            : "Supplier activity only. No input tax credit assessed.",
+        ]),
+      );
+    }
   }
   return "\ufeff" + output.join("\r\n");
 }

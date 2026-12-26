@@ -265,6 +265,25 @@ export function reportSnapshot(books: Books) {
     company,
     revision: books.revision,
     parties: books.parties.map(({ id }) => ({ id })),
+    advances: (books.advances ?? []).map(
+      ({ id, partyId, kind, date, amount, method, reversed, events }) => ({
+        id,
+        partyId,
+        kind,
+        date,
+        amount,
+        method,
+        reversed,
+        events: events.map((event) => ({
+          id: event.id,
+          type: event.type,
+          date: event.date,
+          amount: event.amount,
+          reversed: event.reversed,
+          ...(event.type === "apply" ? { invoiceId: event.invoiceId } : { method: event.method }),
+        })),
+      }),
+    ),
     stockItems: books.stockItems.map(({ id, openingQty, reorderLevel }) => ({
       id,
       openingQty,
@@ -316,9 +335,24 @@ export function reportSnapshot(books: Books) {
       reversed,
     })),
     postings: books.postings.map(
-      ({ groupId, voucherId, invoiceId, partyId, date, account, debit, credit }) => ({
+      ({
         groupId,
         voucherId,
+        advanceId,
+        advanceEventId,
+        reversesAdvanceId,
+        invoiceId,
+        partyId,
+        date,
+        account,
+        debit,
+        credit,
+      }) => ({
+        groupId,
+        voucherId,
+        advanceId,
+        advanceEventId,
+        reversesAdvanceId,
         invoiceId,
         partyId,
         date,

@@ -1,6 +1,7 @@
 import * as NodePath from "node:path";
 import * as NodeHttp from "node:http";
 import * as NodeEvents from "node:events";
+import { availableAdvance } from "../advances.ts";
 import { today } from "../books.ts";
 import { dayBookReport, entryTotals } from "../dayBook.ts";
 import { stockBalances } from "../inventory.ts";
@@ -20,7 +21,7 @@ const page = {
 const tools = [
   [
     "aara_summary",
-    "Issued sales and purchases net of returns including tax, paid and open amounts in INR paise.",
+    "Issued sales and purchases net of returns including tax, paid and open amounts in INR paise. Paid already includes applied advances.",
     {},
   ],
   [
@@ -30,6 +31,16 @@ const tools = [
       ...page,
       kind: { type: "string", enum: ["sale", "purchase"] },
       partyId: uuid,
+    },
+  ],
+  [
+    "aara_advances",
+    "Customer (sale) and supplier (purchase) advances by newest date with applications, refunds and current available amounts in INR paise. Includes reversed history. Default 20 advances.",
+    {
+      ...page,
+      kind: { type: "string", enum: ["sale", "purchase"] },
+      partyId: uuid,
+      availableOnly: { type: "boolean" },
     },
   ],
   [
@@ -227,21 +238,144 @@ function voucherRow(v, allowed) {
 const saleAccounts = ["Cash", "Bank", "Receivables", "Sales", "Output tax"];
 const purchaseAccounts = ["Cash", "Bank", "Payables", "Purchases", "Input tax"];
 
-function dayBook(books, { from, to }, paged) {
-  check(
-    Array.isArray(books.postings) &&
-      Array.isArray(books.parties) &&
-      Array.isArray(books.invoices) &&
-      Array.isArray(books.vouchers),
-  );
+function documentIndex(books) {
+  check(Array.isArray(books.parties) && Array.isArray(books.invoices));
   const parties = new Set(books.parties.map((party) => id(party.id)));
-  const allowed = allowedVoucherAccounts(books);
   const invoices = new Map();
   for (const invoice of books.invoices) {
     issued(invoice, books.company.id);
     check(!invoices.has(invoice.id) && parties.has(invoice.partyId));
     invoices.set(id(invoice.id), invoice);
   }
+  return { parties, invoices };
+}
+
+function advanceIndex(books, { parties, invoices }) {
+  const sources = new Map();
+  function add(advance, movement) {
+    check(!sources.has(id(movement.id)) && amount(movement.amount) > 0);
+    check(movement.reversed === undefined || typeof movement.reversed === "boolean");
+    check(date(movement.date) >= advance.date && movement.amount <= advance.amount);
+    if (movement !== advance && movement.type === "apply") {
+      const invoice = invoices.get(id(movement.invoiceId));
+      check(invoice && invoice.kind === advance.kind && invoice.partyId === advance.partyId);
+      check(invoice.status === "issued" || (invoice.status === "void" && movement.reversed));
+    } else {
+      check(movement === advance || movement.type === "refund");
+      check(movement.method === "cash" || movement.method === "bank");
+    }
+    sources.set(movement.id, { advance, movement });
+  }
+  const { advances = [] } = books;
+  check(Array.isArray(advances));
+  for (const advance of advances) {
+    check(parties.has(advance.partyId) && ["sale", "purchase"].includes(advance.kind));
+    check(Array.isArray(advance.events));
+    add(advance, advance);
+    for (const event of advance.events) {
+      check(!advance.reversed || event.reversed);
+      add(advance, event);
+    }
+    sources.get(advance.id).available = amount(availableAdvance(advance));
+  }
+  return sources;
+}
+
+function advanceReport(books, { partyId, kind, availableOnly }, paged) {
+  check(Array.isArray(books.advances));
+  const sources = advanceIndex(books, documentIndex(books));
+  const matches = books.advances.filter(
+    (a) =>
+      (!partyId || partyId === a.partyId) &&
+      (!kind || kind === a.kind) &&
+      (!availableOnly || sources.get(a.id).available > 0),
+  );
+  matches.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  const page = paged(matches);
+  const rows = page.rows.map((a) => {
+    let applied = 0,
+      refunded = 0;
+    const events = a.events.map((event) => {
+      if (!event.reversed) {
+        if (event.type === "apply") applied += event.amount;
+        else refunded += event.amount;
+      }
+      return {
+        eventId: event.id,
+        type: event.type,
+        date: event.date,
+        amount: event.amount,
+        status: event.reversed ? "reversed" : "posted",
+        ...(event.type === "apply" ? { invoiceId: event.invoiceId } : { method: event.method }),
+      };
+    });
+    return {
+      advanceId: a.id,
+      partyId: a.partyId,
+      kind: a.kind,
+      date: a.date,
+      method: a.method,
+      status: a.reversed ? "reversed" : "posted",
+      amount: a.amount,
+      applied,
+      refunded,
+      available: sources.get(a.id).available,
+      events,
+    };
+  });
+  return { ...page, rows };
+}
+
+function advanceLink({ advanceId, advanceEventId, reversesAdvanceId }) {
+  return advanceId === undefined ? {} : { advanceId, advanceEventId, reversesAdvanceId };
+}
+
+function checkAdvanceLine(line, sources) {
+  const { advanceId, advanceEventId, reversesAdvanceId, groupId } = line;
+  if (advanceId === undefined) {
+    check(advanceEventId === undefined && reversesAdvanceId === undefined && !sources.has(groupId));
+    return false;
+  }
+  const source = sources.get(advanceEventId ?? advanceId);
+  check(source && source.advance.id === advanceId);
+  const { advance, movement } = source;
+  check(advanceEventId === (movement === advance ? undefined : movement.id));
+  check(
+    line.voucherId === undefined && line.partyId === advance.partyId && line.date === movement.date,
+  );
+  const correction = reversesAdvanceId !== undefined;
+  if (correction) {
+    check(movement.reversed && reversesAdvanceId === movement.id && !sources.has(id(groupId)));
+    source.correctionGroup ??= groupId;
+    check(source.correctionGroup === groupId);
+  } else check(groupId === movement.id);
+  const sale = advance.kind === "sale";
+  const apply = movement !== advance && movement.type === "apply";
+  check(line.invoiceId === (apply ? movement.invoiceId : ""));
+  const holding = sale ? "Other liabilities" : "Other assets";
+  const counterpart = apply
+    ? sale
+      ? "Receivables"
+      : "Payables"
+    : movement.method === "cash"
+      ? "Cash"
+      : "Bank";
+  check(line.account === holding || line.account === counterpart);
+  // Sale funding credits the liability. Consumption, a supplier advance or a correction flips the sign.
+  let signed = sale ? -movement.amount : movement.amount;
+  if (movement !== advance) signed = -signed;
+  if (correction) signed = -signed;
+  if (line.account === counterpart) signed = -signed;
+  check(line.debit === Math.max(0, signed) && line.credit === Math.max(0, -signed));
+  return true;
+}
+
+function dayBook(books, { from, to }, paged) {
+  check(Array.isArray(books.postings) && Array.isArray(books.vouchers));
+  const documents = documentIndex(books);
+  const { invoices } = documents;
+  const advances = advanceIndex(books, documents);
+  const allowed = allowedVoucherAccounts(books);
   const vouchers = new Map();
   for (const voucher of books.vouchers) {
     check(voucherKinds.includes(voucher.kind) && !vouchers.has(voucher.id));
@@ -253,7 +387,9 @@ function dayBook(books, { from, to }, paged) {
     id(groupId);
     date(line.date);
     check(amount(debit) === 0 ? amount(credit) > 0 : credit === 0);
-    if (voucherId !== undefined) {
+    if (checkAdvanceLine(line, advances)) {
+      check(!vouchers.has(groupId));
+    } else if (voucherId !== undefined) {
       check(
         vouchers.get(voucherId) === line.date &&
           invoiceId === "" &&
@@ -273,6 +409,9 @@ function dayBook(books, { from, to }, paged) {
     else {
       check(
         group.first.date === line.date &&
+          group.first.advanceId === line.advanceId &&
+          group.first.advanceEventId === line.advanceEventId &&
+          group.first.reversesAdvanceId === line.reversesAdvanceId &&
           group.first.voucherId === voucherId &&
           group.first.invoiceId === invoiceId &&
           !group.accounts.has(account),
@@ -301,6 +440,7 @@ function dayBook(books, { from, to }, paged) {
     balances,
     rows: page.rows.map(({ id, date, debit, credit, cash, bank, lines }) => ({
       groupId: id,
+      ...advanceLink(lines[0]),
       date,
       debit,
       credit,
@@ -331,6 +471,7 @@ function report(companyId, books, name, args) {
     nextOffset: offset + limit < rows.length ? offset + limit : null,
   });
   if (name === "aara_stock") return paged(stockRows(books, args));
+  if (name === "aara_advances") return advanceReport(books, args, paged);
   if (name === "aara_day_book") return dayBook(books, args, paged);
   const rows = [];
   if (name === "aara_vouchers") {
@@ -369,8 +510,14 @@ function report(companyId, books, name, args) {
   }
   if (name === "aara_party_ledger") {
     const balances = { Receivables: 0, Payables: 0 };
+    const advances = books.advances?.length ? advanceIndex(books, documentIndex(books)) : new Map();
+    const applications = new Set();
     for (const p of books.postings) {
       if (p.partyId !== partyId || !["Receivables", "Payables"].includes(p.account)) continue;
+      if (checkAdvanceLine(p, advances)) {
+        check(!applications.has(p.groupId));
+        applications.add(p.groupId);
+      }
       const debit = amount(p.debit),
         credit = amount(p.credit);
       balances[p.account] += debit - credit;
@@ -378,6 +525,7 @@ function report(companyId, books, name, args) {
       rows.push({
         date: date(p.date),
         invoiceId: id(p.invoiceId),
+        ...advanceLink(p),
         account: p.account,
         debit,
         credit,
@@ -426,7 +574,7 @@ export async function dispatch(msg, companyId, read = readBooks) {
             ? params.protocolVersion
             : versions[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "aara-books", version: "1.2.0" },
+          serverInfo: { name: "aara-books", version: "1.3.0" },
         },
       };
     }

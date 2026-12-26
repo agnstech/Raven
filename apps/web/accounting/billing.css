@@ -225,8 +225,12 @@
 }
 .bl-summary > div {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 14px;
+}
+.bl-summary > div > :last-child {
+  text-align: end;
 }
 .bl-total {
   padding-top: 11px;

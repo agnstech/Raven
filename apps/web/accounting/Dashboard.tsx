@@ -19,9 +19,10 @@ import {
 import { InlineButton } from "~/components/ui/button";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
 import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
-import { invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
+import { formatPaise, invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
 import { Badge, Initial, status } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { cashData } from "./Overview";
 import { PagedRegister } from "./PagedRegister";
 import type { Voucher } from "./vouchers";
 import "./dashboard.css";
@@ -62,7 +63,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
         <div>
           <h2>Sales by invoice month · incl. GST</h2>
           <div className="legend">
-            {["Collected", "Not yet overdue", "Overdue"].map((label, i) => (
+            {["Settled", "Not yet overdue", "Overdue"].map((label, i) => (
               <span key={label}>
                 <i style={{ background: colors[i] }} />
                 {label}
@@ -131,7 +132,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
             <b>
               {point.name} · {money(point.amount)}
             </b>
-            <span>Collected {money(point.values[0]!)}</span>
+            <span>Settled {money(point.values[0]!)}</span>
             <span>Not yet overdue {money(point.values[1]!)}</span>
             <span>Overdue {money(point.values[2]!)}</span>
           </div>
@@ -601,6 +602,69 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
   );
 }
 
+function Funds({ books, go }: Pick<ScreenProps, "books" | "go">) {
+  const { receipts, payments, advanceReceipts, advancePayments, advances } = cashData(books);
+  const customer = advances.sale;
+  const supplier = advances.purchase;
+  return (
+    <div className="dash-funds">
+      <section className="surface">
+        <h2>Cash and bank movement</h2>
+        <dl>
+          <div>
+            <dt>Receipts</dt>
+            <dd>{formatPaise(receipts)}</dd>
+            {advanceReceipts > 0n && (
+              <dd className="dash-funds-note">
+                Includes {formatPaise(advanceReceipts)} in advance funding and refunds
+              </dd>
+            )}
+          </div>
+          <div>
+            <dt>Payments</dt>
+            <dd>{formatPaise(payments)}</dd>
+            {advancePayments > 0n && (
+              <dd className="dash-funds-note">
+                Includes {formatPaise(advancePayments)} in advance funding and refunds
+              </dd>
+            )}
+          </div>
+        </dl>
+      </section>
+      {(customer.recorded > 0n || supplier.recorded > 0n) && (
+        <section className="surface">
+          <header>
+            <h2>Advances available</h2>
+            <InlineButton onClick={() => go({ page: "advances" })}>
+              Open register <ArrowUpRight size={14} />
+            </InlineButton>
+          </header>
+          <dl>
+            <div>
+              <dt>Customer advances</dt>
+              <dd>{formatPaise(customer.available)}</dd>
+              {customer.applied > 0n && (
+                <dd className="dash-funds-note">
+                  {formatPaise(customer.applied)} applied to invoices
+                </dd>
+              )}
+            </div>
+            <div>
+              <dt>Supplier advances</dt>
+              <dd>{formatPaise(supplier.available)}</dd>
+              {supplier.applied > 0n && (
+                <dd className="dash-funds-note">
+                  {formatPaise(supplier.applied)} applied to bills
+                </dd>
+              )}
+            </div>
+          </dl>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function Overview(p: ScreenProps) {
   const { books, go } = p,
     [month, setMonth] = useState("");
@@ -688,7 +752,7 @@ export function Overview(p: ScreenProps) {
                     <b style={{ color: i < 2 ? "#59d79a" : late ? "#ff9466" : "#59d79a" }}>
                       {percent}%
                     </b>{" "}
-                    {i === 0 ? "collected" : i === 1 ? "paid" : "overdue"}
+                    {i < 2 ? "settled" : "overdue"}
                   </>
                 ) : i < 2 ? (
                   docs.length ? (
@@ -704,6 +768,7 @@ export function Overview(p: ScreenProps) {
           );
         })}
       </div>
+      <Funds books={books} go={go} />
       <div className="dash-charts">
         <SalesChart
           docs={sales}

@@ -1,8 +1,12 @@
+import type { Advance, AdvanceEvent } from "./advances.ts";
 import type { Books, Posting, Route } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
 
 type Period = { from: string; to: string };
-type Ledger = Pick<Books, "postings" | "invoices" | "payments" | "notes" | "vouchers" | "parties">;
+type Ledger = Pick<
+  Books,
+  "postings" | "invoices" | "payments" | "notes" | "vouchers" | "parties" | "advances"
+>;
 const voucherTypes = {
   opening: "Opening",
   journal: "Journal",
@@ -26,7 +30,12 @@ export function dayBookPeriods(date: string): Record<string, Period> {
   };
 }
 
-function sources(books: Ledger) {
+function sources(books: Ledger, reversedAdvances: Set<string>) {
+  const movements = new Map<string, Advance | AdvanceEvent>();
+  for (const advance of books.advances ?? []) {
+    movements.set(advance.id, advance);
+    for (const event of advance.events) movements.set(event.id, event);
+  }
   const vouchers = new Map(books.vouchers.map((v) => [v.id, v]));
   const invoices = new Map(books.invoices.map((i) => [i.id, i]));
   const payments = new Map(books.payments.map((p) => [p.id, p]));
@@ -46,7 +55,19 @@ function sources(books: Ledger) {
     let type = "Journal";
     let status = "Posted";
     let reference = "";
-    if (voucher) {
+    if (line.advanceId) {
+      const original = line.reversesAdvanceId ?? groupId;
+      const movement = movements.get(original);
+      source = { page: "advances", id: line.advanceId };
+      reference = movement?.reference ?? "";
+      if (invoiceId) type = "Advance applied";
+      else if (original !== line.advanceId) type = "Advance refund";
+      else if (movement && "kind" in movement)
+        type = movement.kind === "sale" ? "Customer advance" : "Supplier advance";
+      else type = "Advance";
+      if (line.reversesAdvanceId) status = "Reversal";
+      else if (movement?.reversed || reversedAdvances.has(groupId)) status = "Reversed";
+    } else if (voucher) {
       type = voucherTypes[voucher.kind];
       reference = voucher.reference;
       source = { page: "vouchers", id: voucher.id };
@@ -93,8 +114,10 @@ function balance() {
 export function dayBookReport(books: Ledger, { from, to }: Period) {
   const groups = new Map<string, Posting[]>();
   const balances = { Cash: balance(), Bank: balance() };
-  const describe = sources(books);
+  // Reduced reports can omit advance records. Corrections still identify the exact group.
+  const reversedAdvances = new Set<string>();
   for (const line of books.postings) {
+    if (line.reversesAdvanceId) reversedAdvances.add(line.reversesAdvanceId);
     if (to && line.date > to) continue;
     if (line.date < from) {
       if (line.account === "Cash" || line.account === "Bank")
@@ -106,6 +129,7 @@ export function dayBookReport(books: Ledger, { from, to }: Period) {
     else groups.set(line.groupId, [line]);
   }
 
+  const describe = sources(books, reversedAdvances);
   balances.Cash.closing = balances.Cash.opening;
   balances.Bank.closing = balances.Bank.opening;
   // Stable sorting keeps same-day reversals after their original events.

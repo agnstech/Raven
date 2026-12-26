@@ -118,6 +118,10 @@ button.gst-match:hover {
   border-start-end-radius: 0;
   color: var(--ink);
 }
+.gst-paper {
+  --inline-button-white-space: normal;
+  --inline-button-text-align: start;
+}
 .gst-paper :is(th, td) {
   padding: 11px 12px;
 }

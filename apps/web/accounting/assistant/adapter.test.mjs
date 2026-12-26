@@ -84,13 +84,13 @@ const fixture = {
     { ...posting, partyId: uuid(6) },
   ],
 };
-const call = (name, args = {}, books = fixture) =>
+const call = (name, args = {}, books = fixture, selectedCompany = companyId) =>
   dispatch(
     {
       method: "tools/call",
       params: { name: "aara_" + name, arguments: args },
     },
-    companyId,
+    selectedCompany,
     async () => books,
   );
 async function data(...args) {
@@ -160,6 +160,215 @@ NodeTest.test("vouchers keep original balanced lines and identify reversals", as
   NodeAssert.equal((await data("vouchers", { kind: "transfer" }, books)).count, 0);
 });
 const period = { from: "2024-02-01", to: "2024-02-29" };
+NodeTest.test(
+  "advances settle documents once and corrections retain redacted history",
+  async (t) => {
+    const ledger = new Ledger(":memory:");
+    t.after(() => ledger.close());
+    let books;
+    function save(command) {
+      books = ledger.execute({
+        companyId: books?.company.id ?? null,
+        revision: books?.revision ?? 0,
+        requestId: crypto.randomUUID(),
+        command,
+      });
+    }
+    function report(name, args = {}) {
+      const snapshot = JSON.stringify(reportSnapshot(ledger.read(books.company.id)));
+      NodeAssert.doesNotMatch(snapshot, /IGNORE/);
+      return data(name, args, JSON.parse(snapshot), books.company.id);
+    }
+    save({ type: "createCompany", details: { ...emptyDetails, name: secret }, prefix: "INV" });
+    save({ type: "saveParty", party: { ...emptyDetails, name: secret, role: "both" } });
+    const partyId = books.parties[0].id;
+    for (const kind of ["sale", "purchase"]) {
+      const date = kind === "sale" ? period.from : period.to;
+      save({
+        type: "recordAdvance",
+        kind,
+        partyId,
+        date,
+        amount: 800,
+        method: "bank",
+        reference: secret,
+      });
+      save({
+        type: "saveInvoice",
+        issue: true,
+        invoice: {
+          kind,
+          partyId,
+          date,
+          dueDate: date,
+          reference: secret,
+          notes: secret,
+          items: [{ description: secret, quantity: 1, rate: 1000, taxBps: 0 }],
+        },
+      });
+      const id = books.advances.at(-1).id;
+      const invoiceId = books.invoices.at(-1).id;
+      save({ type: "applyAdvance", id, invoiceId, date, amount: 300, reference: secret });
+      save({ type: "refundAdvance", id, date, amount: 100, method: "cash", reference: secret });
+      const result = await report("advances", { kind, partyId, availableOnly: true });
+      const [apply, refund] = books.advances.at(-1).events;
+      NodeAssert.deepEqual(result.rows, [
+        {
+          advanceId: id,
+          kind,
+          partyId,
+          date,
+          amount: 800,
+          method: "bank",
+          status: "posted",
+          applied: 300,
+          refunded: 100,
+          available: 400,
+          events: [
+            { eventId: apply.id, type: "apply", invoiceId, date, amount: 300, status: "posted" },
+            {
+              eventId: refund.id,
+              type: "refund",
+              method: "cash",
+              date,
+              amount: 100,
+              status: "posted",
+            },
+          ],
+        },
+      ]);
+      NodeAssert.deepEqual((await report("summary"))[kind], {
+        count: 1,
+        total: 1000,
+        paid: 300,
+        open: 700,
+      });
+      NodeAssert.equal((await report("outstanding", { kind })).rows[0].open, 700);
+      const sale = kind === "sale";
+      const statement = await report("party_ledger", { partyId });
+      NodeAssert.equal(statement.balances[sale ? "Receivables" : "Payables"], sale ? 700 : -700);
+      NodeAssert.equal(statement.rows.at(-1).advanceEventId, apply.id);
+      const day = await report("day_book", { from: date, to: date });
+      NodeAssert.equal(day.count, 4);
+      NodeAssert.equal(day.balances.Bank[sale ? "inflow" : "outflow"], "800");
+      NodeAssert.equal(day.balances.Cash[sale ? "outflow" : "inflow"], "100");
+      NodeAssert.equal(day.rows[2].advanceEventId, apply.id);
+    }
+    const first = await report("advances", { limit: 1 });
+    NodeAssert.equal(first.count, 2);
+    NodeAssert.equal(first.rows[0].kind, "purchase");
+    NodeAssert.equal((await report("advances", { offset: first.nextOffset })).rows[0].kind, "sale");
+    const { id, events } = books.advances[1];
+    save({ type: "reverseAdvance", id, eventId: events[0].id, reason: secret });
+    const [partlyReversed] = (await report("advances")).rows;
+    NodeAssert.deepEqual(
+      [partlyReversed.applied, partlyReversed.refunded, partlyReversed.available],
+      [0, 100, 700],
+    );
+    for (const eventId of [events[1].id, undefined])
+      save({ type: "reverseAdvance", id, eventId, reason: secret });
+    const [reversed] = (await report("advances")).rows;
+    NodeAssert.equal(reversed.status, "reversed");
+    NodeAssert.ok(reversed.events.every((event) => event.status === "reversed"));
+    NodeAssert.deepEqual([reversed.applied, reversed.refunded, reversed.available], [0, 0, 0]);
+    NodeAssert.equal((await report("advances", { availableOnly: true })).count, 1);
+    NodeAssert.equal((await report("summary")).purchase.open, 1000);
+    const statement = await report("party_ledger", { partyId });
+    NodeAssert.equal(statement.rows.at(-1).reversesAdvanceId, events[0].id);
+    NodeAssert.deepEqual(statement.balances, { Receivables: 700, Payables: -1000 });
+    const day = await report("day_book", period);
+    NodeAssert.equal(day.count, 11);
+    NodeAssert.equal(day.totals.imbalances, 0);
+    NodeAssert.equal(day.balances.Bank.closing, "800");
+    NodeAssert.equal(day.balances.Cash.closing, "-100");
+    NodeAssert.deepEqual(
+      day.rows.slice(-3).map((row) => row.reversesAdvanceId),
+      [events[0].id, events[1].id, id],
+    );
+    NodeAssert.deepEqual(ledger.read(books.company.id), books);
+  },
+);
+
+NodeTest.test(
+  "advance reports reject unsafe fields, mismatched sources and invalid amounts",
+  async () => {
+    const advance = {
+      id: uuid(4),
+      partyId,
+      kind: "sale",
+      date: period.from,
+      method: "cash",
+      amount: 500,
+      events: [{ id: uuid(5), type: "apply", date: period.to, amount: 100, invoiceId: invoice.id }],
+    };
+    const line = {
+      ...posting,
+      groupId: uuid(5),
+      advanceId: advance.id,
+      advanceEventId: uuid(5),
+      date: period.to,
+      debit: 0,
+      credit: 100,
+    };
+    const books = {
+      ...fixture,
+      invoices: [invoice],
+      advances: [advance],
+      vouchers: [],
+      postings: [line],
+    };
+    for (const [name, args] of [
+      ["day_book", period],
+      ["party_ledger", { partyId }],
+    ]) {
+      const duplicate = await call(name, args, { ...books, postings: [line, line] });
+      NodeAssert.equal(duplicate.result.isError, true);
+    }
+    for (const patch of [
+      { method: secret },
+      { partyId: uuid(6) },
+      { id: secret },
+      { date: "2024-02-30" },
+      { amount: 1e20 },
+      { amount: 99 },
+      { reversed: true },
+      ...[
+        { id: secret },
+        { type: secret },
+        { date: secret },
+        { invoiceId: uuid(6) },
+        { amount: -1 },
+        { reversed: secret },
+        { type: "refund", method: secret },
+      ].map((change) => ({
+        events: [{ ...advance.events[0], ...change }],
+      })),
+    ]) {
+      const reply = await call("advances", {}, { ...books, advances: [{ ...advance, ...patch }] });
+      NodeAssert.equal(reply.result.isError, true);
+      NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+    }
+    for (const patch of [
+      { advanceId: secret },
+      { advanceEventId: secret },
+      { reversesAdvanceId: uuid(5) },
+      { invoiceId: "" },
+      { account: "Payables" },
+      { credit: 200 },
+      { groupId: uuid(6) },
+    ]) {
+      for (const [name, args] of [
+        ["day_book", period],
+        ["party_ledger", { partyId }],
+      ]) {
+        const reply = await call(name, args, { ...books, postings: [{ ...line, ...patch }] });
+        NodeAssert.equal(reply.result.isError, true);
+        NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+      }
+    }
+  },
+);
+
 NodeTest.test("voucher and Day Book lines share only verified custom account IDs", async () => {
   const customAccounts = Array.from({ length: 8 }, (_, i) => ({
     id: crypto.randomUUID(),
@@ -496,6 +705,10 @@ NodeTest.test(
     for (const [name, args] of [
       ["stock", { lowOnly: "true" }],
       ["stock", { itemId: secret }],
+      ["advances", { kind: secret }],
+      ["advances", { partyId: secret }],
+      ["advances", { availableOnly: "yes" }],
+      ["advances", { companyId }],
       ["vouchers", { kind: secret }],
       ["quotations", { status: secret }],
       ["quotations", { companyId }],
@@ -639,6 +852,7 @@ NodeTest.test("stdio requires configuration and lists only read tools", () => {
     [
       "aara_summary",
       "aara_outstanding",
+      "aara_advances",
       "aara_party_ledger",
       "aara_stock",
       "aara_vouchers",

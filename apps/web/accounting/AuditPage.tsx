@@ -37,6 +37,10 @@ const actions = new Map([
   ["pay", "Payment recorded"],
   ["allocatePayment", "Payment allocated"],
   ["reversePayment", "Payment reversed"],
+  ["recordAdvance", "Advance recorded"],
+  ["applyAdvance", "Advance applied"],
+  ["refundAdvance", "Advance refunded"],
+  ["reverseAdvance", "Advance entry reversed"],
   ["postVoucher", "Voucher posted"],
   ["createAccount", "Ledger created"],
   ["setAccountArchived", "Ledger status changed"],
@@ -44,6 +48,8 @@ const actions = new Map([
   ["saveStockItem", "Stock item saved"],
   ["reconcileBank", "Bank entry reconciled"],
   ["unreconcileBank", "Bank reconciliation removed"],
+  ["importOpenings", "Opening balances imported"],
+  ["closeYear", "Financial year closed"],
   ["setPeriodLock", "Date lock changed"],
 ]);
 
@@ -70,6 +76,7 @@ function recordLinks(books: ScreenProps["books"]) {
     batches.set(payment.batchId, links);
   }
   const contacts = new Map(books.parties.map((item) => [item.id, item.name]));
+  const advances = new Map((books.advances ?? []).map((advance) => [advance.id, advance]));
   const stock = new Map(books.stockItems.map((item) => [item.id, item.name]));
   const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
   function singleLink({ action, target: id }: AuditEvent): RecordLink | undefined {
@@ -89,6 +96,15 @@ function recordLinks(books: ScreenProps["books"]) {
       case "convertOrder": {
         const number = orders.get(id);
         return number ? { route: { page: "orders", id }, label: number } : undefined;
+      }
+      case "recordAdvance":
+      case "applyAdvance":
+      case "refundAdvance":
+      case "reverseAdvance": {
+        const advance = advances.get(id);
+        const label =
+          advance && [contacts.get(advance.partyId), advance.reference].filter(Boolean).join(" · ");
+        return { route: { page: "advances", id }, label: label || "Advance" };
       }
       case "pay":
       case "reversePayment":

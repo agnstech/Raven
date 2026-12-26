@@ -2,9 +2,17 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FileText, Printer, ReceiptText } from "lucide-react";
 import { Button } from "~/components/ui/button";
+import type { Advance } from "./advances";
 import { Logo } from "./Branding";
 import { Modal } from "./Common";
-import { displayDate, type Details, type Party, type Payment, type ScreenProps } from "./books";
+import {
+  displayDate,
+  type Details,
+  type Party,
+  type Payment,
+  type Posting,
+  type ScreenProps,
+} from "./books";
 import { formatPaise, ledgerEntries, trialBalance } from "./financialStatements";
 import "./partyDocuments.css";
 
@@ -18,6 +26,19 @@ function amount(value: bigint | number) {
 
 function balance(value: bigint) {
   return amount(value < 0n ? -value : value) + (value > 0n ? " Dr" : value < 0n ? " Cr" : "");
+}
+
+export function advancePostingLabel(posting: Posting, advance?: Advance) {
+  const side =
+    advance?.kind === "sale" ? "Customer " : advance?.kind === "purchase" ? "Supplier " : "";
+  if (posting.advanceEventId) {
+    if (posting.invoiceId)
+      return posting.reversesAdvanceId ? "Advance application reversal" : "Advance applied";
+    return posting.reversesAdvanceId ? "Advance refund reversal" : "Advance refund";
+  }
+  return (
+    (side ? side + "advance" : "Advance") + (posting.reversesAdvanceId ? " reversal" : " recorded")
+  );
 }
 
 function Contact({ details }: { details: Details }) {
@@ -234,6 +255,107 @@ export function PartyStatement(props: StatementProps) {
   );
 }
 
+const advanceSections = [
+  { account: "Other liabilities", title: "Customer advances", direction: -1n },
+  { account: "Other assets", title: "Supplier advances", direction: 1n },
+] as const;
+
+function statementAdvanceLedger(
+  lines: Posting[],
+  account: (typeof advanceSections)[number]["account"],
+  from: string,
+  to: string,
+) {
+  return ledgerEntries(
+    lines.filter((line) => line.advanceId && line.account === account),
+    { from, to },
+  );
+}
+
+function AdvanceStatement({
+  section,
+  ledger,
+  advances,
+}: {
+  section: (typeof advanceSections)[number];
+  ledger: ReturnType<typeof statementAdvanceLedger>;
+  advances: Map<string, Advance>;
+}) {
+  const { title, direction } = section;
+  const { opening, closing, debit, credit, rows } = ledger;
+  const customer = direction < 0n;
+  return (
+    <section className="pd-statement-section">
+      <h3>
+        {title} · {section.account}
+      </h3>
+      <table aria-label={title}>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Activity</th>
+            <th scope="col" className="pd-num">
+              Increase
+            </th>
+            <th scope="col" className="pd-num">
+              Decrease
+            </th>
+            <th scope="col" className="pd-num">
+              Unallocated
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="pd-opening">
+            <th scope="row" colSpan={4}>
+              Opening unallocated
+            </th>
+            <td className="pd-num">{amount(direction * opening)}</td>
+          </tr>
+          {rows.map((line) => {
+            const advance = line.advanceId ? advances.get(line.advanceId) : undefined;
+            const event = advance?.events.find((item) => item.id === line.advanceEventId);
+            const funding = line.advanceEventId ? event : advance;
+            const method =
+              funding && "method" in funding ? (funding.method === "bank" ? "Bank" : "Cash") : "";
+            const increase = customer ? line.credit : line.debit;
+            const decrease = customer ? line.debit : line.credit;
+            return (
+              <tr key={line.id}>
+                <td>{displayDate(line.date)}</td>
+                <td>
+                  {line.memo || advancePostingLabel(line, advance)}
+                  <small>
+                    {[method, line.advanceId && "Advance " + line.advanceId.slice(0, 8)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </td>
+                <td className="pd-num">{increase ? amount(increase) : "—"}</td>
+                <td className="pd-num">{decrease ? amount(decrease) : "—"}</td>
+                <td className="pd-num">{amount(direction * line.balance)}</td>
+              </tr>
+            );
+          })}
+          {!rows.length && (
+            <tr>
+              <td colSpan={5}>No advance activity in this period.</td>
+            </tr>
+          )}
+          <tr className="pd-total">
+            <th scope="row" colSpan={2}>
+              Period totals &amp; closing unallocated
+            </th>
+            <td className="pd-num">{amount(customer ? credit : debit)}</td>
+            <td className="pd-num">{amount(customer ? debit : credit)}</td>
+            <td className="pd-num">{amount(direction * closing)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 function StatementPreview({
   books,
   party,
@@ -241,14 +363,18 @@ function StatementPreview({
   to,
   close,
 }: StatementProps & { close: () => void }) {
-  const lines = books.postings.filter(
-    (p) => p.partyId === party.id && (p.account === "Receivables" || p.account === "Payables"),
-  );
+  const partyLines = books.postings.filter((posting) => posting.partyId === party.id);
+  const lines = partyLines.filter((p) => p.account === "Receivables" || p.account === "Payables");
   const { opening, closing, rows, debit, credit } = ledgerEntries(lines, { from, to });
   const accounts = trialBalance(lines, { from, to });
   const receivables = accounts.get("Receivables");
   const payables = accounts.get("Payables");
   const payments = new Map(books.payments.map((p) => [p.id, p]));
+  const advances = new Map(books.advances?.map((advance) => [advance.id, advance]));
+  const advanceLedgers = advanceSections.map((section) => ({
+    section,
+    ledger: statementAdvanceLedger(partyLines, section.account, from, to),
+  }));
   const period =
     from && to
       ? displayDate(from) + " – " + displayDate(to)
@@ -267,73 +393,104 @@ function StatementPreview({
       role={role}
       close={close}
       summary={
-        <>
-          <div className="pd-label">
-            {closing > 0n ? "Net receivable" : closing < 0n ? "Net payable" : "Net balance"}
+        <div className="pd-statement-summary">
+          <div>
+            <span className="pd-label">Closing invoice and bill balances</span>
+            <dl>
+              <div>
+                <dt>Customer invoices due</dt>
+                <dd>{balance(receivables?.closing ?? 0n)}</dd>
+              </div>
+              <div>
+                <dt>Supplier bills due</dt>
+                <dd>{balance(payables?.closing ?? 0n)}</dd>
+              </div>
+            </dl>
           </div>
-          <strong className="pd-amount">{balance(closing)}</strong>
-          {receivables && payables && (
-            <>
-              <p>Customer · {balance(receivables.closing)}</p>
-              <p>Supplier · {balance(payables.closing)}</p>
-            </>
-          )}
-        </>
+          <div>
+            <span className="pd-label">Closing unallocated advances</span>
+            <dl>
+              {advanceLedgers.map(({ section, ledger }) => (
+                <div key={section.account}>
+                  <dt>{section.title}</dt>
+                  <dd>{amount(section.direction * ledger.closing)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
       }
     >
-      <table aria-label="Posted transactions">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Particulars</th>
-            <th className="pd-num">Debit</th>
-            <th className="pd-num">Credit</th>
-            <th className="pd-num">Balance</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr className="pd-opening">
-            <th scope="row" colSpan={4}>
-              Opening balance
-            </th>
-            <td className="pd-num">{balance(opening)}</td>
-          </tr>
-          {rows.map((line) => {
-            const payment = payments.get(line.groupId);
-            return (
-              <tr key={line.id}>
-                <td>{displayDate(line.date)}</td>
-                <td>
-                  {line.memo}
-                  <small>
-                    {line.account === "Receivables" ? "Customer" : "Supplier"}
-                    {payment && (payment.method === "bank" ? " · Bank" : " · Cash")}
-                    {payment?.reference && " · " + payment.reference}
-                  </small>
-                </td>
-                <td className="pd-num">{line.debit ? amount(line.debit) : "—"}</td>
-                <td className="pd-num">{line.credit ? amount(line.credit) : "—"}</td>
-                <td className="pd-num">{balance(line.balance)}</td>
-              </tr>
-            );
-          })}
-          {!rows.length && (
+      <section className="pd-statement-section">
+        <h3>Invoice and bill activity</h3>
+        <table aria-label="Invoice and bill activity">
+          <thead>
             <tr>
-              <td colSpan={5}>No transactions in this period.</td>
+              <th>Date</th>
+              <th>Particulars</th>
+              <th className="pd-num">Debit</th>
+              <th className="pd-num">Credit</th>
+              <th className="pd-num">Net balance</th>
             </tr>
-          )}
-          <tr className="pd-total">
-            <th scope="row" colSpan={2}>
-              Period totals &amp; closing balance
-            </th>
-            <td className="pd-num">{amount(debit)}</td>
-            <td className="pd-num">{amount(credit)}</td>
-            <td className="pd-num">{balance(closing)}</td>
-          </tr>
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            <tr className="pd-opening">
+              <th scope="row" colSpan={4}>
+                Opening balance
+              </th>
+              <td className="pd-num">{balance(opening)}</td>
+            </tr>
+            {rows.map((line) => {
+              const payment = line.advanceId ? undefined : payments.get(line.groupId);
+              return (
+                <tr key={line.id}>
+                  <td>{displayDate(line.date)}</td>
+                  <td>
+                    {line.memo}
+                    <small>
+                      {line.account === "Receivables" ? "Customer" : "Supplier"}
+                      {line.advanceId &&
+                        " · " + advancePostingLabel(line, advances.get(line.advanceId))}
+                      {payment && (payment.method === "bank" ? " · Bank" : " · Cash")}
+                      {payment?.reference && " · " + payment.reference}
+                    </small>
+                  </td>
+                  <td className="pd-num">{line.debit ? amount(line.debit) : "—"}</td>
+                  <td className="pd-num">{line.credit ? amount(line.credit) : "—"}</td>
+                  <td className="pd-num">{balance(line.balance)}</td>
+                </tr>
+              );
+            })}
+            {!rows.length && (
+              <tr>
+                <td colSpan={5}>No invoice or bill activity in this period.</td>
+              </tr>
+            )}
+            <tr className="pd-total">
+              <th scope="row" colSpan={2}>
+                Period totals &amp; net closing balance
+              </th>
+              <td className="pd-num">{amount(debit)}</td>
+              <td className="pd-num">{amount(credit)}</td>
+              <td className="pd-num">{balance(closing)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      {advanceLedgers.map(
+        ({ section, ledger }) =>
+          (ledger.rows.length > 0 || ledger.opening !== 0n) && (
+            <AdvanceStatement
+              key={section.account}
+              section={section}
+              ledger={ledger}
+              advances={advances}
+            />
+          ),
+      )}
       <p className="pd-note">
-        In the books of {books.company.name}, Dr means receivable and Cr means payable.
+        In the books of {books.company.name}, Dr means receivable and Cr means payable. Applying an
+        advance reduces the invoice or bill balance and the unallocated advance.
       </p>
     </Preview>
   );

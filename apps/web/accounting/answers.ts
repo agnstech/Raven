@@ -1,5 +1,7 @@
 import type { suggestInvoice } from "./draft";
-import { money, type ScreenProps, type Route } from "./books";
+import { money, type Books, type ScreenProps, type Route } from "./books";
+import { formatPaise } from "./financialStatements";
+import { cashData } from "./Overview";
 export const questions = [
   "Who owes me money?",
   "What do I need to pay?",
@@ -11,6 +13,33 @@ export interface Reply {
   text: string;
   links: { label: string; route: Route }[];
   reminder?: string;
+}
+export function cashContext(books: Books) {
+  const { receipts, payments, advances } = cashData(books);
+  const customer = advances.sale;
+  const supplier = advances.purchase;
+  return {
+    receipts: formatPaise(receipts),
+    payments: formatPaise(payments),
+    cashFlowBasis:
+      "Cash and bank movements include direct payments, advance funding and refunds, and capital paid in. Advance applications settle documents and are excluded from cash flows, along with opening balances and internal transfers.",
+    ...(customer.recorded || supplier.recorded
+      ? {
+          customerAdvances: {
+            received: formatPaise(customer.recorded),
+            refundedToCustomers: formatPaise(customer.refunded),
+            appliedToInvoices: formatPaise(customer.applied),
+            available: formatPaise(customer.available),
+          },
+          supplierAdvances: {
+            paid: formatPaise(supplier.recorded),
+            refundedBySuppliers: formatPaise(supplier.refunded),
+            appliedToBills: formatPaise(supplier.applied),
+            available: formatPaise(supplier.available),
+          },
+        }
+      : {}),
+  };
 }
 export function draftReply(
   p: ScreenProps,
