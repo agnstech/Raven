@@ -3,7 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import type { Books } from "../books.ts";
 import { idleMinutes, type AccessStatus } from "../idleLock.ts";
 import type { Member } from "../members.ts";
-import type { OwnerSession } from "../ownerSessions.ts";
+import type { WorkspaceSession } from "../ownerSessions.ts";
 import { Problem } from "./ledger.ts";
 
 const fresh = () => NodeCrypto.randomBytes(32).toString("base64url");
@@ -208,11 +208,12 @@ export class LocalAccess {
     return session;
   }
   private listSessions(current: Session, now: number) {
-    const result: OwnerSession[] = [];
+    const result: WorkspaceSession[] = [];
     for (const token of this.sessions.keys()) {
       const session = this.validSession(token, now);
-      if (!session || session.member) continue;
+      if (!session) continue;
       result.push({
+        ...(session.member && { member: { ...session.member } }),
         id: session.publicId,
         current: session === current,
         created: session.created,
@@ -230,9 +231,9 @@ export class LocalAccess {
     const now = Date.now();
     const current = this.ownerSession(cookie, now);
     if (typeof id !== "string" || !id || id === current.publicId)
-      throw new Problem("Choose another owner session.");
+      throw new Problem("Choose another session.");
     for (const [token, session] of this.sessions) {
-      if (!session.member && session.publicId === id && this.validSession(token, now)) {
+      if (session.publicId === id && this.validSession(token, now)) {
         this.sessions.delete(token);
         return this.listSessions(current, now);
       }

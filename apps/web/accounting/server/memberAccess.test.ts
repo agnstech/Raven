@@ -38,7 +38,12 @@ NodeTest.test(
     NodeAssert.equal(access.allowed(staff), true);
     NodeAssert.deepEqual(access.member(staff), member);
     NodeAssert.deepEqual(access.updateIdle(staff, "activity", undefined).member, member);
-    NodeAssert.equal(access.sessionsFor(owner).length, 1);
+    const [current, listed] = access.sessionsFor(owner);
+    NodeAssert.ok(current?.current);
+    NodeAssert.ok(listed && !listed.current);
+    NodeAssert.deepEqual(listed.member, member);
+    NodeAssert.equal(access.allowed(prefix + listed.id), false);
+    NodeAssert.ok(!JSON.stringify(listed).includes(staff.slice(prefix.length)));
     for (const operation of [
       () => access.requireOwner(staff),
       () => access.members(staff),

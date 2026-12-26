@@ -322,12 +322,12 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Settings → Access & backups → Set passphrase → Team accounts → Add account. Pick one company. Every role can read and export its full books. Entry clerks can also save drafts and accountants can post transactions. Use separate browser profiles. Leave the username blank for owner access.",
   },
   {
-    title: "Manage owner sessions",
-    keywords: "access passphrase sign out lock inactivity expiry owner sessions",
+    title: "Manage owner and team sessions",
+    keywords: "access passphrase sign out lock inactivity expiry owner sessions staff users",
     page: "settings",
     section: "protection",
     steps:
-      "Settings → Access & backups → Set passphrase. Choose Lock after inactivity. Owner sessions → Refresh → Sign out ends another session. Lock now ends all sessions. Save edits first.",
+      "Settings → Access & backups → Active sessions → Refresh. Check the account and sign-in time. Sign out ends only the selected session. Lock now ends all sessions. Save edits first.",
   },
   {
     title: "Encrypt automatic backups on Windows",

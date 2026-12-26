@@ -93,7 +93,7 @@ Only the owner manages companies, accounts in the chart of accounts, opening vou
 
 Use separate browser profiles for each person. Tabs in one profile share a sign-in and locally stored data such as Chat history. These permissions apply to Raven's UI and local API. Anyone who can read the underlying files can read the live books. Restrict access to the Windows account and workspace folder. The server listens on this PC only. Restoring a books backup requires setting up access and team accounts again.
 
-Under **Owner sessions**, choose **Refresh** to check sign-in, last activity and expiry times. **Sign out** ends another session across all companies while keeping yours open. Unsaved edits in that session may be lost.
+Under **Active sessions**, choose **Refresh** to see owner and team sign-ins, last activity and expiry times. Each team session shows the username, role and assigned company. **Sign out** ends just that session. Unsaved edits there may be lost. The account can sign in again until you remove it or change its passphrase.
 
 With the passphrase enabled, create a separate read-only MCP key for each company you connect. Locking the UI leaves these integrations running. Revoke or replace a key under **MCP connections**. Removing the passphrase reopens local access.
 

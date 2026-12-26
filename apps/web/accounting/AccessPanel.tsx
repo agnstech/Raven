@@ -14,8 +14,9 @@ import { Input } from "~/components/ui/input";
 import { Brand, Copy, ErrorNote, labelClass, Modal, panel, useConfirmation } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { idleMinutes, type AccessStatus } from "./idleLock";
-import type { OwnerSession } from "./ownerSessions";
-import type { Member } from "./members";
+import type { WorkspaceSession } from "./ownerSessions";
+import { roleLabels, type Member } from "./members";
+import type { Books } from "./books";
 
 const IdleMinutes = createContext(0);
 const ServiceMode = createContext(false);
@@ -427,8 +428,8 @@ const sessionTime = new Intl.DateTimeFormat("en-IN", {
   second: "2-digit",
 });
 
-function OwnerSessions() {
-  const [sessions, setSessions] = useState<OwnerSession[]>([]);
+function ActiveSessions({ companies }: Pick<Books, "companies">) {
+  const [sessions, setSessions] = useState<WorkspaceSession[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -440,7 +441,7 @@ function OwnerSessions() {
     setError("");
     setNotice("");
     try {
-      const list = await api<OwnerSession[]>("/api/sessions", id ? { id } : undefined);
+      const list = await api<WorkspaceSession[]>("/api/sessions", id ? { id } : undefined);
       if (request.current !== version) return;
       setSessions(list);
       if (id) setNotice("Session signed out. You’re still signed in here.");
@@ -457,9 +458,11 @@ function OwnerSessions() {
     const refresh = () => void load();
     refresh();
     window.addEventListener(channel, refresh);
+    window.addEventListener("raven-team-updated", refresh);
     return () => {
       request.current++;
       window.removeEventListener(channel, refresh);
+      window.removeEventListener("raven-team-updated", refresh);
     };
   }, [load]);
 
@@ -468,7 +471,7 @@ function OwnerSessions() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold">
           <Monitor size={16} />
-          Owner sessions
+          Active sessions
         </h2>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}>
           {busy ? "Updating…" : "Refresh"}
@@ -483,12 +486,16 @@ function OwnerSessions() {
       <ul className="max-h-72 divide-y divide-border overflow-y-auto" aria-busy={busy}>
         {sessions.map((session) => (
           <li key={session.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div className="grid gap-1 text-[13px]">
-              <strong className="font-medium">
-                {session.current ? "Current session" : "Other session"} · Signed in{" "}
-                {sessionTime.format(session.created)}
+            <div className="grid min-w-0 gap-1 text-[13px]">
+              <strong className="font-medium [overflow-wrap:anywhere]">
+                {session.member
+                  ? `${session.member.username} · ${roleLabels[session.member.role]} · ${companies.find((c) => c.id === session.member?.companyId)?.name ?? "Company unavailable"}`
+                  : session.current
+                    ? "Owner · This session"
+                    : "Owner · Other session"}
               </strong>
               <p className="flex flex-wrap gap-x-4 text-xs leading-5 text-muted-foreground">
+                <span>Signed in {sessionTime.format(session.created)}</span>
                 <span>Last activity {sessionTime.format(session.lastActivity)}</span>
                 <span>Expires {sessionTime.format(session.expires)}</span>
               </p>
@@ -498,11 +505,11 @@ function OwnerSessions() {
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                aria-label={`Sign out session started ${sessionTime.format(session.created)}`}
+                aria-label={`Sign out ${session.member?.username ?? "owner"} session started ${sessionTime.format(session.created)}`}
                 onClick={() =>
                   confirmation.request({
                     title: "Sign out this session?",
-                    description: `The session started on ${sessionTime.format(session.created)} will lose access to all companies. Unsaved edits there may be lost. You’ll stay signed in here.`,
+                    description: `This will end the ${session.member?.username ?? "owner"} session started on ${sessionTime.format(session.created)}. Unsaved edits there may be lost. Other sessions will stay signed in.`,
                     action: "Sign out",
                     destructive: true,
                     onConfirm: () => void load(session.id),
@@ -520,7 +527,15 @@ function OwnerSessions() {
   );
 }
 
-export function AccessPanel({ id, connections }: { id: string; connections: boolean }) {
+export function AccessPanel({
+  id,
+  connections,
+  companies,
+}: {
+  id: string;
+  connections: boolean;
+  companies: Books["companies"];
+}) {
   const minutes = useContext(IdleMinutes);
   const service = useContext(ServiceMode);
   const [info, setInfo] = useState<Connection>();
@@ -675,7 +690,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
           )}
         </div>
       )}
-      {!connections && info?.enabled && <OwnerSessions />}
+      {!connections && info?.enabled && <ActiveSessions companies={companies} />}
       {connections && info && (
         <div className={panel + " grid gap-3 p-5"}>
           <h2 className="flex items-center gap-2 font-semibold">

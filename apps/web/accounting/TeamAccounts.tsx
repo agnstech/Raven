@@ -31,6 +31,7 @@ export function TeamAccounts({ books }: { books: Books }) {
         throw new Error(data?.error || "Unable to load team accounts.");
       if (signal?.aborted) return;
       setMembers(data);
+      if (body) window.dispatchEvent(new Event("raven-team-updated"));
       setEditing(undefined);
       setNotice(message);
     } catch (err) {

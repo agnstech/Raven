@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeTest from "node:test";
 import { emptyDetails, type Books } from "../books.ts";
 import type { Member } from "../members.ts";
+import type { WorkspaceSession } from "../ownerSessions.ts";
 import { LocalAccess } from "./access.ts";
 import { createApp } from "./http.ts";
 import { Ledger } from "./ledger.ts";
@@ -75,7 +76,15 @@ NodeTest.test("service enforces staff permissions through the HTTP API", async (
     NodeAssert.ok(cookie);
     return cookie;
   }
+  const first = await login();
+  const sessions = (await (await api(owner, "sessions", 200)).json()) as WorkspaceSession[];
+  const target = sessions.find((session) => session.member?.id === member.id);
+  NodeAssert.ok(target);
   const staff = await login();
+  await api(staff, "sessions", 403, { id: target.id });
+  await api(owner, "sessions", 200, { id: target.id });
+  await api(owner, "sessions", 404, { id: target.id });
+  await api(first, "books", 401);
   const books = await (await api(staff, "books", 200, undefined, member.id)).text();
   NodeAssert.ok(!books.includes(foreign) && !books.includes("Private shop"));
   NodeAssert.equal(JSON.parse(books).company.id, companyId);

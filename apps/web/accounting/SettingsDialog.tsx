@@ -55,7 +55,7 @@ const categories = [
     "protection",
     "Access & backups",
     ShieldCheck,
-    "security lock passphrase password encryption encrypted daily automatic windows download database restore recovery verify",
+    "security lock passphrase password encryption encrypted daily automatic windows download database restore recovery verify team accounts staff users roles accountant clerk viewer sessions sign out",
   ],
 ] as const;
 const groups: Partial<Record<Section, string>> = {
@@ -468,6 +468,7 @@ export function SettingsDialog({
               <div className="grid gap-5">
                 <AccessPanel
                   key={section}
+                  companies={p.books.companies}
                   connections={section === "connections"}
                   id={p.books.company.id}
                 />
