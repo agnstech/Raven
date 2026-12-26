@@ -16,6 +16,7 @@ type Session = {
   lastActivity: number;
 };
 export type BackupProtection = { generation: string; wrapped: Uint8Array };
+export type LiveProtection = BackupProtection & { state: "encrypt" | "on" | "decrypt" };
 
 function derive(password: unknown, salt: string) {
   if (typeof password !== "string" || password.trim().length < 12 || password.length > 256)
@@ -60,6 +61,7 @@ export class LocalAccess {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS clients (company TEXT PRIMARY KEY, digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS backup_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS live_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL, state TEXT NOT NULL, fingerprint TEXT) STRICT;
       CREATE TABLE IF NOT EXISTS idle_policy (id INTEGER PRIMARY KEY CHECK(id=1), minutes INTEGER NOT NULL);`);
     this.minutes = Number(
       this.db.prepare("SELECT minutes FROM idle_policy WHERE id=1").get()?.minutes ?? 0,
@@ -86,11 +88,43 @@ export class LocalAccess {
   }
   saveBackupProtection(setting: BackupProtection | undefined, cookie: string | undefined) {
     this.requireOwner(cookie);
+    if (!setting && this.liveProtection())
+      throw new Problem(
+        "Turn off live encryption and restart Raven before disabling encrypted backups.",
+        409,
+      );
     if (setting)
       this.db
         .prepare("INSERT OR REPLACE INTO backup_protection VALUES(1,?,?)")
         .run(setting.generation, setting.wrapped);
     else this.db.exec("DELETE FROM backup_protection");
+  }
+  liveProtection(): LiveProtection | undefined {
+    const row = this.db
+      .prepare("SELECT generation,wrapped,state FROM live_protection WHERE id=1")
+      .get();
+    if (!row) return;
+    const { generation, wrapped, state } = row;
+    if (
+      typeof generation !== "string" ||
+      !/^[a-f0-9]{32}$/.test(generation) ||
+      !(wrapped instanceof Uint8Array) ||
+      !wrapped.length ||
+      (state !== "encrypt" && state !== "on" && state !== "decrypt")
+    )
+      throw new Problem("Invalid live encryption settings. Recovery required.", 503);
+    return { generation, wrapped, state };
+  }
+  setLiveProtection(setting: LiveProtection | undefined) {
+    if (!setting) this.db.exec("DELETE FROM live_protection");
+    else
+      this.db
+        .prepare("INSERT OR REPLACE INTO live_protection VALUES(1,?,?,?,NULL)")
+        .run(setting.generation, setting.wrapped, setting.state);
+  }
+  conversionFingerprint(value?: string) {
+    if (value) this.db.prepare("UPDATE live_protection SET fingerprint=? WHERE id=1").run(value);
+    return this.db.prepare("SELECT fingerprint FROM live_protection WHERE id=1").get()?.fingerprint;
   }
   private session(cookie: string | undefined) {
     return (
@@ -314,7 +348,7 @@ export class LocalAccess {
       if (action === "disable") {
         if (this.db.prepare("SELECT 1 FROM members LIMIT 1").get())
           throw new Problem("Remove all members before removing the owner passphrase.", 409);
-        if (this.backupProtection())
+        if (this.backupProtection() || this.liveProtection())
           throw new Problem(
             "Turn off automatic backup encryption before removing the owner passphrase.",
             409,

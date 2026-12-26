@@ -3,7 +3,6 @@ import {
   Building2,
   Check,
   ChevronRight,
-  Download,
   FileInput,
   Keyboard,
   Palette,
@@ -478,19 +477,10 @@ export function SettingsDialog({
                     <h2 className="font-semibold">Local backups</h2>
                     <p className="my-3 text-[13px] leading-5 text-muted-foreground">
                       Raven backs up all companies daily while running and before upgrades that
-                      change the database. Your live books are unencrypted. Keep an encrypted copy
-                      on a separate drive.
+                      change the database. Keep an encrypted copy on a separate drive.
                     </p>
                     <BackupStatus />
                     <ProtectedBackup />
-                    <a
-                      className="mt-4 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-                      href="/api/backup"
-                      download
-                    >
-                      <Download size={14} />
-                      Download unencrypted copy of all books
-                    </a>
                   </div>
                 )}
               </div>

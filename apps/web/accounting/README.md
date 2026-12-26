@@ -76,7 +76,7 @@ Use **Settings → MCP connections → Connect an assistant** for the active com
 
 ## Data and backups
 
-The default Windows file is `%LOCALAPPDATA%\Aara\books.sqlite`. Use **Settings → Access & backups** to download an encrypted `.raven` file or a plain SQLite copy. Store the backup passphrase separately. There is no reset for a forgotten backup passphrase. The server also saves one snapshot daily while running with company data. This is the first successful snapshot, so later changes that day are excluded. Keep another copy on a protected separate drive and test recovery. [Restore instructions](server/RECOVERY.md) cover alternate directories, platforms and backup failures. A backup contains every company.
+The default Windows file is `%LOCALAPPDATA%\Aara\books.sqlite`. Use **Settings → Access & backups** to download an encrypted `.raven` file or, when live encryption is off, a plain SQLite copy. Store the backup passphrase separately. There is no reset for a forgotten backup passphrase. The server also saves one snapshot daily while running with company data. This is the first successful snapshot, so later changes that day are excluded. Keep another copy on a protected separate drive and test recovery. [Restore instructions](server/RECOVERY.md) cover alternate directories, platforms and backup failures. A backup contains every company.
 
 **Recheck** validates the daily snapshot. For a `.raven` file up to 64 MiB, **Verify backup** checks it in memory and reports company and audit counts. After you set an owner passphrase, **Restore backup → Restore to new folder** checks the file and writes an unencrypted copy beside the current workspace. Your current books stay open and unchanged. Copy the new folder path, save your work, stop Raven and set `RAVEN_DATA_DIR` to that path before restarting locally. Set an owner passphrase again and check the restored books. Use the [offline recovery tool](server/RECOVERY.md) for larger files.
 
@@ -92,7 +92,7 @@ After setting the owner passphrase, open **Team accounts → Add account**. Choo
 
 Only the owner manages companies, accounts in the chart of accounts, opening vouchers, period locks, backups, team access, Chat and integrations. Editing a team account signs out all its sessions. Remove staff accounts before turning off the owner passphrase. **Sign out** ends the current browser session, including other tabs using it. Save work first.
 
-Use separate browser profiles for each person. Tabs in one profile share a sign-in and locally stored data such as Chat history. These permissions apply to Raven's UI and local API. Anyone who can read the underlying files can read the live books. Restrict access to the Windows account and workspace folder. The server listens on this PC only. Restoring a books backup requires setting up access and team accounts again.
+Use separate browser profiles for each person. Tabs in one profile share a sign-in and locally stored data such as Chat history. These permissions apply to Raven's UI and local API. By default, anyone with the database file can read the books. Restrict access to the Windows account and workspace folder. The server listens on this PC only. Restoring a books backup requires setting up access and team accounts again.
 
 Under **Active sessions**, choose **Refresh** to see owner and team sign-ins, last activity and expiry times. Each team session shows the username, role and assigned company. **Sign out** ends just that session. Unsaved edits there may be lost. The account can sign in again until you remove it or change its passphrase.
 
@@ -100,7 +100,9 @@ With the passphrase enabled, create a separate read-only MCP key for each compan
 
 On Windows, set an owner passphrase, then choose **Settings → Access & backups → Turn on encryption**. Set a separate backup passphrase and store it somewhere safe. This creates a verified `.raven` copy now and encrypts future daily and pre-upgrade snapshots. Prior copies keep their original protection. Run the service under the same Windows account. [Recovery and key changes](server/RECOVERY.md) explains the Windows account dependency and how to restore on another PC.
 
-The live database, plain downloads and browser history remain unencrypted. Automatic snapshots default to plain SQLite until you enable encryption. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. Team roles work on this PC. Remote access and synchronization between devices are unavailable.
+For optional **live encryption**, turn on encrypted automatic backups first. Choose **Encrypt live books**, save a separate live passphrase and restart the Raven server under the same Windows account. Confirm **Live books encrypted** in Settings. The [offline recovery instructions](server/RECOVERY.md) cover interrupted changes and moving to another PC.
+
+Live books and automatic backups start as plain SQLite. Live encryption covers the books database and its transactions. Access settings, old copies, browser history and exports remain separate. Protect your account, disk and browser profile. Programs running as the same Windows user can also unlock the books. Keep the server on loopback. Team roles work on this PC. Remote access and synchronization between devices are unavailable.
 
 When another session changes the company, choose **Refresh books** in the banner. This keeps unfinished drafts in the same browser tab. A browser reload still clears them. If another person changed the same invoice, bill, quotation, purchase order or invoice style, compare the versions first. **Keep my edits** keeps your entire version for review. Saving it later replaces the other edits. **Discard my edits** accepts the saved version. You can copy your text before discarding edits to a deleted or finalized document. **Cancel refresh** leaves all choices unapplied. After a lost connection, check **Audit & locks** before retrying a save.
 
@@ -133,7 +135,7 @@ cd apps/web/accounting
 vp test run --config vite.config.ts .logic.test.
 ```
 
-To package a fresh build on Windows, run the following command from the repository root. Use a new ZIP filename. Extract it before launching.
+To package a fresh build on Windows, run the following command from the repository root. Packaging uses npm and tar to verify and bundle the pinned Windows SQLite driver. For source development, run `apps/web/accounting/Install-RavenSqlite.ps1` before testing live encryption. Use a new ZIP filename. Extract it before launching.
 
 ```powershell
 .\apps\web\accounting\Package-Raven.ps1 -OutputPath "$env:TEMP\Raven.zip"

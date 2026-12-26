@@ -5,8 +5,11 @@ import * as NodeReadlinePromises from "node:readline/promises";
 import * as NodeStream from "node:stream";
 import { restore } from "./backup.ts";
 import { decryptBackup } from "./protectedBackup.ts";
+import { LocalAccess } from "./access.ts";
+import { cancelPendingLive, readProtectedBooks } from "./liveBooks.ts";
+import { claimWorkspace } from "./workspace.ts";
 
-async function promptPassphrase() {
+async function promptPassphrase(label: string) {
   if (!process.stdin.isTTY || !process.stderr.isTTY)
     throw new Error("Run recovery in an interactive terminal without redirection.");
 
@@ -23,7 +26,7 @@ async function promptPassphrase() {
     historySize: 0,
   });
   try {
-    process.stderr.write("Backup passphrase (hidden): ");
+    process.stderr.write(label + " passphrase (hidden): ");
     return await new Promise<string>((resolve, reject) => {
       reader.once("line", resolve);
       reader.once("SIGINT", () => reader.close());
@@ -35,12 +38,25 @@ async function promptPassphrase() {
   }
 }
 
-export async function recover(source: string, destination: string, passphrase: string) {
+export async function recover(
+  source: string,
+  destination: string,
+  passphrase: string,
+  live = false,
+) {
   const target = NodePath.resolve(destination);
   if (["", "-wal", "-shm", "-journal"].some((suffix) => NodeFS.existsSync(target + suffix)))
     throw new Error("Choose a new output file with no existing SQLite sidecars.");
 
-  const data = await decryptBackup(NodeFS.readFileSync(source), passphrase);
+  const guard = live ? claimWorkspace(source) : undefined;
+  let data: Buffer;
+  try {
+    data = live
+      ? readProtectedBooks(source, passphrase)
+      : await decryptBackup(NodeFS.readFileSync(source), passphrase);
+  } finally {
+    guard?.close();
+  }
   try {
     const stage = NodeFS.mkdtempSync(NodePath.join(NodePath.dirname(target), ".raven-recovery-"));
     try {
@@ -58,15 +74,41 @@ export async function recover(source: string, destination: string, passphrase: s
   }
 }
 
+async function main() {
+  if (process.argv[2] === "--cancel-live-change") {
+    const directory = process.argv[3];
+    if (
+      !directory ||
+      process.argv.length !== 4 ||
+      !NodeFS.existsSync(NodePath.join(directory, "access.sqlite"))
+    )
+      throw new Error("Usage: node recover.ts --cancel-live-change <workspace>");
+    const guard = claimWorkspace(directory);
+    try {
+      const access = new LocalAccess(NodePath.join(directory, "access.sqlite"));
+      try {
+        await cancelPendingLive(directory, access, await promptPassphrase("Owner"));
+        process.stdout.write("Scheduled change cancelled. Restart Raven.\n");
+      } finally {
+        access.close();
+      }
+    } finally {
+      guard.close();
+    }
+    return;
+  }
+  const live = process.argv[2] === "--live";
+  const [source, destination, extra] = process.argv.slice(live ? 3 : 2);
+  if (!source || !destination || extra !== undefined)
+    throw new Error(
+      "Usage: node recover.ts <backup.raven> <new-file.sqlite> or node recover.ts --live <workspace> <new-file.sqlite>",
+    );
+  await recover(source, destination, await promptPassphrase(live ? "Live books" : "Backup"), live);
+  process.stdout.write("Recovered and verified Raven books. The new SQLite file is unencrypted.\n");
+}
 if (import.meta.main) {
   try {
-    const [, , source, destination] = process.argv;
-    if (!source || !destination || process.argv.length !== 4)
-      throw new Error("Usage: node recover.ts <backup.raven> <new-file.sqlite>");
-    await recover(source, destination, await promptPassphrase());
-    process.stdout.write(
-      "Recovered and verified Raven books. The new SQLite file is unencrypted.\n",
-    );
+    await main();
   } catch (error) {
     process.stderr.write((error instanceof Error ? error.message : "Recovery failed.") + "\n");
     process.exitCode = 1;

@@ -8,6 +8,7 @@ import { backupBeforeUpgrade, dailyBackups } from "./backup.ts";
 import { LocalAccess } from "./access.ts";
 import { createApp } from "./http.ts";
 import { Ledger } from "./ledger.ts";
+import { prepareLiveBooks } from "./liveBooks.ts";
 import { claimWorkspace } from "./workspace.ts";
 
 const port = Number(process.env.RAVEN_PORT ?? process.env.AARA_PORT ?? 43771);
@@ -100,9 +101,25 @@ if (service) {
 const guard = claimWorkspace(directory);
 const access = new LocalAccess(NodePath.join(directory, "access.sqlite"));
 if (service && !access.enabled) throw new Error("Service mode requires an owner passphrase.");
-await backupBeforeUpgrade(directory, access);
-const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
-const backups = dailyBackups(directory, ledger, access);
+const liveState = access.liveProtection()?.state;
+const converting = liveState === "encrypt" || liveState === "decrypt";
+if (converting)
+  console.error(
+    "Raven is checking the backup and applying the scheduled live " +
+      (liveState === "encrypt" ? "encryption" : "decryption") +
+      ". Keep this window open. Large workspaces may take several minutes.",
+  );
+const liveKey = await prepareLiveBooks(directory, access).catch((error) => {
+  if (liveState)
+    console.error(
+      "Raven could not open the books. Keep the entire workspace and see accounting/server/RECOVERY.md for recovery and cancellation instructions.",
+    );
+  throw error;
+});
+if (converting) console.error("Live books verified. Starting Raven.");
+await backupBeforeUpgrade(directory, access, liveKey);
+const ledger = new Ledger(NodePath.join(directory, "books.sqlite"), liveKey);
+const backups = dailyBackups(directory, ledger, access, undefined, liveKey);
 await backups.run();
 const server = createApp(ledger, undefined, undefined, access, backups, {
   service,

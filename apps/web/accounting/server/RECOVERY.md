@@ -19,11 +19,41 @@ Backups contain all companies. The owner passphrase verifier and MCP keys live s
 
 For unattended backups, Raven stores the backup passphrase in `access.sqlite` protected with [Windows DPAPI for the current user](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata). Software running under that account can also use DPAPI. Keep the workspace files together. Do not delete or replace `access.sqlite`, which holds the owner and automatic backup settings. Use the same Windows user profile for the desktop and service, with Windows PowerShell available. If the protected passphrase cannot be read, daily backups fail and an upgrade needing a snapshot stops. Return to the original account or, if Raven can open, sign in as owner and set a new backup passphrase. Keep the original passphrase for earlier files.
 
+## Encrypt the live books on Windows
+
+1. Use the current Windows package with its bundled SQLite driver. Keep a verified backup on a separate device. Enable automatic backup encryption first. Allow free disk space for at least two more database copies and memory for several copies of the database during verification. A Windows test with a 190 MiB database used about 1.2 GiB of peak process memory across conversion and recovery.
+2. As owner, select **Settings → Access & backups → Encrypt live books**. Choose a separate live passphrase and store it outside the workspace. You need it for offline recovery. The owner, backup and live passphrases serve different purposes.
+3. Save work in all sessions, close the tabs and stop Raven with Ctrl+C in its console. Start the current build again under the same Windows account. Refreshing the browser alone will not apply a change.
+4. Confirm **Live books encrypted**. The server uses [SQLite3 Multiple Ciphers](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_sqlcipher/) in SQLCipher mode and DPAPI to unlock the books automatically. Use Raven to open the file. Keep the bundled driver and avoid older builds. Plain database downloads are blocked. You can still export reports and download encrypted backups.
+5. To return to plain SQLite, choose **Decrypt live books** and restart. After that, you can disable automatic backup encryption. You can cancel either scheduled change before shutdown.
+
+Raven takes a verified `backups/pre-conversion-<id>.raven` snapshot under the current automatic backup passphrase before conversion. It checks records, audit history and database integrity before replacing the file. Earlier plain files and recoverable disk remnants may still exist. Browser storage, access settings, exports and recovered copies are outside live encryption. Restrict the Windows account and protect the disk. Programs running as that user can also use DPAPI.
+
+### If a change fails at startup
+
+Keep the workspace together, including any SQLite journals. Check disk space, account access and folder permissions. Retry with the same build. To cancel before replacement, stop Raven and run this in an interactive terminal from the extracted package. Enter your **owner** passphrase when prompted.
+
+```powershell
+node accounting/server/recover.ts --cancel-live-change "C:\private\raven-data"
+```
+
+After replacement, restart Raven to complete verification. Cancellation is refused at this stage. An interrupted decryption may leave a plain temporary copy in a `.live-*` folder. Protect it along with the workspace.
+
+### Recover encrypted live books on another PC
+
+Stop the original server. Preserve the entire folder and work from a copy, including any journal files. Use the current Windows package on a trusted PC. Choose a new file in a separate private directory with space for two plain copies. Enter the **live books** passphrase at the hidden prompt.
+
+```powershell
+node accounting/server/recover.ts --live "C:\private\raven-data" "C:\private\recovered\books.sqlite"
+```
+
+The new file is unencrypted. Open the recovered directory locally with `RAVEN_DATA_DIR`, verify totals and audit history, then set access and encryption again. If you lose the live passphrase and access to the original Windows profile, recover a verified `.raven` backup using its own passphrase.
+
 ## Download an encrypted copy
 
 In **Settings → Access & backups**, choose **Download encrypted backup** to save all companies in one `.raven` file. Browser chat history is excluded. Use a unique passphrase of 12 to 256 printable characters and enter it twice. Spaces at the ends count when unlocking the file but do not count toward the minimum length. Keep the exact passphrase separately. Raven does not save it and cannot reset it for a lost backup.
 
-This one-time download is independent of the automatic backup setting. Your live database, **Download unencrypted copy of all books** SQLite files and recovered books remain unencrypted. Use a trusted computer with protected storage. Plain exports and recovery use temporary plaintext files. An interrupted process can leave them behind.
+This one-time download has its own protection. Plain SQLite downloads and recovered books are unencrypted. Use a trusted computer with protected storage. Plain exports and recovery use temporary plaintext files. An interrupted process can leave them behind.
 
 Use **Verify backup** in the same panel for files up to 64 MiB. Supply the file and its backup passphrase. Raven decrypts in memory, checks the database and shows company and audit counts. To inspect the books, restore a separate copy. For files over 64 MiB, use offline recovery.
 

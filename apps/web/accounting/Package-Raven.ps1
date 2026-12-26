@@ -48,6 +48,7 @@ $runtime = @(
     'server/workspace.test.ts', 'server/allocation.test.ts',
     'assistant/adapter.mjs', 'assistant/adapter.test.mjs', 'assistant/README.md', 'assistant/SKILL.md',
     'server/access.ts', 'server/backup.ts', 'server/http.ts', 'server/inventory.ts',
+    'server/liveBooks.ts', 'server/liveBooks.test.ts', 'server/booksDatabase.ts',
     'server/backupCipher.ts', 'server/windowsProtection.ts', 'server/dailyProtection.test.ts',
     'server/ledger.ts', 'server/notes.ts', 'server/protectedBackup.ts', 'server/providers.ts',
     'server/reconciliation.ts', 'server/recover.ts', 'server/RECOVERY.md', 'server/start.ts',
@@ -58,6 +59,11 @@ $runtime = @(
 )
 foreach ($name in $runtime) {
     Add-PackageFile "accounting/$name" "$PSScriptRoot\$name"
+}
+$driver = 'accounting/node_modules/better-sqlite3-multiple-ciphers'
+foreach ($relative in (& "$PSScriptRoot\Install-RavenSqlite.ps1")) {
+    $path = $relative.Replace('\', '/')
+    Add-PackageFile "$driver/$path" "$web/$driver/$path"
 }
 Add-PackageFile 'licenses/T3.txt' "$web\..\..\LICENSE"
 Add-PackageFile 'licenses/Inter.txt' "$web\node_modules\@fontsource-variable\inter\LICENSE"
@@ -102,6 +108,7 @@ $files['Start Raven.cmd'] = [Text.Encoding]::UTF8.GetBytes(
     '@echo off' + "`r`n" + 'call "%~dp0accounting\Start Raven.cmd"' + "`r`n`r`n")
 $files['Read me.txt'] = [Text.Encoding]::UTF8.GetBytes(
     'Extract this folder first. Use Node 24.22 or newer. Double-click Start Raven.cmd on Windows. ' +
+    'Keep the bundled accounting\node_modules folder for live encryption. See accounting\server\RECOVERY.md for offline recovery. ' +
     'Keep the console open while working. Instructions and limits are in accounting\README.md. ' +
     'This package contains no company records. Your private books stay in %LOCALAPPDATA%\Aara ' +
     'unless RAVEN_DATA_DIR or AARA_DATA_DIR is set.' + "`r`n`r`n")

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
+import { openBooksDatabase, liveEncryptionAvailable, type BooksDatabase } from "./booksDatabase.ts";
 import { Problem, serializeBooks, type Ledger } from "./ledger.ts";
 import type { LocalAccess, BackupProtection } from "./access.ts";
 import { windowsProtection } from "./windowsProtection.ts";
@@ -85,8 +86,8 @@ async function verifyEncrypted(path: string, passphrase: string) {
 }
 
 // Unlike a plain SQLite backup, never stage an unencrypted automatic copy on disk.
-async function encryptedSnapshot(
-  reader: NodeSqlite.DatabaseSync,
+export async function encryptedSnapshot(
+  reader: BooksDatabase,
   folder: string,
   name: string,
   passphrase: string,
@@ -131,10 +132,14 @@ async function snapshot(folder: string, name: string, write: (file: string) => P
   });
 }
 
-export async function backupBeforeUpgrade(directory: string, access?: LocalAccess) {
+export async function backupBeforeUpgrade(
+  directory: string,
+  access?: LocalAccess,
+  liveKey?: string,
+) {
   const path = NodePath.join(directory, "books.sqlite");
   if (!NodeFS.existsSync(path)) return;
-  const reader = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  const reader = openBooksDatabase(path, liveKey, true);
   try {
     const columns = reader.prepare("SELECT name FROM pragma_table_info('companies')").all();
     if (!columns.length) return;
@@ -167,6 +172,8 @@ export async function backupBeforeUpgrade(directory: string, access?: LocalAcces
       await encryptedSnapshot(reader, folder, "pre-upgrade-" + Date.now() + ".raven", passphrase);
       return;
     }
+    if (!(reader instanceof NodeSqlite.DatabaseSync))
+      throw new Error("Encrypted upgrade backup required.");
     await snapshot(folder, "pre-upgrade-" + Date.now() + ".sqlite", (file) =>
       NodeSqlite.backup(reader, file),
     );
@@ -190,12 +197,13 @@ export function dailyBackups(
   ledger: Ledger,
   access?: LocalAccess,
   secrets = windowsProtection,
+  liveKey?: string,
 ) {
   const folder = NodePath.join(directory, "backups");
   let protection = access?.backupProtection();
-  const reader = new NodeSqlite.DatabaseSync(NodePath.join(directory, "books.sqlite"), {
-    readOnly: true,
-  });
+  const liveSupported = !!access && secrets.supported && liveEncryptionAvailable();
+  if (liveKey !== undefined && !protection) throw new Error("Encrypted backups required.");
+  const reader = openBooksDatabase(NodePath.join(directory, "books.sqlite"), liveKey, true);
   const hasData = reader.prepare("SELECT 1 FROM companies LIMIT 1");
   let verified: { name: string; modified: number; bytes: number } | undefined;
   let failed = false;
@@ -298,9 +306,48 @@ export function dailyBackups(
       );
     }
   }
-  async function configure(input: unknown, cookie: string | undefined) {
+  async function changeLive(input: unknown, cookie: string | undefined) {
+    if (!access || !liveSupported)
+      throw new Problem("Install the Windows build with live encryption.", 503);
+    access.requireOwner(cookie);
+    if (!protection || !hasData.get())
+      throw new Problem("Create a company and enable encrypted automatic backups first.", 409);
+    if (!input || typeof input !== "object" || !("action" in input) || !("generation" in input))
+      throw new Problem("Choose a live encryption setting.");
+    const current = access.liveProtection();
+    if (input.generation !== (current?.generation ?? null))
+      throw new Problem("Live encryption settings changed. Refresh and try again.", 409);
+    const generation = NodeCrypto.randomBytes(16).toString("hex");
+    if (input.action === "cancel" && current && current.state !== "on") {
+      access.setLiveProtection(
+        current.state === "encrypt" ? undefined : { ...current, state: "on", generation },
+      );
+      return;
+    }
+    if (input.action === "decrypt" && current?.state === "on") {
+      access.setLiveProtection({ ...current, state: "decrypt", generation });
+      return;
+    }
+    if (
+      input.action !== "encrypt" ||
+      current ||
+      !("passphrase" in input) ||
+      !("confirmation" in input)
+    )
+      throw new Problem("Choose live encryption and confirm the passphrase.");
+    const passphrase = input.passphrase;
+    validatePassphrase(passphrase);
+    if (passphrase !== input.confirmation) throw new Problem("The passphrases do not match.");
+    if (failed) throw new Problem("Verify the encrypted daily backup before continuing.", 409);
+    const wrapped = await secrets.protect(passphrase);
+    if ((await secrets.unprotect(wrapped)) !== passphrase)
+      throw new Problem("Windows could not protect the live books passphrase.", 503);
+    access.requireOwner(cookie);
+    access.setLiveProtection({ state: "encrypt", generation, wrapped });
+  }
+  async function configure(input: unknown, cookie: string | undefined, live = false) {
     if (pending) throw new Problem("A backup is in progress. Try again shortly.", 409);
-    const operation = change(input, cookie);
+    const operation = live ? changeLive(input, cookie) : change(input, cookie);
     // Only the requesting owner receives a settings error, not timer or shutdown callers.
     pending = operation.catch(() => {});
     try {
@@ -320,6 +367,12 @@ export function dailyBackups(
       unreadable,
       supported: !!access && secrets.supported,
       generation: protection?.generation ?? null,
+      ...(liveSupported && {
+        live: {
+          state: access?.liveProtection()?.state ?? "off",
+          generation: access?.liveProtection()?.generation ?? null,
+        },
+      }),
     }),
     async stop() {
       clearInterval(timer);

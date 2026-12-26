@@ -4,6 +4,7 @@ import { yearEnd } from "../yearEnd.ts";
 import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
 import { booksJson } from "./booksJson.ts";
+import { openBooksDatabase, type BooksDatabase } from "./booksDatabase.ts";
 import type { Changes, Collection, Edit, Entry } from "../changes.ts";
 import { canSave, type Member } from "../members.ts";
 import { accountGroups, systemAccounts, type CustomAccount } from "../vouchers.ts";
@@ -117,17 +118,17 @@ function validate(value: unknown): asserts value is Request {
 }
 
 // Read the current SQLite image including committed WAL pages without a plaintext export file.
-export function serializeBooks(db: NodeSqlite.DatabaseSync): Uint8Array {
+export function serializeBooks(db: BooksDatabase): Uint8Array {
   if (!("serialize" in db) || typeof db.serialize !== "function")
     throw new Problem("Encrypted backups require Node.js 24.22 or newer.", 503);
   return db.serialize();
 }
 
 export class Ledger {
-  private db: NodeSqlite.DatabaseSync;
+  private db: BooksDatabase;
   private pending: { edits: Edit[]; logos?: Record<string, string>; profile?: Company } | undefined;
-  constructor(file: string) {
-    this.db = new NodeSqlite.DatabaseSync(file);
+  constructor(file: string, passphrase?: string) {
+    this.db = openBooksDatabase(file, passphrase);
     this.db.exec(`
       PRAGMA busy_timeout=5000;
       PRAGMA journal_mode=WAL;
@@ -180,6 +181,8 @@ export class Ledger {
     this.db.close();
   }
   backup(path: string) {
+    if (!(this.db instanceof NodeSqlite.DatabaseSync))
+      throw new Problem("Use an encrypted backup while live encryption is on.", 403);
     return NodeSqlite.backup(this.db, path);
   }
   snapshotBytes() {
@@ -192,7 +195,8 @@ export class Ledger {
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
-      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      if ("inTransaction" in this.db ? this.db.inTransaction : this.db.isTransaction)
+        this.db.exec("ROLLBACK");
       throw error;
     }
   }

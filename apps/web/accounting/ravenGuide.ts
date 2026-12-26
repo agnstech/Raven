@@ -342,7 +342,15 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "protection",
     steps:
-      "Settings → Access & backups → Set passphrase → Turn on encryption. Keep a separate backup passphrase for recovery. Run Raven under the same Windows account. Earlier files keep their original protection. The live books remain unencrypted.",
+      "Settings → Access & backups → Set passphrase → Turn on encryption. Keep a separate backup passphrase for recovery. Run Raven under the same Windows account. Earlier files keep their original protection. Live encryption is a separate setting.",
+  },
+  {
+    title: "Encrypt live books on Windows",
+    keywords: "database encryption disk storage SQLite Windows recovery passphrase",
+    page: "settings",
+    section: "protection",
+    steps:
+      "Settings → Access & backups → Enable automatic backup encryption first. Choose Encrypt live books and save a separate live passphrase for offline recovery. Save work across all tabs, stop the server and restart under the same Windows account. Check for Live books encrypted. Earlier downloads and backups keep their original format.",
   },
   {
     title: "Back up or restore all companies",

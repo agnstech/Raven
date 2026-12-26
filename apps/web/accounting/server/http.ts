@@ -245,10 +245,19 @@ function createWorkspaceApp(
           }
           throw new Problem("Method not allowed.", 405);
         }
-        if (url.pathname === "/api/daily-backup/protection" && backups && req.method === "POST") {
+        if (
+          (url.pathname === "/api/daily-backup/protection" ||
+            url.pathname === "/api/live-protection") &&
+          backups &&
+          req.method === "POST"
+        ) {
           access.requireOwner(req.headers.cookie);
           const input = await body(req);
-          await backups.configure(input, req.headers.cookie);
+          await backups.configure(
+            input,
+            req.headers.cookie,
+            url.pathname === "/api/live-protection",
+          );
           access.requireOwner(req.headers.cookie);
           res.end(JSON.stringify(backups.status()));
           return;

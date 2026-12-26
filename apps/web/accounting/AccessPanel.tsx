@@ -110,7 +110,8 @@ function Passphrase({ action, done }: { action: Change; done?: () => void }) {
       {next && (
         <p className="text-sm text-muted-foreground">
           Use at least 12 characters. Store this passphrase securely. It protects access to all
-          companies on this server. The database files and browser history remain unencrypted.
+          companies on this server. Configure live encryption separately below. Browser history
+          stays outside the encrypted books.
         </p>
       )}
       {action === "disable" && (

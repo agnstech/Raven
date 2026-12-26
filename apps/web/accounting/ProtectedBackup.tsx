@@ -297,8 +297,8 @@ export function ProtectedBackup() {
         <Modal title="Encrypted backup" close={() => !busy && setOpen(false)}>
           <form className="grid gap-4" method="post" onSubmit={submit} autoComplete="off">
             <p className="text-[13px] leading-5 text-muted-foreground">
-              This encrypted .raven download includes all companies. Your live books and regular
-              SQLite downloads are unencrypted.
+              This encrypted .raven download includes all companies. It uses its own passphrase,
+              independent of the live books and daily backup settings.
             </p>
             <p className="text-[13px] leading-5">
               Keep the passphrase separately. Raven cannot recover this file if you lose it. Use

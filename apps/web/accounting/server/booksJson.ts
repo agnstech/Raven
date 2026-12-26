@@ -1,8 +1,8 @@
-import type * as NodeSqlite from "node:sqlite";
+import type { BooksDatabase } from "./booksDatabase.ts";
 import type { Books } from "../books.ts";
 
 // Page by rowid in insertion order. No read transaction stays open across socket writes.
-export function* booksJson(db: NodeSqlite.DatabaseSync, header: Books, paged = false) {
+export function* booksJson(db: BooksDatabase, header: Books, paged = false) {
   const { company, companies, revision, ...collections } = header;
   let sequence = 0;
   if (paged) yield JSON.stringify(header) + "\n";

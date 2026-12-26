@@ -1,11 +1,12 @@
 import { useContext, useEffect, useId, useState, type FormEvent } from "react";
-import { HardDrive, LockKeyhole } from "lucide-react";
+import { Download, HardDrive, LockKeyhole } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { SignedInOwner } from "./AccessPanel";
 import { ErrorNote, Modal } from "./Common";
 import { BackupPassphraseFields, readNewBackupPassphrase } from "./ProtectedBackup";
 
 type Status = {
+  live?: { state: "off" | "encrypt" | "on" | "decrypt"; generation: string | null };
   failed: boolean;
   supported: boolean;
   generation: string | null;
@@ -13,7 +14,15 @@ type Status = {
   verified?: { name: string; modified: number; bytes: number };
 };
 
-type Protection = { action: "enable" | "disable"; generation: Status["generation"] };
+const liveLabels = {
+  encrypt: "Encrypt live books",
+  decrypt: "Decrypt live books",
+  cancel: "Cancel scheduled change",
+};
+type Protection = {
+  action: "enable" | "disable" | keyof typeof liveLabels;
+  generation: Status["generation"];
+};
 
 async function loadStatus(method: "GET" | "POST", signal: AbortSignal): Promise<Status> {
   const response = await fetch("/api/daily-backup", {
@@ -39,13 +48,21 @@ export function BackupStatus() {
   const busy = !!activity || loading;
   const file = status?.verified;
   const encrypted = status?.generation != null;
-  const disabling = protection?.action === "disable";
+  const live = status?.live;
+  const active = live?.state === "on" || live?.state === "decrypt";
+  const scheduled = live?.state === "encrypt" || live?.state === "decrypt";
+  const liveAction = scheduled ? "cancel" : active ? "decrypt" : "encrypt";
+  const action = protection?.action;
+  const editingLive = action === "encrypt" || action === "decrypt" || action === "cancel";
+  const disabling = action === "disable" || action === "decrypt";
   const enableLabel = encrypted ? "Change backup passphrase" : "Turn on encryption";
-  const changeLabel = disabling
-    ? "Turn off encryption"
-    : protection?.generation == null
-      ? "Turn on encryption"
-      : "Change backup passphrase";
+  const changeLabel = editingLive
+    ? liveLabels[action]
+    : disabling
+      ? "Turn off encryption"
+      : protection?.generation == null
+        ? "Turn on encryption"
+        : "Change backup passphrase";
 
   useEffect(() => {
     if (activity) return;
@@ -85,7 +102,13 @@ export function BackupStatus() {
     if (!owner || !status || busy) return;
     setError("");
     setNotice("");
-    setProtection({ action, generation: status.generation });
+    setProtection({
+      action,
+      generation:
+        action === "enable" || action === "disable"
+          ? status.generation
+          : (status.live?.generation ?? null),
+    });
   }
 
   function closeProtection() {
@@ -96,21 +119,25 @@ export function BackupStatus() {
     event.preventDefault();
     if (!owner || !protection || activity) return;
     const form = event.currentTarget;
-    const credentials = protection.action === "enable" ? readNewBackupPassphrase(form) : undefined;
+    const credentials =
+      action === "enable" || action === "encrypt" ? readNewBackupPassphrase(form) : undefined;
     if (credentials?.error !== undefined) return setError(credentials.error);
     const body = JSON.stringify({ ...protection, ...credentials });
     form.reset();
     setError("");
     setActivity("saving");
     try {
-      const response = await fetch("/api/daily-backup/protection", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Aara": "1" },
-        body,
-        signal: AbortSignal.timeout(30000),
-        cache: "no-store",
-        redirect: "error",
-      });
+      const response = await fetch(
+        editingLive ? "/api/live-protection" : "/api/daily-backup/protection",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Aara": "1" },
+          body,
+          signal: AbortSignal.timeout(30000),
+          cache: "no-store",
+          redirect: "error",
+        },
+      );
       const next: Status | { error: string } = await response.json();
       if (!response.ok && "error" in next && typeof next.error === "string") {
         setError(next.error);
@@ -119,11 +146,13 @@ export function BackupStatus() {
       if (!response.ok || !("generation" in next)) throw new Error("Backup status unavailable");
       setStatus(next);
       setNotice(
-        protection.action === "disable"
-          ? "Automatic backup encryption turned off."
-          : protection.generation == null
-            ? "Automatic backup encryption turned on."
-            : "Automatic backup passphrase changed.",
+        editingLive
+          ? ""
+          : protection.action === "disable"
+            ? "Automatic backup encryption turned off."
+            : protection.generation == null
+              ? "Automatic backup encryption turned on."
+              : "Automatic backup passphrase changed.",
       );
       setProtection(undefined);
       window.dispatchEvent(new Event("raven-backup-check"));
@@ -222,7 +251,7 @@ export function BackupStatus() {
                     {enableLabel}
                   </Button>
                 )}
-                {encrypted && (
+                {encrypted && !active && !scheduled && (
                   <Button
                     type="button"
                     variant="outline"
@@ -248,6 +277,60 @@ export function BackupStatus() {
           </div>
         </div>
       )}
+      {live && (
+        <div className="flex items-start gap-3 p-3">
+          <LockKeyhole
+            size={17}
+            className={
+              active ? "mt-0.5 shrink-0 text-gain" : "mt-0.5 shrink-0 text-muted-foreground"
+            }
+          />
+          <div className="grid min-w-0 gap-2">
+            <div role="status">
+              <strong className="font-medium">
+                {active ? "Live books encrypted" : "Live books unencrypted"}
+              </strong>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                {scheduled ? (
+                  <>
+                    <b>{active ? "Decryption scheduled." : "Encryption scheduled."}</b> Save work in
+                    all tabs, stop the Raven server and restart it under this Windows account. Check
+                    the status here after restart.
+                  </>
+                ) : active ? (
+                  "Windows unlocks all companies under this account. Keep your live passphrase separately for offline recovery. Automatic backup encryption must stay on."
+                ) : encrypted ? (
+                  "Protect all companies on disk with a separate live passphrase. Changes take effect when the server restarts."
+                ) : (
+                  "Turn on automatic backup encryption first to protect the live database on this PC."
+                )}
+              </p>
+            </div>
+            {owner && encrypted && (
+              <Button
+                className="justify-self-start"
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || (liveAction === "encrypt" && status?.failed)}
+                onClick={() => openProtection(liveAction)}
+              >
+                {liveLabels[liveAction]}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {status && !active && (
+        <a
+          className="flex items-center gap-2 p-3 text-xs text-muted-foreground hover:text-foreground"
+          href="/api/backup"
+          download
+        >
+          <Download size={14} />
+          Download unencrypted copy of all books
+        </a>
+      )}
       {owner && protection && (
         <Modal
           title={changeLabel}
@@ -256,7 +339,31 @@ export function BackupStatus() {
           {...(disabling ? { role: "alertdialog" as const } : {})}
         >
           <form className="grid gap-4" method="post" autoComplete="off" onSubmit={saveProtection}>
-            {disabling ? (
+            {editingLive ? (
+              <>
+                <p id={descriptionId} className="text-[13px] leading-5">
+                  {action === "encrypt"
+                    ? "Choose a separate live books passphrase. At the next server restart Raven will save an encrypted backup, then encrypt all companies. Windows will unlock the database automatically for this Windows account."
+                    : action === "decrypt"
+                      ? "At the next server restart Raven will save an encrypted backup, then write all companies to a plain SQLite database. Anyone with access to the file can read the books. Regular backups stay encrypted."
+                      : "Keep the current encryption setting for all companies. The scheduled change will be removed."}
+                </p>
+                {action === "encrypt" && (
+                  <>
+                    <p className="text-[13px] leading-5 text-muted-foreground">
+                      Store this passphrase separately for recovery on another PC. Earlier copies,
+                      browser data and access settings stay outside this protection. Allow disk
+                      space for two extra copies.
+                    </p>
+                    <BackupPassphraseFields disabled={busy} />
+                    <label className="flex items-start gap-2 text-[13px]">
+                      <input type="checkbox" className="mt-1" required disabled={busy} />
+                      I saved the live books passphrase separately.
+                    </label>
+                  </>
+                )}
+              </>
+            ) : disabling ? (
               <p id={descriptionId} className="text-[13px] leading-5">
                 Future daily and pre-upgrade backups of all companies will be plain SQLite
                 snapshots. Use the original passphrase to restore earlier encrypted backups.
