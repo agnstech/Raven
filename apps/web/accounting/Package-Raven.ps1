@@ -47,6 +47,7 @@ $runtime = @(
     'server/workspace.test.ts', 'server/allocation.test.ts',
     'assistant/adapter.mjs', 'assistant/adapter.test.mjs', 'assistant/README.md', 'assistant/SKILL.md',
     'server/access.ts', 'server/backup.ts', 'server/http.ts', 'server/inventory.ts',
+    'server/backupCipher.ts', 'server/windowsProtection.ts', 'server/dailyProtection.test.ts',
     'server/ledger.ts', 'server/notes.ts', 'server/protectedBackup.ts', 'server/providers.ts',
     'server/reconciliation.ts', 'server/recover.ts', 'server/RECOVERY.md', 'server/start.ts',
     'server/style.ts', 'server/vouchers.ts', 'server/backup.test.ts', 'server/costing.test.ts',

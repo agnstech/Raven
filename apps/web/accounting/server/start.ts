@@ -100,16 +100,15 @@ if (service) {
 const guard = claimWorkspace(directory);
 const access = new LocalAccess(NodePath.join(directory, "access.sqlite"));
 if (service && !access.enabled) throw new Error("Service mode requires an owner passphrase.");
-await backupBeforeUpgrade(directory);
+await backupBeforeUpgrade(directory, access);
 const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
-const backups = dailyBackups(directory, ledger);
+const backups = dailyBackups(directory, ledger, access);
 await backups.run();
 const server = createApp(ledger, undefined, undefined, access, backups, {
   service,
   workspaceId: workspaceId(),
   workspaceDirectory: NodeFS.realpathSync.native(directory),
 });
-server.once("close", () => access.close());
 server.listen(port, "127.0.0.1", () => {
   console.log("Raven running at " + url + "\nKeep this window open. Press Ctrl+C to stop Raven.");
   if (launch) openBrowser();
@@ -118,6 +117,7 @@ server.once(
   "close",
   () =>
     void backups.stop().finally(() => {
+      access.close();
       ledger.close();
       guard.close();
     }),

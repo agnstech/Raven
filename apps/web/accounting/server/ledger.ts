@@ -115,6 +115,13 @@ function validate(value: unknown): asserts value is Request {
   );
 }
 
+// Read the current SQLite image including committed WAL pages without a plaintext export file.
+export function serializeBooks(db: NodeSqlite.DatabaseSync): Uint8Array {
+  if (!("serialize" in db) || typeof db.serialize !== "function")
+    throw new Problem("Encrypted backups require Node.js 24.22 or newer.", 503);
+  return db.serialize();
+}
+
 export class Ledger {
   private db: NodeSqlite.DatabaseSync;
   private pending: { edits: Edit[]; logos?: Record<string, string>; profile?: Company } | undefined;
@@ -173,6 +180,9 @@ export class Ledger {
   }
   backup(path: string) {
     return NodeSqlite.backup(this.db, path);
+  }
+  snapshotBytes() {
+    return serializeBooks(this.db);
   }
   private transaction<T>(write: boolean, fn: () => T) {
     this.db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");

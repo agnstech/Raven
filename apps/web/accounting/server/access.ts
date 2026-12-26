@@ -8,6 +8,7 @@ import { Problem } from "./ledger.ts";
 const fresh = () => NodeCrypto.randomBytes(32).toString("base64url");
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 type Session = { publicId: string; created: number; absolute: number; lastActivity: number };
+export type BackupProtection = { generation: string; wrapped: Uint8Array };
 
 function derive(password: unknown, salt: string) {
   if (typeof password !== "string" || password.trim().length < 12 || password.length > 256)
@@ -41,6 +42,7 @@ export class LocalAccess {
     this.db
       .exec(`CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT NOT NULL, verifier BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS clients (company TEXT PRIMARY KEY, digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS backup_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS idle_policy (id INTEGER PRIMARY KEY CHECK(id=1), minutes INTEGER NOT NULL);`);
     this.minutes = Number(
       this.db.prepare("SELECT minutes FROM idle_policy WHERE id=1").get()?.minutes ?? 0,
@@ -51,6 +53,27 @@ export class LocalAccess {
   }
   get enabled() {
     return !!this.db.prepare("SELECT 1 FROM owner").get();
+  }
+  backupProtection(): BackupProtection | undefined {
+    const row = this.db
+      .prepare("SELECT generation,wrapped FROM backup_protection WHERE id=1")
+      .get();
+    if (!row) return;
+    if (
+      typeof row.generation !== "string" ||
+      !/^[a-f0-9]{32}$/.test(row.generation) ||
+      !(row.wrapped instanceof Uint8Array)
+    )
+      throw new Problem("Invalid automatic backup settings.", 503);
+    return { generation: row.generation, wrapped: row.wrapped };
+  }
+  saveBackupProtection(setting: BackupProtection | undefined, cookie: string | undefined) {
+    this.requireOwner(cookie);
+    if (setting)
+      this.db
+        .prepare("INSERT OR REPLACE INTO backup_protection VALUES(1,?,?)")
+        .run(setting.generation, setting.wrapped);
+    else this.db.exec("DELETE FROM backup_protection");
   }
   private session(cookie: string | undefined) {
     return (
@@ -178,6 +201,11 @@ export class LocalAccess {
       }
       this.failures = 0;
       if (action === "disable") {
+        if (this.backupProtection())
+          throw new Problem(
+            "Turn off automatic backup encryption before removing the owner passphrase.",
+            409,
+          );
         this.db.exec(
           "BEGIN IMMEDIATE; DELETE FROM clients; DELETE FROM idle_policy; DELETE FROM owner; COMMIT;",
         );

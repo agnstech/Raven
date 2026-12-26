@@ -314,6 +314,14 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Settings → Access & backups → Set passphrase. Choose Lock after inactivity. Owner sessions → Refresh → Sign out ends another session. Lock now ends all sessions. Save edits first.",
   },
   {
+    title: "Encrypt automatic backups on Windows",
+    keywords: "automatic daily backup encryption DPAPI recovery Windows pre-upgrade passphrase",
+    page: "settings",
+    section: "protection",
+    steps:
+      "Settings → Access & backups → Set passphrase → Turn on encryption. Keep a separate backup passphrase for recovery. Run Raven under the same Windows account. Earlier files keep their original protection. The live books remain unencrypted.",
+  },
+  {
     title: "Back up or restore all companies",
     keywords: "access backups lock passphrase security encrypted download SQLite recovery",
     page: "settings",

@@ -2,7 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import type { Ledger } from "./ledger.ts";
+import * as NodeCrypto from "node:crypto";
+import { Problem, serializeBooks, type Ledger } from "./ledger.ts";
+import type { LocalAccess, BackupProtection } from "./access.ts";
+import { windowsProtection } from "./windowsProtection.ts";
+import { decryptBackup, encryptSnapshot, validatePassphrase } from "./backupCipher.ts";
 
 function validate(file: string) {
   const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
@@ -13,7 +17,7 @@ function validate(file: string) {
   }
 }
 
-export function validateSnapshot(db: NodeSqlite.DatabaseSync) {
+function validateSnapshot(db: NodeSqlite.DatabaseSync) {
   db.exec("PRAGMA trusted_schema=OFF");
   const tables = db
     .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
@@ -39,6 +43,66 @@ export function validateSnapshot(db: NodeSqlite.DatabaseSync) {
       .get()
   )
     throw new Error("Invalid Raven records");
+}
+
+export function inspectSnapshot(data: Buffer) {
+  const wal = data[18] === 2 && data[19] === 2;
+  try {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    try {
+      // Node 24.22 supports deserialize but the fork's older Node declarations omit it.
+      if (!("deserialize" in db) || typeof db.deserialize !== "function")
+        throw new Problem("Verification requires Node.js 24.22 or newer.", 503);
+      // SQLite only accepts rollback mode for in-memory images. Standalone WAL
+      // snapshots already contain every committed page, with no external journal.
+      if (wal) data[18] = data[19] = 1;
+      db.deserialize(data);
+      db.exec("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY");
+      validateSnapshot(db);
+      return {
+        companies: Number(db.prepare("SELECT count(*) AS n FROM companies").get()?.n),
+        auditEntries: Number(db.prepare("SELECT count(*) AS n FROM audit").get()?.n),
+      };
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    if (error instanceof Problem) throw error;
+    throw new Problem("Raven decrypted the file, but its database failed the recovery checks.");
+  } finally {
+    // Keep the authenticated file intact for an on-disk restore.
+    if (wal) data[18] = data[19] = 2;
+  }
+}
+
+async function verifyEncrypted(path: string, passphrase: string) {
+  const data = await decryptBackup(NodeFS.readFileSync(path), passphrase);
+  try {
+    inspectSnapshot(data);
+  } finally {
+    data.fill(0);
+  }
+}
+
+// Unlike a plain SQLite backup, never stage an unencrypted automatic copy on disk.
+async function encryptedSnapshot(
+  reader: NodeSqlite.DatabaseSync,
+  folder: string,
+  name: string,
+  passphrase: string,
+  beforePublish?: () => void,
+) {
+  const bytes = await encryptSnapshot(passphrase, () => serializeBooks(reader));
+  const stage = NodeFS.mkdtempSync(NodePath.join(folder, ".pending-"));
+  try {
+    const file = NodePath.join(stage, "snapshot.raven");
+    NodeFS.writeFileSync(file, bytes, { flag: "wx", mode: 0o600, flush: true });
+    await verifyEncrypted(file, passphrase);
+    beforePublish?.();
+    NodeFS.linkSync(file, NodePath.join(folder, name));
+  } finally {
+    NodeFS.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 // Publish only a complete, checked file. A hard link fails if the destination exists.
@@ -67,7 +131,7 @@ async function snapshot(folder: string, name: string, write: (file: string) => P
   });
 }
 
-export async function backupBeforeUpgrade(directory: string) {
+export async function backupBeforeUpgrade(directory: string, access?: LocalAccess) {
   const path = NodePath.join(directory, "books.sqlite");
   if (!NodeFS.existsSync(path)) return;
   const reader = new NodeSqlite.DatabaseSync(path, { readOnly: true });
@@ -93,6 +157,16 @@ export async function backupBeforeUpgrade(directory: string) {
     if (!reader.prepare("SELECT 1 FROM companies LIMIT 1").get()) return;
     const folder = NodePath.join(directory, "backups");
     NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const protection = access?.backupProtection();
+    if (protection) {
+      const passphrase = await windowsProtection.unprotect(protection.wrapped).catch(() => {
+        throw new Error(
+          "Cannot unlock the encrypted pre-upgrade backup. Run Raven under the Windows account that enabled encryption with PowerShell available. Upgrade stopped.",
+        );
+      });
+      await encryptedSnapshot(reader, folder, "pre-upgrade-" + Date.now() + ".raven", passphrase);
+      return;
+    }
     await snapshot(folder, "pre-upgrade-" + Date.now() + ".sqlite", (file) =>
       NodeSqlite.backup(reader, file),
     );
@@ -101,8 +175,24 @@ export async function backupBeforeUpgrade(directory: string) {
   }
 }
 
-export function dailyBackups(directory: string, ledger: Ledger) {
+function dailyName(now: Date, protection?: BackupProtection) {
+  const day = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  // Rotation creates a fresh file even if another snapshot exists for today.
+  return "books-" + day + (protection ? "-" + protection.generation + ".raven" : ".sqlite");
+}
+
+export function dailyBackups(
+  directory: string,
+  ledger: Ledger,
+  access?: LocalAccess,
+  secrets = windowsProtection,
+) {
   const folder = NodePath.join(directory, "backups");
+  let protection = access?.backupProtection();
   const reader = new NodeSqlite.DatabaseSync(NodePath.join(directory, "books.sqlite"), {
     readOnly: true,
   });
@@ -111,19 +201,23 @@ export function dailyBackups(directory: string, ledger: Ledger) {
   let failed = false;
   let unreadable: string | undefined;
   let pending: Promise<void> | undefined;
+
+  function record(name: string) {
+    const file = NodeFS.lstatSync(NodePath.join(folder, name));
+    if (!file.isFile()) throw new Error("Unexpected daily backup file type");
+    verified = { name, modified: file.mtimeMs, bytes: file.size };
+    failed = false;
+    unreadable = undefined;
+  }
+
   async function check(now: Date, recheck: boolean) {
-    const day = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    ].join("-");
     if (!hasData.get()) return;
     unreadable = undefined;
     NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const name = "books-" + day + ".sqlite";
+    const name = dailyName(now, protection);
     const path = NodePath.join(folder, name);
-    if (NodeFS.existsSync(path)) {
-      const file = NodeFS.lstatSync(path);
+    const file = NodeFS.lstatSync(path, { throwIfNoEntry: false });
+    if (file) {
       if (
         !recheck &&
         !failed &&
@@ -135,29 +229,98 @@ export function dailyBackups(directory: string, ledger: Ledger) {
         return;
       unreadable = name;
       if (!file.isFile()) throw new Error("Unexpected daily backup file type");
-      validate(path);
-      unreadable = undefined;
-    } else await snapshot(folder, name, (file) => ledger.backup(file));
-    const file = NodeFS.statSync(path);
-    verified = { name, modified: file.mtimeMs, bytes: file.size };
-    failed = false;
+      if (protection) {
+        const passphrase = await secrets.unprotect(protection.wrapped);
+        await verifyEncrypted(path, passphrase);
+        const after = NodeFS.lstatSync(path);
+        if (file.mtimeMs !== after.mtimeMs || file.size !== after.size || file.ino !== after.ino)
+          throw new Error("Daily backup changed during verification");
+      } else validate(path);
+    } else if (protection) {
+      const passphrase = await secrets.unprotect(protection.wrapped);
+      await encryptedSnapshot(reader, folder, name, passphrase);
+    } else await snapshot(folder, name, (target) => ledger.backup(target));
+    record(name);
+  }
+  function attempt(now: Date, recheck: boolean) {
+    return check(now, recheck).catch(() => {
+      failed = true;
+      verified = undefined;
+      console.error("Raven daily backup failed. Check backup settings and disk space.");
+    });
   }
   function run(now = new Date(), recheck = false) {
-    return (pending ??= check(now, recheck)
-      .catch((error) => {
-        failed = true;
-        verified = undefined;
-        console.error("Raven daily backup failed", folder, error);
-      })
-      .finally(() => {
-        pending = undefined;
-      }));
+    return (pending ??= attempt(now, recheck).finally(() => {
+      pending = undefined;
+    }));
+  }
+  async function change(input: unknown, cookie: string | undefined) {
+    if (!access) throw new Problem("Backup settings are unavailable.", 503);
+    access.requireOwner(cookie);
+    if (!input || typeof input !== "object" || !("action" in input) || !("generation" in input))
+      throw new Problem("Choose a backup setting.");
+    if (input.generation !== null && typeof input.generation !== "string")
+      throw new Problem("Invalid backup settings version.");
+    if (input.generation !== (protection?.generation ?? null))
+      throw new Problem("Backup settings changed. Refresh Raven.", 409);
+    if (input.action === "disable" && protection) {
+      access.saveBackupProtection(undefined, cookie);
+      protection = undefined;
+      verified = undefined;
+      await attempt(new Date(), true);
+      return;
+    }
+    if (input.action !== "enable" || !("passphrase" in input) || !("confirmation" in input))
+      throw new Problem("Choose automatic backup encryption and confirm a passphrase.");
+    const passphrase = input.passphrase;
+    validatePassphrase(passphrase);
+    if (passphrase !== input.confirmation) throw new Problem("The passphrases do not match.");
+    if (!secrets.supported) throw new Problem("Automatic encryption requires Windows.", 503);
+    if (!hasData.get()) throw new Problem("Create a company first.", 409);
+    const generation = NodeCrypto.randomBytes(16).toString("hex");
+    try {
+      const wrapped = await secrets.protect(passphrase);
+      if ((await secrets.unprotect(wrapped)) !== passphrase)
+        throw new Error("Windows verification failed.");
+      access.requireOwner(cookie);
+      const next = { generation, wrapped };
+      const name = dailyName(new Date(), next);
+      NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
+      await encryptedSnapshot(reader, folder, name, passphrase, () => access.requireOwner(cookie));
+      access.saveBackupProtection(next, cookie);
+      protection = next;
+      record(name);
+    } catch (error) {
+      if (error instanceof Problem) throw error;
+      throw new Problem(
+        "Could not enable automatic encryption. Check the Windows account, PowerShell, backup folder and free space.",
+        503,
+      );
+    }
+  }
+  async function configure(input: unknown, cookie: string | undefined) {
+    if (pending) throw new Problem("A backup is in progress. Try again shortly.", 409);
+    const operation = change(input, cookie);
+    // Only the requesting owner receives a settings error, not timer or shutdown callers.
+    pending = operation.catch(() => {});
+    try {
+      await operation;
+    } finally {
+      pending = undefined;
+    }
   }
   const timer = setInterval(run, 60_000);
   timer.unref();
   return {
     run,
-    status: () => ({ failed, verified, unreadable }),
+    configure,
+    status: () => ({
+      failed,
+      verified,
+      unreadable,
+      supported: !!access && secrets.supported,
+      generation: protection?.generation ?? null,
+    }),
     async stop() {
       clearInterval(timer);
       await pending;

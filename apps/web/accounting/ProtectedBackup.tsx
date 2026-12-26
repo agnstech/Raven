@@ -5,6 +5,55 @@ import { Input } from "~/components/ui/input";
 import { Copy, ErrorNote, labelClass, Modal } from "./Common";
 import { SignedInOwner } from "./AccessPanel";
 
+export function readNewBackupPassphrase(form: HTMLFormElement) {
+  const fields = new FormData(form);
+  const passphrase = fields.get("passphrase");
+  const confirmation = fields.get("confirmation");
+  if (
+    typeof passphrase !== "string" ||
+    passphrase.length > 512 ||
+    Array.from(passphrase.trim()).length < 12 ||
+    Array.from(passphrase).length > 256 ||
+    /[\p{Cc}\p{Cs}]/u.test(passphrase)
+  )
+    return {
+      error: "Use 12 to 256 printable characters. Outer spaces do not count toward the minimum.",
+    };
+  if (passphrase !== confirmation) return { error: "The passphrases do not match." };
+  return { passphrase, confirmation };
+}
+
+export function BackupPassphraseFields({ disabled }: { disabled: boolean }) {
+  return (
+    <>
+      <label className={labelClass}>
+        Passphrase (12 to 256 characters)
+        <Input
+          nativeInput
+          type="password"
+          name="passphrase"
+          autoComplete="off"
+          maxLength={512}
+          required
+          disabled={disabled}
+        />
+      </label>
+      <label className={labelClass}>
+        Confirm passphrase
+        <Input
+          nativeInput
+          type="password"
+          name="confirmation"
+          autoComplete="off"
+          maxLength={512}
+          required
+          disabled={disabled}
+        />
+      </label>
+    </>
+  );
+}
+
 async function download(passphrase: string) {
   const response = await fetch("/api/protected-backup", {
     method: "POST",
@@ -206,24 +255,13 @@ export function ProtectedBackup() {
     event.preventDefault();
     if (busy) return;
     const form = event.currentTarget;
-    const fields = new FormData(form);
-    const passphrase = fields.get("passphrase");
-    if (
-      typeof passphrase !== "string" ||
-      passphrase.length > 512 ||
-      Array.from(passphrase.trim()).length < 12 ||
-      Array.from(passphrase).length > 256 ||
-      /[\p{Cc}\p{Cs}]/u.test(passphrase)
-    )
-      return setError(
-        "Use 12 to 256 printable characters. Outer spaces do not count toward the minimum.",
-      );
-    if (passphrase !== fields.get("confirmation")) return setError("The passphrases do not match.");
+    const credentials = readNewBackupPassphrase(form);
+    if (credentials.error !== undefined) return setError(credentials.error);
     form.reset();
     setBusy(true);
     setError("");
     try {
-      await download(passphrase);
+      await download(credentials.passphrase);
       setOpen(false);
     } catch {
       setError(
@@ -259,35 +297,14 @@ export function ProtectedBackup() {
         <Modal title="Encrypted backup" close={() => !busy && setOpen(false)}>
           <form className="grid gap-4" method="post" onSubmit={submit} autoComplete="off">
             <p className="text-[13px] leading-5 text-muted-foreground">
-              Only this .raven download is encrypted. It includes all companies. Your local books,
-              daily snapshots and regular downloads remain unencrypted.
+              This encrypted .raven download includes all companies. Your live books and regular
+              SQLite downloads are unencrypted.
             </p>
             <p className="text-[13px] leading-5">
               Keep the passphrase separately. Raven cannot recover this file if you lose it. Use
               Restore backup for files up to 64 MiB or the offline recovery tool for larger files.
             </p>
-            <label className={labelClass}>
-              Passphrase (12 to 256 characters)
-              <Input
-                nativeInput
-                type="password"
-                name="passphrase"
-                autoComplete="off"
-                required
-                disabled={busy}
-              />
-            </label>
-            <label className={labelClass}>
-              Confirm passphrase
-              <Input
-                nativeInput
-                type="password"
-                name="confirmation"
-                autoComplete="off"
-                required
-                disabled={busy}
-              />
-            </label>
+            <BackupPassphraseFields disabled={busy} />
             <ErrorNote text={error} />
             <footer className="flex justify-end gap-2">
               <Button

@@ -54,7 +54,7 @@ const categories = [
     "protection",
     "Access & backups",
     ShieldCheck,
-    "security lock passphrase password encrypted download database restore recovery verify",
+    "security lock passphrase password encryption encrypted daily automatic windows download database restore recovery verify",
   ],
 ] as const;
 const groups: Partial<Record<Section, string>> = {
@@ -473,8 +473,9 @@ export function SettingsDialog({
                   <div className={panel + " p-5"}>
                     <h2 className="font-semibold">Local backups</h2>
                     <p className="my-3 text-[13px] leading-5 text-muted-foreground">
-                      Raven backs up all companies daily while running. The local database is
-                      unencrypted. Keep a protected copy on a separate drive.
+                      Raven backs up all companies daily while running and before upgrades that
+                      change the database. Your live books are unencrypted. Keep an encrypted copy
+                      on a separate drive.
                     </p>
                     <BackupStatus />
                     <ProtectedBackup />

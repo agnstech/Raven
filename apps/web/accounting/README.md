@@ -80,7 +80,9 @@ Under **Owner sessions**, choose **Refresh** to check sign-in, last activity and
 
 With the passphrase enabled, create a separate read-only MCP key for each company you connect. Locking the UI leaves these integrations running. Revoke or replace a key under **MCP connections**. Removing the passphrase reopens local access.
 
-The live database, automatic snapshots and browser history remain unencrypted. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. A revision check warns when another window changes this company. Save or copy unfinished input before refreshing, then check recent transactions before retrying. The workspace interface supports future storage adapters. Hosted access, synchronization between devices and user roles are unavailable.
+On Windows, set an owner passphrase, then choose **Settings → Access & backups → Turn on encryption**. Set a separate backup passphrase and store it somewhere safe. This creates a verified `.raven` copy now and encrypts future daily and pre-upgrade snapshots. Prior copies keep their original protection. Run the service under the same Windows account. [Recovery and key changes](server/RECOVERY.md) explains the Windows account dependency and how to restore on another PC.
+
+The live database, plain downloads and browser history remain unencrypted. Automatic snapshots default to plain SQLite until you enable encryption. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. A revision check warns when another window changes this company. Save or copy unfinished input before refreshing, then check recent transactions before retrying. The workspace interface supports future storage adapters. Hosted access, synchronization between devices and user roles are unavailable.
 
 ## Run the local service
 

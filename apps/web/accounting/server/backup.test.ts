@@ -10,6 +10,168 @@ import * as NodeSqlite from "node:sqlite";
 import { Ledger } from "./ledger.ts";
 import { emptyDetails, type Books, type Command } from "../books.ts";
 import { backupBeforeUpgrade, dailyBackups, restore } from "./backup.ts";
+import { LocalAccess } from "./access.ts";
+import { verifyProtectedBackup } from "./protectedBackup.ts";
+import { windowsProtection } from "./windowsProtection.ts";
+
+NodeTest.test(
+  "rotation, restart and upgrades preserve every protected snapshot without plaintext fallback",
+  { skip: !windowsProtection.supported && "Requires Windows account protection" },
+  async (t) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-auto-"));
+    const folder = NodePath.join(dir, "backups");
+    const file = NodePath.join(dir, "books.sqlite");
+    const accessFile = NodePath.join(dir, "access.sqlite");
+    const ledger = new Ledger(file);
+    let access = new LocalAccess(accessFile);
+    let backups = dailyBackups(dir, ledger, access);
+    t.after(async () => {
+      await backups.stop();
+      access.close();
+      ledger.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    });
+    const cookie =
+      "raven_session=" + (await access.authenticate("enable", undefined, NodeCrypto.randomUUID()));
+    const orig = ledger.execute({
+      companyId: null,
+      revision: 0,
+      requestId: "initial",
+      command: {
+        type: "createCompany",
+        prefix: "ABC",
+        details: { ...emptyDetails, name: "Raven Auto" },
+      },
+    });
+    const first = "  मासिक खाते " + NodeCrypto.randomUUID() + "  ";
+    const second = NodeCrypto.randomUUID();
+    const rotate = (passphrase: string) =>
+      backups.configure(
+        {
+          action: "enable",
+          generation: backups.status().generation,
+          passphrase,
+          confirmation: passphrase,
+        },
+        cookie,
+      );
+    const current = () => NodePath.join(folder, backups.status().verified!.name);
+    await rotate(first);
+    const firstPath = current();
+    const firstData = NodeFS.readFileSync(firstPath);
+    ledger.execute({
+      companyId: orig.company!.id,
+      revision: orig.revision,
+      requestId: "contact",
+      command: {
+        type: "saveParty",
+        party: { ...emptyDetails, name: "Customer", role: "customer" },
+      },
+    });
+    await rotate(second);
+    const secondPath = current();
+    NodeAssert.notEqual(firstPath, secondPath);
+    NodeAssert.deepEqual(NodeFS.readFileSync(firstPath), firstData);
+    NodeAssert.equal((await verifyProtectedBackup(firstData, first)).auditEntries, 1);
+    await NodeAssert.rejects(verifyProtectedBackup(firstData, second));
+    NodeAssert.equal(
+      (await verifyProtectedBackup(NodeFS.readFileSync(secondPath), second)).auditEntries,
+      2,
+    );
+    await backups.stop();
+    access.close();
+    access = new LocalAccess(accessFile);
+    backups = dailyBackups(dir, ledger, access);
+    const nextDay = new Date(2040, 0, 12);
+    await Promise.all([backups.run(nextDay), backups.run(nextDay)]);
+    NodeAssert.equal(NodeFS.readdirSync(folder).length, 3);
+    const nextPath = current();
+    NodeAssert.equal(
+      (await verifyProtectedBackup(NodeFS.readFileSync(nextPath), second)).auditEntries,
+      2,
+    );
+    NodeFS.writeFileSync(nextPath, "damaged");
+    await backups.run(nextDay, true);
+    NodeAssert.equal(backups.status().failed, true);
+    NodeAssert.equal(backups.status().unreadable, NodePath.basename(nextPath));
+    NodeAssert.equal(NodeFS.readFileSync(nextPath, "utf8"), "damaged");
+    const legacy = new NodeSqlite.DatabaseSync(file);
+    try {
+      legacy.exec("DROP INDEX portal_number");
+    } finally {
+      legacy.close();
+    }
+    await backupBeforeUpgrade(dir, access);
+    const upgrade = NodeFS.readdirSync(folder).find((x) => x.startsWith("pre-upgrade-"));
+    NodeAssert.ok(upgrade?.endsWith(".raven"));
+    NodeAssert.equal(
+      (await verifyProtectedBackup(NodeFS.readFileSync(NodePath.join(folder, upgrade!)), second))
+        .auditEntries,
+      2,
+    );
+    await backups.stop();
+    const db = new NodeSqlite.DatabaseSync(accessFile);
+    try {
+      db.exec("UPDATE backup_protection SET wrapped=zeroblob(128)");
+    } finally {
+      db.close();
+    }
+    backups = dailyBackups(dir, ledger, access);
+    await backups.run(new Date(2040, 0, 13));
+    NodeAssert.equal(backups.status().failed, true);
+    NodeAssert.ok(backups.status().generation);
+    await NodeAssert.rejects(backupBeforeUpgrade(dir, access));
+    const files = NodeFS.readdirSync(folder);
+    NodeAssert.equal(files.length, 4);
+    NodeAssert.ok(files.every((x) => x.endsWith(".raven")));
+  },
+);
+
+NodeTest.test(
+  "locking during setup cancels the change and concurrent settings cannot overtake it",
+  async (t) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-lock-"));
+    const access = new LocalAccess();
+    const ledger = new Ledger(NodePath.join(dir, "books.sqlite"));
+    const passphrase = NodeCrypto.randomUUID();
+    const backups = dailyBackups(dir, ledger, access, {
+      supported: true,
+      async protect() {
+        return Buffer.from("wrapped");
+      },
+      async unprotect() {
+        access.lock();
+        return passphrase;
+      },
+    });
+    t.after(async () => {
+      await backups.stop();
+      access.close();
+      ledger.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    });
+    const cookie =
+      "raven_session=" + (await access.authenticate("enable", undefined, NodeCrypto.randomUUID()));
+    ledger.execute({
+      companyId: null,
+      revision: 0,
+      requestId: "initial",
+      command: {
+        type: "createCompany",
+        prefix: "ABC",
+        details: { ...emptyDetails, name: "Lock Test" },
+      },
+    });
+    const settings = { action: "enable", generation: null, passphrase, confirmation: passphrase };
+    await Promise.all([
+      NodeAssert.rejects(backups.configure(settings, cookie), { status: 401 }),
+      NodeAssert.rejects(backups.configure(settings, cookie), { status: 409 }),
+    ]);
+    NodeAssert.equal(backups.status().generation, null);
+    NodeAssert.equal(access.backupProtection(), undefined);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(dir, "backups")), false);
+  },
+);
 
 NodeTest.test(
   "first launch preserves the old schema and uncheckpointed books before migration",
@@ -194,6 +356,8 @@ NodeTest.test(
       await backups.run(new Date(2026, 0, 2));
       NodeAssert.deepEqual(backups.status(), {
         failed: true,
+        supported: false,
+        generation: null,
         verified: undefined,
         unreadable: "books-2026-01-02.sqlite",
       });

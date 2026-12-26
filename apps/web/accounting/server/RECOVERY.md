@@ -1,8 +1,8 @@
 # Recover Raven books
 
-Before upgrading a workspace with company data that lacks the current quotation, purchase order, streamed load, advance or portal reference schema, Raven writes a verified `backups/pre-upgrade-<timestamp>.sqlite` snapshot. If this fails, startup stops. Check free space and folder permissions before trying again. This separate snapshot is unencrypted. To roll back, restore it into a new folder using the plain SQLite instructions below. Older releases may reject newer backups or misstate balances involving returns or custom accounts.
+Before upgrading a workspace with company data that lacks the current quotation, purchase order, streamed load, advance or portal reference schema, Raven writes a verified `backups/pre-upgrade-<timestamp>` snapshot. It uses the automatic backup setting in effect before the upgrade. If this fails, startup stops. Check free space, folder permissions and Windows account access before trying again. To roll back, restore the snapshot into a new folder using the instructions for its file extension. Older releases may reject newer backups or misstate balances involving returns or custom accounts.
 
-Raven checks at startup and every minute while running. Once a company exists, the first successful snapshot of each local calendar day is kept as `backups/books-YYYY-MM-DD.sqlite` beside `books.sqlite`. Changes after that snapshot are excluded until the next backup. Failures appear in the server console and retry every minute. Existing snapshots are never overwritten or automatically deleted. Check free space and keep a protected copy on another device.
+Raven checks at startup and every minute while running. Once a company exists, the first successful snapshot of each local calendar day is kept in the `backups` folder beside `books.sqlite`. The default is `books-YYYY-MM-DD.sqlite`. With automatic encryption enabled, look for `books-YYYY-MM-DD-<identifier>.raven`. Changes after that snapshot are excluded until the next backup. Failures appear in the server console and retry every minute. Existing snapshots are never overwritten or automatically deleted. Check free space and keep a protected copy on another device.
 
 **Settings → Access & backups** shows the daily snapshot and its file time. Use **Recheck** to validate the file again. If a daily file fails validation, first download and verify a fresh encrypted copy of your live books. Preserve the suspect snapshot separately, move it out of the backups folder and choose **Check now**. If the backup still fails, check available disk space and write access.
 
@@ -10,11 +10,20 @@ The data folder is RAVEN_DATA_DIR when set, followed by the legacy AARA_DATA_DIR
 
 Backups contain all companies. The owner passphrase verifier and MCP keys live separately in `access.sqlite`. A new recovery folder starts with open local access. Enable the owner passphrase again and create fresh keys for trusted clients.
 
+## Encrypt automatic backups on Windows
+
+1. Sign in as the owner in **Settings → Access & backups**. Set an owner passphrase first if local access is open. Choose **Turn on encryption** and enter a separate backup passphrase twice. Save the exact passphrase outside this PC.
+2. Check for **Encrypted daily backup verified**. Raven makes and verifies a new copy before it switches the setting. **Change backup passphrase** makes another copy, even on the same day. Each older file still needs the passphrase used to create it. Prior plain files remain plain.
+3. Use **Verify backup** or the offline recovery tool with the backup passphrase on the destination PC. You do not need the original Windows account for recovery. The restored books start with open local access and plain automatic backups. Configure both protections again.
+4. **Turn off encryption** returns automatic copies to plain SQLite. This is required before removing the owner passphrase. Current and earlier encrypted files remain encrypted.
+
+For unattended backups, Raven stores the backup passphrase in `access.sqlite` protected with [Windows DPAPI for the current user](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata). Software running under that account can also use DPAPI. Keep the workspace files together. Do not delete or replace `access.sqlite`, which holds the owner and automatic backup settings. Use the same Windows user profile for the desktop and service, with Windows PowerShell available. If the protected passphrase cannot be read, daily backups fail and an upgrade needing a snapshot stops. Return to the original account or, if Raven can open, sign in as owner and set a new backup passphrase. Keep the original passphrase for earlier files.
+
 ## Download an encrypted copy
 
 In **Settings → Access & backups**, choose **Download encrypted backup** to save all companies in one `.raven` file. Browser chat history is excluded. Use a unique passphrase of 12 to 256 printable characters and enter it twice. Spaces at the ends count when unlocking the file but do not count toward the minimum length. Keep the exact passphrase separately. Raven does not save it and cannot reset it for a lost backup.
 
-Only that download is encrypted. Your live database, daily snapshots, **Download unencrypted copy of all books** SQLite files and recovered books remain unencrypted. Use a trusted computer with protected storage. Export and recovery use temporary plaintext files. An interrupted process can leave them behind.
+This one-time download is independent of the automatic backup setting. Your live database, **Download unencrypted copy of all books** SQLite files and recovered books remain unencrypted. Use a trusted computer with protected storage. Plain exports and recovery use temporary plaintext files. An interrupted process can leave them behind.
 
 Use **Verify backup** in the same panel for files up to 64 MiB. Supply the file and its backup passphrase. Raven decrypts in memory, checks the database and shows company and audit counts. To inspect the books, restore a separate copy. For files over 64 MiB, use offline recovery.
 
