@@ -120,6 +120,7 @@
         // Raven has its own Vite build, standalone server, recovery CLI and MCP adapter.
         "accounting/main.tsx!",
         "accounting/vite.config.ts",
+        "accounting/benchmark.mjs",
         "accounting/server/start.ts!",
         "accounting/server/recover.ts!",
         "accounting/assistant/adapter.mjs!",
