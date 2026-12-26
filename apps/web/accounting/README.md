@@ -18,6 +18,7 @@ Use Node.js 24.22 or newer on a trusted desktop PC. Once built, double-click **S
 If you leave an unfinished invoice, bill, quotation, purchase order, return or voucher, reopen it in the same company and browser tab. Unsaved changes appear in the corresponding register. Locking Raven, reloading or closing the tab clears them. Save an invoice or quotation as a draft to keep it across restarts.
 
 - In **Day book**, choose a period and expand a transaction to inspect its journal lines. Type and ledger filters narrow the list while the balance panel covers the full period.
+- In **Purchase bills → Capture bill from image**, choose a PNG or JPEG of one INR bill. Enter the details manually or approve sending the image to a selected vision model. Check every line, supplier, date and total against the bill before saving a purchase draft. Issue the bill separately to post it.
 - In **Purchase orders**, choose a supplier and enter the items. Expected delivery is optional. Save and review, confirm the order and convert it to a draft purchase bill. Add the supplier invoice number and verify dates before issuing. Only the issued bill updates the ledger and stock. Deleting the draft bill reopens the confirmed order.
 - In **Payments → New payment**, apply a single receipt or payment to one or more open documents for the same party. Check the proposed oldest dues first or set the split yourself. The full amount must be allocated. A bank receipt appears as one matching candidate. Undo the match before correcting individual allocations. Earlier unlinked reversals still require manual review.
 - In **GSTR-2B matching**, start with **Try example** or prepare the regular B2B worksheet using the displayed CSV instructions. Check the recipient GSTIN and month yourself. Raven checks recognised recipient fields when present. Expand differences and inspect bills without leaving the comparison. Reviews and filters remain in memory for each company in this tab. Export before clearing the statement, locking Raven, reloading or closing the tab. This tool cannot determine ITC eligibility or submit returns.
@@ -27,7 +28,8 @@ If you leave an unfinished invoice, bill, quotation, purchase order, return or v
 - Use **Vouchers** for expenses, transfers between cash and bank, capital, opening balances and balanced journal entries. The available accounts depend on the voucher type. Reverse a posted voucher to preserve its history.
 - In **Bank reconciliation**, load a CSV and compare it with recorded bank entries. Confirm suggested matches only after checking the date, direction, amount and reference. A match links existing entries. It never creates a payment. Undo a mistaken match before correcting the entry.
 - Use **Outstanding ageing** to review unpaid sales and purchases by due date. Review and copy a reminder to send it yourself. Select a bar on **Overview** to see that month's issued sales and their current collection status.
-- Check journal entries, account activity and the trial balance in **General ledger**. **Financial reports** includes profit and loss, balance sheet and GST totals. Purchases count as costs and stock has no assigned asset value. The reports reflect only balances and transactions entered here. In **GST review**, compare the month’s documents and notes with postings, resolve missing details and export CSV workpapers. This does not determine credit eligibility, register e-invoices or submit returns.
+- Choose a financial year or custom dates in **General ledger** and **Financial reports**. The trial balance shows opening balances, movements and closing balances. Profit and loss covers the period, and the balance sheet shows balances through its end date. Purchases count as costs, with stock valuation tracked separately.
+- In **GST review**, select a posting month to compare documents and notes with ledger postings. Resolve flags and export the **GSTR-1** or **GSTR-3B** review workpaper. Use the workpapers to support review on the GST portal. Review input tax eligibility and statutory classifications separately.
 - Review and export activity in **Audit & locks**. Set a lock through a date to block changes affecting that period. Record a reason when changing the lock. The audit history records actions and revisions. Anyone with direct access to the database can alter it.
 
 **Ctrl K** searches the active company, including pages hidden from the sidebar. **Ctrl B** toggles navigation. Open **Settings** with **Ctrl + comma**. Set the sidebar density, visible pages and Chat startup preference under **General**. Press **Alt N** for a sales invoice, **Alt P** for a purchase bill, **Alt R** for a payment and **Alt V** for a voucher. In an item field, **Ctrl Enter** adds a line and focuses its description. Type a date as DD-MM-YYYY or use the arrow keys and Enter in the calendar.
@@ -49,7 +51,7 @@ No records are attached by default. Use **Pick from page** in Chat and click a v
 
 For a one-line suggestion with no file or records attached, try `Quote Acme for 3 x Lantern at 200 + 18% GST` or `Invoice Acme for 2 x Lamps at 1000 + 18% GST`. Raven recognizes this format locally. Use Invoice draft for a model-assisted suggestion. Review the suggested line in the editor. The model cannot save, issue or pay documents.
 
-Use **Settings → MCP connections → Connect an assistant** for the active company’s configuration. The six read-only tools cover summary totals, outstanding documents, party ledgers, stock, vouchers and quotations. For a trusted external assistant, see [read-only MCP setup](assistant/README.md) and the [companion skill](assistant/SKILL.md). The legacy tool identifiers and data folder remain compatible with earlier installations.
+Use **Settings → MCP connections → Connect an assistant** for the active company’s configuration. The seven read-only tools cover summary totals, outstanding documents, party ledgers, stock, vouchers, quotations and the Day book. For a trusted external assistant, see [read-only MCP setup](assistant/README.md) and the [companion skill](assistant/SKILL.md). The legacy tool identifiers and data folder remain compatible with earlier installations.
 
 ## Data and backups
 
@@ -57,11 +59,22 @@ The default Windows file is `%LOCALAPPDATA%\Aara\books.sqlite`. Use **Settings �
 
 **Recheck** checks the daily snapshot and preserves its contents. **Verify backup** opens an encrypted download up to 64 MiB in memory and reports company and audit counts. Live books stay untouched. For larger files and full recovery testing, use the offline recovery tool in a fresh folder.
 
-Use Raven on a trusted single-user PC. Local access is open by default. Under **Settings → Access & backups**, enable an owner passphrase to require unlocking the API. Sessions expire after 12 hours or a server restart. Locking ends all owner sessions. Company switching is a data filter. Owner access includes every company.
+Use Raven on a trusted single-user PC. Local access is open by default. Under **Settings → Access & backups**, enable an owner passphrase to require unlocking the API. **Lock after inactivity** optionally locks an idle browser session. Save open edits before the countdown ends. Sessions also expire after 12 hours or a server restart. **Lock now** ends all owner sessions. Owner access includes every company.
 
 With the passphrase enabled, create a separate read-only MCP key for each company you connect. Locking the UI leaves these integrations running. Revoke or replace a key under **MCP connections**. Removing the passphrase reopens local access.
 
 The live database, automatic snapshots and browser history remain unencrypted. Protect your Windows account, disk and browser profile. The app lock cannot prevent someone with filesystem access from reading the books. Keep the server on loopback. A revision check warns when another window changes this company. Save or copy unfinished input before refreshing, then check recent transactions before retrying. The workspace interface supports future storage adapters. Hosted access, synchronization between devices and user roles are unavailable.
+
+## Run the local service
+
+Set an owner passphrase in Raven and stop its desktop server. From the extracted package, set **RAVEN_DATA_DIR** to the absolute path of that workspace and run:
+
+```powershell
+$env:RAVEN_DATA_DIR = 'C:\path\to\existing\raven-data'
+node accounting/server/start.ts --service
+```
+
+Open http://127.0.0.1:43771 on the same machine. Set **RAVEN_PORT** before launching if you need another local port. Service mode requires the passphrase to stay enabled and allows one Raven server per data folder. Stop the service before opening the same workspace with the desktop launcher.
 
 ## From the fork
 
@@ -89,4 +102,4 @@ To package a fresh build on Windows, run the following command from the reposito
 
 ## Release limits
 
-Use this build for a supervised pilot. It has a fixed chart of accounts, reads a company snapshot at a time and has no verified large-book performance target. Opening entries and journals use a limited set of accounts. Warehouse management, automatic stock accounting, cash refunds, year closing, statutory filing, IRN generation, payroll and online GST verification are outside this build. Invoice numbers increment per company and document kind without automatic year resets. The payment QR is unrelated to an IRP-signed QR. Tax fields, classifications, eligibility and statutory invoice requirements need professional review before use for official records.
+Use this build for a supervised pilot. It has a fixed chart of accounts and loads a full snapshot when you open or switch companies. Voucher saves use a smaller response for the changed records. Opening entries and journals use a limited set of accounts. Warehouse management, automatic stock accounting, cash refunds, year closing, statutory filing, IRN generation, payroll and online GST verification are outside this build. Invoice numbers increment per company and document kind without automatic year resets. The payment QR is unrelated to an IRP-signed QR. Tax fields, classifications, eligibility and statutory invoice requirements need professional review before use for official records.

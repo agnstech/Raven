@@ -101,6 +101,11 @@ export function DocumentList(p: ScreenProps) {
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className={heading}>{sale ? "Sales invoices" : "Purchase bills"}</h1>
         <div className="flex flex-wrap gap-2">
+          {!sale && (
+            <Button variant="outline" size="lg" onClick={() => p.go({ page: "capture" })}>
+              Capture bill from image
+            </Button>
+          )}
           {sale && (
             <Button variant="outline" size="lg" onClick={() => p.go({ page: "template" })}>
               <Palette />

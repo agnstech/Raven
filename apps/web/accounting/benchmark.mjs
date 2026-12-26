@@ -1,0 +1,248 @@
+// oxlint-disable t3code/no-global-process-runtime -- This standalone Node benchmark reports the machine it measures.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeWorkerThreads from "node:worker_threads";
+import { mergeVoucher } from "./voucherResult.ts";
+import { emptyDetails } from "./books.ts";
+import { dayBookReport, entryTotals, filterDayBook } from "./dayBook.ts";
+import { ledgerEntries, statementRows, trialBalance } from "./financialStatements.ts";
+import { createApp } from "./server/http.ts";
+import { Ledger } from "./server/ledger.ts";
+import { applyVoucher } from "./server/vouchers.ts";
+
+const count = 100_000;
+const seeded = count - 100;
+const batchSize = 1_000;
+const period = { from: "2024-04-01", to: "2025-03-31" };
+
+function command(i) {
+  const income = i % 2 === 0;
+  const amount = 100 + ((i * 7919) % 100_000);
+  return {
+    type: "postVoucher",
+    voucher: {
+      kind: income ? "journal" : "expense",
+      date: new Date(Date.UTC(2024, 3, 1 + (i % 365))).toISOString().slice(0, 10),
+      reference: "BENCH-" + i,
+      memo: income ? "Synthetic income" : "Synthetic expense",
+      lines: [
+        { account: income ? "Bank" : "Expenses", debit: amount, credit: 0 },
+        { account: income ? "Other income" : "Bank", debit: 0, credit: amount },
+      ],
+    },
+  };
+}
+
+// Seed existing history in batches. Measure each subsequent save as a separate transaction.
+function seed(file, initial) {
+  const db = new NodeSqlite.DatabaseSync(file);
+  const id = initial.company.id;
+  try {
+    const entry = db.prepare("INSERT INTO entries(company,collection,id,data) VALUES(?,?,?,?)");
+    const audit = db.prepare(
+      "INSERT INTO audit(request,digest,company,revision,action,target) VALUES(?,?,?,?,'postVoucher',?)",
+    );
+    const update = db.prepare("UPDATE companies SET revision=? WHERE id=?");
+    for (let first = 1; first <= seeded; first += batchSize) {
+      const end = Math.min(seeded + 1, first + batchSize);
+      db.exec("BEGIN IMMEDIATE");
+      for (let i = first; i < end; i++) {
+        const { voucher, postings } = applyVoucher(initial, command(i));
+        for (const line of postings) entry.run(id, "postings", line.id, JSON.stringify(line));
+        entry.run(id, "vouchers", voucher.id, JSON.stringify(voucher));
+        audit.run("seed-" + i, "0".repeat(64), id, initial.revision + i, voucher.id);
+      }
+      update.run(initial.revision + end - 1, id);
+      db.exec("COMMIT");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function measure(label, operation) {
+  const start = performance.now();
+  const result = operation();
+  console.log(label, (performance.now() - start).toFixed(1), "ms");
+  return result;
+}
+
+function reports(books) {
+  NodeAssert.equal(books.vouchers.length, count);
+  NodeAssert.equal(books.postings.length, count * 2);
+  NodeAssert.equal(books.audit.length, count + 1);
+  const lines = books.postings;
+  const trial = measure("Trial balance", () => trialBalance(lines, period));
+  const profit = measure("Profit and loss", () => statementRows(lines, period, "Profit & loss"));
+  const sheet = measure("Balance sheet", () => statementRows(lines, period, "Balance sheet"));
+  const bank = measure("Bank filter and running ledger", () =>
+    ledgerEntries(
+      lines.filter((line) => line.account === "Bank"),
+      period,
+    ),
+  );
+  NodeAssert.equal(bank.rows.length, count);
+  NodeAssert.equal(bank.closing, trial.get("Bank").closing);
+  NodeAssert.equal(profit.at(-1)[1], bank.closing);
+  NodeAssert.equal(sheet.at(-1)[1], bank.closing);
+  const day = measure("Day book", () => dayBookReport(books, period));
+  NodeAssert.equal(day.rows.length, count);
+  NodeAssert.equal(day.balances.Bank.closing, bank.closing);
+  const totals = measure("Day book totals", () => entryTotals(day.rows));
+  NodeAssert.equal(totals.imbalances, 0);
+  NodeAssert.equal(totals.debit, totals.credit);
+  // The multiplier is coprime to 100,000, so each amount in [100, 100099] occurs once.
+  NodeAssert.equal(totals.debit, 5_009_950_000n);
+  const matches = measure("Day book text search", () =>
+    filterDayBook(day.rows, "bench-100000", "", ""),
+  );
+  NodeAssert.equal(matches.length, 1);
+  console.log(
+    count,
+    "balanced vouchers,",
+    lines.length,
+    "postings,",
+    totals.debit,
+    "paise per side",
+  );
+}
+
+async function run(file) {
+  const start = performance.now();
+  console.log(
+    process.version,
+    "SQLite",
+    process.versions.sqlite,
+    NodeOS.platform(),
+    NodeOS.release(),
+    NodeOS.arch(),
+    NodeOS.cpus()[0].model,
+  );
+  const ledger = new Ledger(file);
+  const server = createApp(ledger);
+  try {
+    const initial = ledger.execute({
+      companyId: null,
+      revision: 0,
+      requestId: "create",
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, name: "Synthetic" },
+        prefix: "INV",
+      },
+    });
+    const companyId = initial.company.id;
+    measure("Seed " + seeded + " vouchers in SQLite batches of up to " + batchSize, () =>
+      seed(file, initial),
+    );
+    let client = measure("Load seeded company", () => ledger.read(companyId));
+    server.listen(0, "127.0.0.1");
+    await NodeEvents.once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/api/command`;
+    const saves = [],
+      merges = [];
+    let largest = 0;
+    for (let i = seeded + 1; i <= count; i++) {
+      const input = {
+        companyId,
+        revision: client.revision,
+        requestId: "post-" + i,
+        command: command(i),
+      };
+      const before = performance.now();
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Aara": "1",
+          "X-Raven-Result": "voucher-v1",
+        },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(5000),
+      });
+      const json = await response.text();
+      NodeAssert.equal(response.status, 200);
+      saves.push(performance.now() - before);
+      largest = Math.max(largest, Buffer.byteLength(json));
+      const received = performance.now();
+      client = mergeVoucher(client, JSON.parse(json));
+      merges.push(performance.now() - received);
+    }
+    for (const [label, times] of [
+      ["Commit and receive over loopback HTTP", saves],
+      ["Parse and merge", merges],
+    ]) {
+      times.sort((a, b) => a - b);
+      console.log(
+        label,
+        times.length,
+        "operations, median",
+        times[49].toFixed(2),
+        "ms, p95",
+        times[94].toFixed(2),
+        "ms",
+      );
+    }
+    NodeAssert.ok(largest < 4096);
+    console.log("Largest uncompressed voucher JSON", largest, "bytes");
+    const books = measure("Ledger.read full company (warm)", () => ledger.read(companyId));
+    NodeAssert.equal(books.revision, initial.revision + count);
+    for (const key of ["audit", "companies", "postings", "vouchers"]) {
+      NodeAssert.equal(client[key].length, books[key].length);
+      // SQLite rows have null prototypes. Compare their wire representation in bounded batches.
+      for (let i = 0; i < books[key].length; i += batchSize)
+        NodeAssert.ok(
+          JSON.stringify(client[key].slice(i, i + batchSize)) ===
+            JSON.stringify(books[key].slice(i, i + batchSize)),
+          key + " mismatch at batch " + i,
+        );
+    }
+    client = undefined;
+    const bytes = measure("Full JSON stringify and UTF-8 byte count", () =>
+      Buffer.byteLength(JSON.stringify(books)),
+    );
+    console.log("Uncompressed books JSON", bytes, "bytes");
+    reports(books);
+  } finally {
+    if (server.listening) {
+      const closed = NodeEvents.once(server, "close");
+      server.close();
+      await closed;
+    }
+    ledger.close();
+  }
+  console.log("Run including setup and checks", (performance.now() - start).toFixed(1), "ms");
+  console.log("Process peak RSS", (process.resourceUsage().maxRSS / 1024).toFixed(1), "MiB");
+}
+
+if (NodeWorkerThreads.isMainThread) {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-benchmark-"));
+  // Supervise synchronous SQLite and report work from a separate event loop.
+  const worker = new NodeWorkerThreads.Worker(new URL(import.meta.url), {
+    workerData: NodePath.join(directory, "synthetic.sqlite"),
+    resourceLimits: { maxOldGenerationSizeMb: 768 },
+  });
+  const start = performance.now();
+  const watchdog = setInterval(() => {
+    if (performance.now() - start > 80_000 || process.memoryUsage.rss() > 1200 * 1024 ** 2) {
+      console.error("Benchmark stopped at the 80 s or 1200 MiB RSS safety threshold.");
+      clearInterval(watchdog);
+      void worker.terminate();
+    }
+  }, 100);
+  try {
+    process.exitCode = await new Promise((resolve, reject) => {
+      worker.once("exit", resolve);
+      worker.once("error", reject);
+    });
+  } finally {
+    clearInterval(watchdog);
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+} else {
+  await run(NodeWorkerThreads.workerData);
+}

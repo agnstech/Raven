@@ -7,16 +7,17 @@ import type { Provider } from "./chat";
 import { modelsForStyle, refreshProviders, useAiProviders } from "./aiPreferences";
 import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { readCapture, type Capture } from "./purchaseCapture.ts";
 
 type Style = Required<
   Pick<Template, "layout" | "accent" | "font" | "spacing" | "heading" | "rules">
 >;
-type Reference = { url: string; width: number; height: number; bytes: number };
+export type Reference = { url: string; width: number; height: number; bytes: number };
 type Choice = { provider: string; model: string };
 const headers = { "Content-Type": "application/json", "X-Aara": "1" };
 const jpegPrefix = "data:image/jpeg;base64,";
 
-async function prepareReference(file: File): Promise<Reference> {
+export async function prepareReference(file: File): Promise<Reference> {
   const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const jpeg = file.type === "image/jpeg" && signature[0] === 255 && signature[1] === 216;
   const png = file.type === "image/png" && signature.join() === "137,80,78,71,13,10,26,10";
@@ -64,25 +65,26 @@ function readStyle(value: Style): Style {
 
 const accountLabel = (p: Provider) => [p.name, p.account].filter(Boolean).join(" · ");
 
-function Approval({
+export function ImageApproval({
   image,
-  preferences,
   choice,
   choose,
   generating,
   setGenerating,
-  apply,
   back,
+  ...task
 }: {
   image: Reference;
-  preferences: string;
   choice: Choice;
   choose: (value: Choice) => void;
   generating: boolean;
   setGenerating: (value: boolean) => void;
-  apply: (style: Style) => void;
   back: () => void;
-}) {
+} & (
+  | { mode: "style"; preferences: string; apply: (style: Style) => void }
+  | { mode: "capture"; apply: (capture: Capture) => void }
+)) {
+  const capture = task.mode === "capture";
   const { providers, prefs, loading, failed, warning } = useAiProviders();
   const { available, provider, model } = modelsForStyle(providers, prefs, choice);
   const [permission, approve] = useState<{ provider: Provider; modelId: string }>();
@@ -108,7 +110,7 @@ function Approval({
     try {
       const selected = { provider: provider.id, model: model.id };
       choose(selected);
-      const response = await fetch("/api/style", {
+      const response = await fetch(capture ? "/api/capture" : "/api/style", {
         method: "POST",
         headers,
         redirect: "error",
@@ -116,17 +118,20 @@ function Approval({
         body: JSON.stringify({
           ...selected,
           approved: true,
-          preferences,
+          ...(task.mode === "style" ? { preferences: task.preferences } : {}),
           image: { mime: "image/jpeg", base64: image.url.slice(jpegPrefix.length) },
         }),
       });
       const result = await response.json();
       if (!response.ok)
-        throw new Error(result.error || "Couldn’t generate a style. Try another model.");
-      if (!controller.signal.aborted) apply(readStyle(result));
+        throw new Error(result.error || "Couldn’t read the image. Try another model.");
+      if (!controller.signal.aborted) {
+        if (task.mode === "capture") task.apply(readCapture(result));
+        else task.apply(readStyle(result));
+      }
     } catch (e) {
       if (!controller.signal.aborted)
-        fail(e instanceof Error ? e.message : "Couldn’t generate a style. Try again.");
+        fail(e instanceof Error ? e.message : "Couldn’t read the image. Try again.");
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setGenerating(false);
@@ -153,7 +158,7 @@ function Approval({
           </div>
         </Modal>
       )}
-      <p className="whitespace-pre-wrap">{preferences}</p>
+      {task.mode === "style" && <p className="whitespace-pre-wrap">{task.preferences}</p>}
       <div className="bl-row">
         <strong>Provider & account</strong>
         <Button
@@ -222,8 +227,8 @@ function Approval({
             </ControlSelect>
           </label>
           <p className="bl-hint">
-            Choose a model that accepts images. Visible text stays in the image. Raven won’t attach
-            your books or invoice preview.
+            Choose a model that accepts images. All visible details will be shared. Raven won’t
+            attach your books or chat history.
           </p>
           {provider && model && (
             <label className="bl-permission">
@@ -236,7 +241,7 @@ function Approval({
                 }
               />
               <span>
-                Allow Raven to send this JPEG and my answers to{" "}
+                Allow Raven to send this JPEG{capture ? "" : " and my answers"} to{" "}
                 <strong>
                   {accountLabel(provider)} · {model.name}
                 </strong>{" "}
@@ -261,7 +266,7 @@ function Approval({
       )}
       {generating ? (
         <div className="bl-row">
-          <span role="status">Generating preview…</span>
+          <span role="status">{capture ? "Reading bill…" : "Generating preview…"}</span>
           <Button
             variant="outline"
             onClick={() => {
@@ -279,7 +284,7 @@ function Approval({
             Back
           </Button>
           <Button disabled={!approved || !visible || !model} onClick={() => void generate()}>
-            <Sparkles /> Generate style
+            <Sparkles /> {capture ? "Read bill" : "Generate style"}
           </Button>
         </div>
       )}
@@ -411,7 +416,8 @@ export function InvoiceStyleGuide({
         </>
       )}
       {step === "review" && image && (
-        <Approval
+        <ImageApproval
+          mode="style"
           {...{ image, preferences, choice, choose, generating, setGenerating }}
           back={() => move("brief")}
           apply={(style) => {

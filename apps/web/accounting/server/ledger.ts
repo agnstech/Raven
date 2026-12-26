@@ -1,4 +1,5 @@
 import { applyVoucher } from "./vouchers.ts";
+import type { VoucherResult } from "../voucherResult.ts";
 import { applyPurchaseOrder } from "./purchaseOrders.ts";
 import { validateAllocation } from "../allocation.ts";
 import { matchedPostingIds } from "../reconciliation.ts";
@@ -182,10 +183,13 @@ export class Ledger {
     const row = this.db.prepare("SELECT revision FROM companies WHERE id=?").get(companyId);
     return row ? Number(row.revision) : undefined;
   }
-  private snapshot(companyId: string | null): Books {
-    const companies = this.db
+  private companies() {
+    return this.db
       .prepare("SELECT id,json_extract(profile,'$.name') AS name FROM companies ORDER BY rowid")
       .all() as Books["companies"];
+  }
+  private snapshot(companyId: string | null): Books {
+    const companies = this.companies();
     const books: Books = {
       companies,
       company: null,
@@ -223,7 +227,9 @@ export class Ledger {
     }
     return books;
   }
-  execute(value: unknown): Books {
+  execute(value: unknown): Books;
+  execute(value: unknown, compact: boolean): Books | VoucherResult;
+  execute(value: unknown, compact = false): Books | VoucherResult {
     validate(value);
     const { companyId, command, revision, requestId } = value;
     const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -237,6 +243,7 @@ export class Ledger {
       }
       const id = companyId ?? NodeCrypto.randomUUID();
       let target = id;
+      let change: ReturnType<typeof applyVoucher> | undefined;
       let detail = "";
       if (command.type === "createCompany" || command.type === "updateCompany") {
         const name = details(command.details).name;
@@ -258,9 +265,14 @@ export class Ledger {
         check(row, "Company not found.", 404);
         check(row.revision === revision, "Books changed. Refresh and try again.", 409);
         const company: Company = JSON.parse(String(row.profile));
-        target = this.apply(company, command, (value) => {
+        const applied = this.apply(company, command, (value) => {
           detail = value;
         });
+        if (typeof applied === "string") target = applied;
+        else {
+          change = applied;
+          target = applied.voucher.id;
+        }
         if (command.type === "setPeriodLock")
           detail =
             (company.lockedThrough || "Unlocked") +
@@ -279,6 +291,21 @@ export class Ledger {
           "INSERT INTO audit(request,digest,company,revision,action,target,detail) VALUES(?,?,?,?,?,?,?)",
         )
         .run(requestId, digest, id, revision + 1, command.type, target, detail);
+      if (compact && change) {
+        const event = this.db
+          .prepare(
+            "SELECT revision, action, target, detail, strftime('%Y-%m-%dT%H:%M:%SZ',created) AS created FROM audit WHERE request=?",
+          )
+          .get(requestId) as unknown as VoucherResult["event"];
+        return {
+          kind: "voucher-v1" as const,
+          companyId: id,
+          companies: this.companies(),
+          revision: revision + 1,
+          ...change,
+          event,
+        };
+      }
       return this.snapshot(id);
     });
   }
@@ -304,7 +331,7 @@ export class Ledger {
     company: Company,
     c: Exclude<Command, { type: "createCompany" }>,
     describe: (value: string) => void = () => {},
-  ): string {
+  ): string | ReturnType<typeof applyVoucher> {
     const id = company.id;
     const saveProfile = (updated: Company) => {
       this.db.prepare("UPDATE companies SET profile=? WHERE id=?").run(JSON.stringify(updated), id);
@@ -425,10 +452,27 @@ export class Ledger {
       }
       case "postVoucher":
       case "reverseVoucher": {
-        const { voucher, postings } = applyVoucher(this.snapshot(id), c);
+        // Only reversals and opening balances depend on an earlier voucher.
+        const vouchers: Books["vouchers"] = [];
+        if (c.type === "reverseVoucher") {
+          check(typeof c.id === "string", "Invalid voucher.");
+          const row = this.db
+            .prepare("SELECT data FROM entries WHERE company=? AND collection='vouchers' AND id=?")
+            .get(id, c.id);
+          if (row) vouchers.push(JSON.parse(String(row.data)));
+        } else if (c.voucher?.kind === "opening") {
+          for (const row of this.db
+            .prepare(
+              "SELECT data FROM entries WHERE company=? AND collection='vouchers' AND json_extract(data,'$.kind')='opening'",
+            )
+            .iterate(id))
+            vouchers.push(JSON.parse(String(row.data)));
+        }
+        const { voucher, postings } = applyVoucher({ vouchers }, c);
         writable(voucher.date);
         for (const line of postings) this.put(id, "postings", line);
-        return this.put(id, "vouchers", voucher);
+        this.put(id, "vouchers", voucher);
+        return { voucher, postings };
       }
       case "saveStockItem": {
         const books = this.snapshot(id);

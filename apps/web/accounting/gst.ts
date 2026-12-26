@@ -207,7 +207,7 @@ export function gstReport(books: Register, month = "") {
     if (invoice && !note.reversed) add(invoice, note);
   }
   rows.sort((a, b) => b.date.localeCompare(a.date) || a.doc.number.localeCompare(b.doc.number));
-  return { sale, purchase, rows, months: [...months].sort().reverse() };
+  return { month, sale, purchase, rows, months: [...months].sort().reverse() };
 }
 
 export function filterGst(rows: GstRow[], side: string, check: string, search: string) {
@@ -230,7 +230,7 @@ export function filterGst(rows: GstRow[], side: string, check: string, search: s
   );
 }
 
-function csvLine(cells: (string | bigint)[]) {
+export function gstCsvLine(cells: (string | bigint)[]) {
   return cells
     .map((cell) => {
       if (typeof cell === "bigint") return '"' + formatPaise(cell, "csv") + '"';
@@ -242,7 +242,7 @@ function csvLine(cells: (string | bigint)[]) {
 
 export function gstCsv(rows: GstRow[]) {
   const output = [
-    csvLine([
+    gstCsvLine([
       "Posting date",
       "Document date",
       "Register",
@@ -271,7 +271,7 @@ export function gstCsv(rows: GstRow[]) {
   for (const r of rows) {
     const { invoice: i, doc } = r;
     output.push(
-      csvLine([
+      gstCsvLine([
         r.posted ? r.date : "",
         doc.date,
         i.kind === "sale" ? "Sales" : "Purchases",

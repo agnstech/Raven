@@ -53,18 +53,21 @@ async function body(req: NodeHttp.IncomingMessage) {
   }
 }
 
+type LaunchOptions = { service?: boolean; workspaceId?: string };
+
 export function createApp(
   ledger: Ledger,
   root?: string,
   providers?: ReturnType<typeof providerService>,
   access?: LocalAccess,
   backups?: ReturnType<typeof dailyBackups>,
+  options?: LaunchOptions,
 ) {
   return createWorkspaceApp(
     {
       read: (companyId) => ledger.read(companyId),
       revision: (companyId) => ledger.revision(companyId),
-      execute: (command) => ledger.execute(command),
+      execute: (command, compact) => ledger.execute(command, compact),
       async backup(path) {
         await ledger.backup(path);
       },
@@ -74,6 +77,7 @@ export function createApp(
     providers,
     access,
     backups,
+    options,
   );
 }
 
@@ -83,7 +87,10 @@ function createWorkspaceApp(
   providers = providerService(),
   access = new LocalAccess(),
   backups?: ReturnType<typeof dailyBackups>,
+  { service, workspaceId }: LaunchOptions = {},
 ) {
+  if (service && !access.enabled) throw new Error("Service mode requires an owner passphrase.");
+  const mode = service ? { service: true } : {};
   let verifying = false;
   return NodeHttp.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -120,7 +127,7 @@ function createWorkspaceApp(
         if (req.method === "POST" && !header) throw new Problem("Missing application header.", 403);
         const owner = access.allowed(req.headers.cookie);
         if (url.pathname === "/api/access" && req.method === "GET") {
-          res.end(JSON.stringify({ enabled: access.enabled, locked: !owner }));
+          res.end(JSON.stringify({ ...access.status(req.headers.cookie), ...mode }));
           return;
         }
         if (url.pathname === "/api/access" && req.method === "POST") {
@@ -130,7 +137,19 @@ function createWorkspaceApp(
             next?: unknown;
           } | null;
           const action = input?.action;
-          if (action !== "unlock" && !owner) throw new Problem("Unlock Raven to continue.", 401);
+          if (action === "idle" || action === "activity") {
+            res.end(
+              JSON.stringify({
+                ...access.updateIdle(req.headers.cookie, action, input?.next),
+                ...mode,
+              }),
+            );
+            return;
+          }
+          if (action !== "unlock" && !access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          if (service && action === "disable")
+            throw new Problem("Service mode requires an owner passphrase.", 403);
           let session = "";
           if (action === "lock") access.lock();
           else if (
@@ -139,7 +158,12 @@ function createWorkspaceApp(
             action === "enable" ||
             action === "disable"
           )
-            session = await access.authenticate(action, input?.password, input?.next);
+            session = await access.authenticate(
+              action,
+              input?.password,
+              input?.next,
+              req.headers.cookie,
+            );
           else throw new Problem("Unknown access action.");
           res.setHeader(
             "Set-Cookie",
@@ -186,8 +210,7 @@ function createWorkspaceApp(
           return;
         }
         if (url.pathname === "/api/connections" && header && companyId) {
-          if (ledger.read(companyId).company?.id !== companyId)
-            throw new Problem("Choose a company.");
+          if (ledger.revision(companyId) === undefined) throw new Problem("Choose a company.");
           if (req.method === "GET") {
             res.end(
               JSON.stringify({
@@ -238,7 +261,11 @@ function createWorkspaceApp(
       }
       if (req.method === "POST" && url.pathname === "/api/protected-backup") {
         const data = (await body(req)) as { passphrase?: unknown } | null;
+        if (!access.allowed(req.headers.cookie))
+          throw new Problem("Unlock Raven to continue.", 401);
         const backup = await ledger.protectedBackup(data?.passphrase);
+        if (!access.allowed(req.headers.cookie))
+          throw new Problem("Unlock Raven to continue.", 401);
         res.setHeader("Content-Type", "application/octet-stream");
         res.setHeader("Content-Disposition", "attachment; filename=Raven-" + Date.now() + ".raven");
         res.end(backup);
@@ -247,22 +274,33 @@ function createWorkspaceApp(
       if (
         url.pathname === "/api/providers" ||
         url.pathname === "/api/chat" ||
-        url.pathname === "/api/style"
+        url.pathname === "/api/style" ||
+        url.pathname === "/api/capture"
       ) {
         if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
         if (req.method === "GET" && url.pathname === "/api/providers") {
-          res.end(JSON.stringify(await providers.list()));
+          const list = await providers.list();
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          res.end(JSON.stringify(list));
           return;
         }
-        if (
-          req.method === "POST" &&
-          (url.pathname === "/api/chat" || url.pathname === "/api/style")
-        ) {
+        if (req.method === "POST" && url.pathname !== "/api/providers") {
           const ctrl = new AbortController();
           res.once("close", () => ctrl.abort());
           const input = await body(req);
-          const generate = url.pathname === "/api/style" ? providers.style : providers.ask;
-          res.end(JSON.stringify(await generate(input, ctrl.signal)));
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          const generate =
+            url.pathname === "/api/style"
+              ? providers.style
+              : url.pathname === "/api/capture"
+                ? providers.capture
+                : providers.ask;
+          const answer = await generate(input, ctrl.signal);
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          res.end(JSON.stringify(answer));
           return;
         }
         throw new Problem("Method not allowed.", 405);
@@ -272,11 +310,15 @@ function createWorkspaceApp(
         const data = await body(req);
         if (!access.allowed(req.headers.cookie))
           throw new Problem("Unlock Raven to continue.", 401);
-        res.end(JSON.stringify(ledger.execute(data)));
+        res.end(
+          JSON.stringify(ledger.execute(data, req.headers["x-raven-result"] === "voucher-v1")),
+        );
         return;
       }
       if (req.method !== "GET") throw new Problem("Method not allowed.", 405);
       if (url.pathname === "/api/health") {
+        if (workspaceId && req.headers["x-raven-workspace"] === workspaceId)
+          res.setHeader("X-Raven-Workspace", "match");
         res.end(JSON.stringify("raven-local"));
         return;
       }
@@ -289,6 +331,8 @@ function createWorkspaceApp(
         try {
           const file = NodePath.join(directory, "books.sqlite");
           await ledger.backup(file);
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
           res.setHeader("Content-Type", "application/octet-stream");
           res.setHeader("Content-Disposition", `attachment; filename="Raven-${Date.now()}.sqlite"`);
           await NodeStreamPromises.pipeline(NodeFS.createReadStream(file), res);

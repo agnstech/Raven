@@ -158,11 +158,52 @@
 .ac-grid,
 .ac-empty,
 .ac-profile,
+.ac-summary,
 .ac-picker {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #171719;
   box-shadow: 0 1px 3px #14172a05;
+}
+.ac-summary {
+  padding: 14px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.ac-summary dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.ac-summary dt {
+  font-size: 13px;
+  color: var(--dim);
+}
+.ac-summary dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 16px;
+  font-weight: 580;
+  overflow-wrap: anywhere;
+}
+.ac-summary dl > div:last-child dd {
+  color: var(--violet);
+}
+@container (max-width: 580px) {
+  .ac-summary dl {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .ac-summary dl > div {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .ac-summary dd {
+    justify-content: flex-end;
+    font-size: 14px;
+  }
 }
 .ac-grid {
   overflow: auto;

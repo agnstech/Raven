@@ -5,7 +5,10 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import { dispatch, readBooks } from "./adapter.mjs";
 import { parseInvoice, suggestInvoice } from "../draft.ts";
-import { today } from "../books.ts";
+import { emptyDetails, today } from "../books.ts";
+import { dayBookReport, entryTotals } from "../dayBook.ts";
+import { reportSnapshot } from "../server/access.ts";
+import { Ledger } from "../server/ledger.ts";
 
 const uuid = (n) => "00000000-0000-4000-8000-00000000000" + n;
 const companyId = uuid(1),
@@ -156,6 +159,255 @@ NodeTest.test("vouchers keep original balanced lines and identify reversals", as
   NodeAssert.equal((await data("vouchers", { status: "posted", kind: "expense" }, books)).count, 1);
   NodeAssert.equal((await data("vouchers", { kind: "transfer" }, books)).count, 0);
 });
+const period = { from: "2024-02-01", to: "2024-02-29" };
+NodeTest.test(
+  "Day Book pages use one company's posted entries and retain period totals",
+  async (t) => {
+    const ledger = new Ledger(":memory:");
+    t.after(() => ledger.close());
+    let books;
+    function save(command) {
+      books = ledger.execute({
+        companyId: books?.company.id ?? null,
+        revision: books?.revision ?? 0,
+        requestId: crypto.randomUUID(),
+        command,
+      });
+    }
+    function create(name) {
+      books = undefined;
+      save({ type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" });
+    }
+    function expense(date) {
+      save({ type: "postVoucher", voucher: { ...voucher, date } });
+    }
+    function issue(kind, date, quantity) {
+      save({
+        type: "saveInvoice",
+        issue: true,
+        invoice: {
+          kind,
+          partyId: books.parties[0].id,
+          date,
+          dueDate: date,
+          reference: secret,
+          notes: secret,
+          items: [{ description: secret, quantity, rate: 100, taxBps: 1800 }],
+        },
+      });
+      return books.invoices.at(-1).id;
+    }
+    create("Other company");
+    expense(period.from);
+    create(secret);
+    expense("2024-01-31");
+    expense("2024-03-01");
+    expense(period.to);
+    save({ type: "reverseVoucher", id: books.vouchers.at(-1).id });
+    save({
+      type: "postVoucher",
+      voucher: {
+        ...voucher,
+        date: period.from,
+        kind: "opening",
+        lines: [
+          { account: "Cash", debit: 800, credit: 0 },
+          { account: "Opening equity", debit: 0, credit: 800 },
+        ],
+      },
+    });
+    save({ type: "saveParty", party: { ...emptyDetails, name: secret, role: "both" } });
+    issue("sale", period.from, 1);
+    const page = async (offset, range = period, limit = 2) => {
+      const { result } = await dispatch(
+        {
+          method: "tools/call",
+          params: { name: "aara_day_book", arguments: { ...range, limit, offset } },
+        },
+        books.company.id,
+        (id) => {
+          const snapshot = JSON.stringify(reportSnapshot(ledger.read(id)));
+          NodeAssert.doesNotMatch(snapshot, /IGNORE/);
+          return JSON.parse(snapshot);
+        },
+      );
+      NodeAssert.ok(!result.isError);
+      NodeAssert.doesNotMatch(result.content[0].text, /IGNORE/);
+      return JSON.parse(result.content[0].text);
+    };
+    const first = await page(0);
+    NodeAssert.equal(first.companyId, books.company.id);
+    NodeAssert.equal(first.revision, books.revision);
+    NodeAssert.equal(first.count, 4);
+    NodeAssert.equal(first.nextOffset, 2);
+    NodeAssert.equal(first.rows[0].groupId, books.vouchers.at(-1).id);
+    NodeAssert.equal(first.rows[0].cash, "800");
+    NodeAssert.deepEqual(first.rows[1].lines, [
+      { account: "Receivables", debit: "118", credit: "0" },
+      { account: "Sales", debit: "0", credit: "100" },
+      { account: "Output tax", debit: "0", credit: "18" },
+    ]);
+    NodeAssert.deepEqual(first.totals, { debit: "1918", credit: "1918", imbalances: 0 });
+    NodeAssert.deepEqual(first.balances, {
+      Cash: { opening: "0", adjustments: "800", inflow: "0", outflow: "0", closing: "800" },
+      Bank: { opening: "-500", adjustments: "0", inflow: "500", outflow: "500", closing: "-500" },
+    });
+    const last = await page(first.nextOffset);
+    NodeAssert.deepEqual(
+      last.rows.map((r) => [r.date, r.bank]),
+      [
+        [period.to, "-1000"],
+        [period.to, "-500"],
+      ],
+    );
+    NodeAssert.notEqual(last.rows[0].groupId, last.rows[1].groupId);
+    NodeAssert.deepEqual(last.totals, first.totals);
+    NodeAssert.deepEqual(last.balances, first.balances);
+    NodeAssert.equal(last.nextOffset, null);
+    const quietDay = await page(0, { from: "2024-02-02", to: "2024-02-02" });
+    NodeAssert.equal(quietDay.count, 0);
+    NodeAssert.equal(quietDay.balances.Cash.opening, "800");
+    NodeAssert.equal(quietDay.balances.Bank.closing, "-500");
+
+    const date = "2024-03-01";
+    const invoiceId = issue("purchase", date, 2);
+    save({
+      type: "pay",
+      payment: { invoiceId, date, amount: 50, method: "cash", reference: secret },
+    });
+    save({ type: "reversePayment", id: books.payments[0].id });
+    save({
+      type: "issueNote",
+      invoiceId,
+      date,
+      reason: secret,
+      lines: [{ index: 0, quantity: 1 }],
+    });
+    save({ type: "reverseNote", id: books.notes[0].id });
+    save({ type: "voidInvoice", id: invoiceId });
+    const range = { from: date, to: date };
+    const actual = await page(0, range, 50);
+    const expected = dayBookReport(books, range);
+    const exact = (value) =>
+      JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "bigint" ? String(v) : v)));
+    NodeAssert.equal(actual.count, 7);
+    NodeAssert.deepEqual(actual.totals, exact(entryTotals(expected.rows)));
+    NodeAssert.deepEqual(actual.balances, exact(expected.balances));
+    NodeAssert.deepEqual(
+      actual.rows,
+      expected.rows.map((row) => ({
+        groupId: row.id,
+        date: row.date,
+        debit: String(row.debit),
+        credit: String(row.credit),
+        bank: String(row.bank),
+        cash: String(row.cash),
+        lines: row.lines.map((line) => ({
+          account: line.account,
+          debit: String(line.debit),
+          credit: String(line.credit),
+        })),
+      })),
+    );
+    NodeAssert.deepEqual(ledger.read(books.company.id), books);
+  },
+);
+
+NodeTest.test("Day Book rejects invalid ranges and overrides before reading", async () => {
+  let reads = 0;
+  for (const args of [
+    { to: period.to },
+    { from: period.from },
+    { ...period, from: "0000-01-01" },
+    { ...period, from: "2023-02-29" },
+    { ...period, from: "2024-03-01" },
+    { ...period, to: "2024-02-30" },
+    { ...period, to: "2024-2-29" },
+    { ...period, companyId: uuid(6) },
+    { ...period, limit: 51 },
+    { ...period, offset: -1 },
+    { ...period, offset: 1000001 },
+  ]) {
+    const reply = await dispatch(
+      { method: "tools/call", params: { name: "aara_day_book", arguments: args } },
+      companyId,
+      () => reads++,
+    );
+    NodeAssert.equal(reply.error.code, -32602);
+  }
+  NodeAssert.equal(reads, 0);
+});
+
+NodeTest.test(
+  "Day Book keeps exact totals, flags incomplete groups and rejects unsafe sources",
+  async () => {
+    const line = {
+      ...posting,
+      groupId: uuid(4),
+      debit: Number.MAX_SAFE_INTEGER,
+      date: period.from,
+    };
+    const books = {
+      ...fixture,
+      invoices: [invoice],
+      vouchers: [],
+      postings: [line, { ...line, groupId: uuid(5), debit: 2 }],
+    };
+    const report = await data("day_book", { from: period.from, to: period.from }, books);
+    NodeAssert.deepEqual(report.totals, { debit: "9007199254740993", credit: "0", imbalances: 2 });
+    for (const patch of [
+      { company: { id: uuid(6) } },
+      { invoices: [{ ...invoice, company: { id: uuid(6) } }] },
+      { invoices: [{ ...invoice, status: "draft" }] },
+      { parties: [{ id: uuid(9) }] },
+      { invoices: [invoice, { ...invoice, status: "draft" }] },
+      { postings: [{ ...line, voucherId: uuid(8), invoiceId: "", partyId: "", account: "Bank" }] },
+      { postings: [{ ...line, invoiceId: uuid(9) }] },
+      { postings: [{ ...line, partyId: uuid(9) }] },
+      { postings: [{ ...line, account: secret }] },
+      { postings: [{ ...line, account: "Opening equity" }] },
+      { postings: [{ ...line, groupId: secret }] },
+      { postings: [{ ...line, date: "2024-02-30" }] },
+      { postings: [{ ...line, debit: 1e20 }] },
+      { postings: [line, line] },
+      { postings: [line, { ...line, account: "Sales", date: period.to }] },
+    ]) {
+      const reply = await call("day_book", period, { ...books, ...patch });
+      NodeAssert.equal(reply.result.isError, true);
+      NodeAssert.doesNotMatch(JSON.stringify(reply), /IGNORE/);
+    }
+  },
+);
+
+NodeTest.test(
+  "Day Book limits whole entries even when every posting is on the same date",
+  async () => {
+    const postings = Array.from({ length: 51 }, () => {
+      const groupId = crypto.randomUUID();
+      return [
+        { ...posting, groupId, date: period.from },
+        { ...posting, groupId, date: period.from, account: "Sales", debit: 0, credit: 500 },
+      ];
+    }).flat();
+    const books = { ...fixture, invoices: [invoice], vouchers: [], postings };
+    const first = await data("day_book", period, books);
+    NodeAssert.equal(first.rows.length, 20);
+    NodeAssert.equal(first.nextOffset, 20);
+    const large = await data("day_book", { ...period, limit: 50 }, books);
+    NodeAssert.equal(large.count, 51);
+    NodeAssert.equal(large.rows.length, 50);
+    NodeAssert.ok(large.rows.every((r) => r.lines.length === 2));
+    NodeAssert.equal(large.nextOffset, 50);
+    const last = await data("day_book", { ...period, offset: large.nextOffset }, books);
+    NodeAssert.deepEqual(
+      [...large.rows, ...last.rows].map((row) => row.groupId),
+      postings.filter((line) => line.debit).map((line) => line.groupId),
+    );
+    NodeAssert.equal(last.nextOffset, null);
+    NodeAssert.deepEqual(last.totals, large.totals);
+  },
+);
+
 NodeTest.test(
   "quotations expire after the last valid day except declined and converted quotes",
   async () => {
@@ -335,6 +587,7 @@ NodeTest.test("stdio requires configuration and lists only read tools", () => {
       "aara_stock",
       "aara_vouchers",
       "aara_quotations",
+      "aara_day_book",
     ],
   );
   NodeAssert.ok(replies[1].result.tools.every((t) => t.annotations.readOnlyHint));

@@ -1,7 +1,9 @@
 import { DateField } from "./DateField";
-import { useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import { ArrowUpRight, Banknote, ChevronRight, Download, Landmark, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { PagedRegister } from "./PagedRegister";
 import { ControlSelect } from "./ControlSelect";
 import { displayDate, today, type ScreenProps } from "./books";
 import { formatPaise as money } from "./financialStatements";
@@ -17,7 +19,6 @@ import "./accounts.css";
 import "./dayBook.css";
 
 type Report = ReturnType<typeof dayBookReport>;
-const pageSize = 50;
 
 function Balances({ balances }: Pick<Report, "balances">) {
   const adjustments = !!(balances.Cash.adjustments || balances.Bank.adjustments);
@@ -73,9 +74,10 @@ function Balances({ balances }: Pick<Report, "balances">) {
   );
 }
 
-function Running({ value, change }: { value: bigint; change: bigint }) {
+function Running({ label, value, change }: { label: string; value: bigint; change: bigint }) {
   return (
     <span className={change ? "font-medium" : "text-muted-foreground"}>
+      <span className="day-mobile-label">{label}</span>
       {money(value)}
       {change !== 0n && (
         <span className={"block text-xs " + (change > 0n ? "text-gain" : "text-loss")}>
@@ -88,13 +90,14 @@ function Running({ value, change }: { value: bigint; change: bigint }) {
 }
 
 function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
+  const [open, setOpen] = useState(false);
   const { source, party, memo, reference, reason } = row;
   const detail = [party ? memo : row.lines.map((l) => l.account).join(" · "), reference]
     .filter(Boolean)
     .join(" · ");
   const balanced = row.debit === row.credit;
   return (
-    <details className="day-entry">
+    <details className="day-entry" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="day-columns">
         <ChevronRight aria-hidden size={15} className="text-muted-foreground" />
         <span>{displayDate(row.date)}</span>
@@ -111,73 +114,76 @@ function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
           </span>
         </span>
         <span className="font-medium">
+          <span className="day-mobile-label">Amount</span>
           {balanced ? money(row.debit) : <span className="text-destructive">Imbalance</span>}
         </span>
-        <Running value={row.cash} change={row.change.Cash} />
-        <Running value={row.bank} change={row.change.Bank} />
+        <Running label="Cash balance" value={row.cash} change={row.change.Cash} />
+        <Running label="Bank balance" value={row.bank} change={row.change.Bank} />
       </summary>
-      <div className="day-detail">
-        <div className="ac-row mb-2">
-          <div className="min-w-0 flex-1 wrap-anywhere">
-            {party && (
-              <strong className="block">
-                <bdi>{party}</bdi>
-              </strong>
-            )}
-            <bdi>{memo}</bdi>
-            {reference && (
-              <>
-                {" "}
-                · Ref. <bdi>{reference}</bdi>
-              </>
-            )}
-            {reason && (
-              <p dir="auto" className="text-muted-foreground">
-                {reason}
-              </p>
+      {open && (
+        <div className="day-detail">
+          <div className="ac-row mb-2">
+            <div className="min-w-0 flex-1 wrap-anywhere">
+              {party && (
+                <strong className="block">
+                  <bdi>{party}</bdi>
+                </strong>
+              )}
+              <bdi>{memo}</bdi>
+              {reference && (
+                <>
+                  {" "}
+                  · Ref. <bdi>{reference}</bdi>
+                </>
+              )}
+              {reason && (
+                <p dir="auto" className="text-muted-foreground">
+                  {reason}
+                </p>
+              )}
+            </div>
+            {source && (
+              <Button size="compact" variant="outline" onClick={() => go(source)}>
+                {source.page === "notes"
+                  ? "Open note"
+                  : source.page === "vouchers"
+                    ? "Open voucher"
+                    : row.type === "Purchase" || row.type === "Payment"
+                      ? "Open bill"
+                      : "Open invoice"}{" "}
+                <ArrowUpRight />
+              </Button>
             )}
           </div>
-          {source && (
-            <Button size="compact" variant="outline" onClick={() => go(source)}>
-              {source.page === "notes"
-                ? "Open note"
-                : source.page === "vouchers"
-                  ? "Open voucher"
-                  : row.type === "Purchase" || row.type === "Payment"
-                    ? "Open bill"
-                    : "Open invoice"}{" "}
-              <ArrowUpRight />
-            </Button>
-          )}
-        </div>
-        <table className="day-table" aria-label="Ledger postings">
-          <thead>
-            <tr>
-              <th>Ledger</th>
-              <th>Debit</th>
-              <th>Credit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {row.lines.map((line) => (
-              <tr key={line.id}>
-                <td>{line.account}</td>
-                <td>{line.debit ? money(line.debit) : "—"}</td>
-                <td>{line.credit ? money(line.credit) : "—"}</td>
+          <table className="day-table" aria-label="Ledger postings">
+            <thead>
+              <tr>
+                <th>Ledger</th>
+                <th>Debit</th>
+                <th>Credit</th>
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td className={balanced ? "text-gain" : "text-destructive"}>
-                {balanced ? "Balanced" : "Out of balance"}
-              </td>
-              <td>{money(row.debit)}</td>
-              <td>{money(row.credit)}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {row.lines.map((line) => (
+                <tr key={line.id}>
+                  <td>{line.account}</td>
+                  <td>{line.debit ? money(line.debit) : "—"}</td>
+                  <td>{line.credit ? money(line.credit) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td className={balanced ? "text-gain" : "text-destructive"}>
+                  {balanced ? "Balanced" : "Out of balance"}
+                </td>
+                <td>{money(row.debit)}</td>
+                <td>{money(row.credit)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
     </details>
   );
 }
@@ -193,78 +199,76 @@ function download(rows: DayBookEntry[], company: string, from: string, to: strin
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function Entries({ rows, go }: { rows: DayBookEntry[]; go: ScreenProps["go"] }) {
-  const [page, setPage] = useState(0);
-  const current = Math.min(page, Math.ceil(rows.length / pageSize) - 1);
-  const start = current * pageSize;
+const Entries = memo(function Entries({
+  rows,
+  go,
+}: {
+  rows: DayBookEntry[];
+  go: ScreenProps["go"];
+}) {
   return (
     <div className="day-panel">
-      {rows.length > pageSize && (
-        <div className="ac-row px-3 py-2">
-          <small>
-            {start + 1}–{Math.min(start + pageSize, rows.length)} of {rows.length}
-          </small>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="compact"
-              disabled={!current}
-              onClick={() => setPage(current - 1)}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="outline"
-              size="compact"
-              disabled={start + pageSize >= rows.length}
-              onClick={() => setPage(current + 1)}
-            >
-              Next
-            </Button>
+      <PagedRegister label="Day book pages" rows={rows}>
+        {(visible) => (
+          <div
+            role="region"
+            aria-label="Day book entries"
+            tabIndex={0}
+            className="scroll-mt-28 overflow-x-auto"
+          >
+            <div className="day-register">
+              <div className="day-columns day-head">
+                <span />
+                <span>Date</span>
+                <span>Type</span>
+                <span>Particulars</span>
+                <span>Amount</span>
+                <span>Cash balance</span>
+                <span>Bank balance</span>
+              </div>
+              {visible.map((row) => (
+                <Entry key={row.id} row={row} go={go} />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
-      <div role="region" aria-label="Day book entries" tabIndex={0} className="overflow-x-auto">
-        <div className="day-register">
-          <div className="day-columns day-head">
-            <span />
-            <span>Date</span>
-            <span>Type</span>
-            <span>Particulars</span>
-            <span>Amount</span>
-            <span>Cash balance</span>
-            <span>Bank balance</span>
-          </div>
-          {rows.slice(start, start + pageSize).map((row) => (
-            <Entry key={row.id} row={row} go={go} />
-          ))}
-        </div>
-      </div>
+        )}
+      </PagedRegister>
     </div>
   );
-}
+});
 
 export function DayBook(p: ScreenProps) {
+  const go = useStableCallback(p.go);
   const presets = dayBookPeriods(today());
   const [period, setPeriod] = useState(() => presets.Today!);
   const { from, to } = period;
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [account, setAccount] = useState("");
+  const term = query.trim().toLowerCase();
+  const search = useDeferredValue(term);
+  const pending = term !== search;
   const invalid = !!to && from > to;
+  const { postings, invoices, payments, notes, vouchers, parties } = p.books;
   const report = useMemo(
-    () => (invalid ? null : dayBookReport(p.books, period)),
-    [p.books, period, invalid],
+    () =>
+      invalid
+        ? null
+        : dayBookReport({ postings, invoices, payments, notes, vouchers, parties }, { from, to }),
+    [postings, invoices, payments, notes, vouchers, parties, from, to, invalid],
   );
-  const rows = useMemo(
-    () => (report ? filterDayBook(report.rows, query, type, account) : []),
-    [report, query, type, account],
-  );
+  const rows = useMemo(() => {
+    if (!report) return [];
+    return search || type || account
+      ? filterDayBook(report.rows, search, type, account)
+      : report.rows;
+  }, [report, search, type, account]);
   const totals = useMemo(() => entryTotals(rows), [rows]);
-  const accounts = useMemo(
-    () => [...new Set(p.books.postings.map((l) => l.account))].sort(),
-    [p.books.postings],
-  );
+  const accounts = useMemo(() => {
+    const names = new Set<string>();
+    for (const line of postings) names.add(line.account);
+    return [...names].sort();
+  }, [postings]);
   const filtered = !!(query || type || account);
   return (
     <div className="ac day-book">
@@ -272,7 +276,7 @@ export function DayBook(p: ScreenProps) {
         <h1>Day Book</h1>
         <Button
           variant="outline"
-          disabled={!rows.length}
+          disabled={pending || !rows.length}
           onClick={() => download(rows, p.books.company.name, from, to)}
         >
           <Download /> Export CSV
@@ -374,7 +378,7 @@ export function DayBook(p: ScreenProps) {
               </Button>
             )}
           </div>
-          <div className="ac-row">
+          <div className="ac-row" aria-busy={pending}>
             <h2>
               {filtered ? rows.length + " of " : ""}
               {report.rows.length} posted {report.rows.length === 1 ? "entry" : "entries"}
@@ -394,7 +398,7 @@ export function DayBook(p: ScreenProps) {
             )}
           </div>
           {rows.length ? (
-            <Entries key={JSON.stringify([from, to, query, type, account])} rows={rows} go={p.go} />
+            <Entries key={JSON.stringify([from, to, search, type, account])} rows={rows} go={go} />
           ) : (
             <div className="ac-empty">
               {report.rows.length

@@ -1,10 +1,21 @@
-import { useEffect, useState, type ReactNode, type FormEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+  type FormEvent,
+} from "react";
 import { LockKeyhole, Plug } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Brand, Copy, ErrorNote, labelClass, Modal, panel } from "./Common";
+import { ControlSelect } from "./ControlSelect";
+import { idleMinutes, type AccessStatus } from "./idleLock";
 
-type Access = { enabled: boolean; locked: boolean };
+const IdleMinutes = createContext(0);
+const ServiceMode = createContext(false);
+const resume = "raven-stay-unlocked";
 type Connection = { enabled: boolean; active: boolean; command: string; adapter: string };
 type Change = "enable" | "change" | "disable" | "unlock";
 const titles = {
@@ -26,14 +37,24 @@ async function api<T>(path: string, data?: object): Promise<T> {
   if (!res.ok) throw new Error(value.error ?? "Unable to reach Raven.");
   return value;
 }
-function changed() {
+function changed(locked = false) {
   const stream = new BroadcastChannel(channel);
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the current origin.
-  stream.postMessage("check");
+  stream.postMessage(locked ? "locked" : "check");
   stream.close();
-  window.dispatchEvent(new Event(channel));
+  window.dispatchEvent(new CustomEvent(channel, { detail: locked }));
 }
-function Passphrase({ action, done }: { action: Change; done: () => void }) {
+function showExpiryCover(node: HTMLDialogElement | null) {
+  if (!node) return;
+  node.showModal();
+  return () => node.close();
+}
+
+function resumeSession() {
+  window.dispatchEvent(new Event(resume));
+}
+
+function Passphrase({ action, done }: { action: Change; done?: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const next = action === "enable" || action === "change";
@@ -51,7 +72,7 @@ function Passphrase({ action, done }: { action: Change; done: () => void }) {
       await api("/api/access", { action, password, next: value });
       form.reset();
       changed();
-      done();
+      done?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t save access settings.");
     } finally {
@@ -122,38 +143,177 @@ function Passphrase({ action, done }: { action: Change; done: () => void }) {
 export function AccessGate({ children }: { children: ReactNode }) {
   const [locked, lock] = useState<boolean>();
   const [failed, fail] = useState(false);
+  const [checkingExpiry, setCheckingExpiry] = useState(false);
+  const [minutes, setMinutes] = useState(0);
+  const [service, setService] = useState(false);
+  const [seconds, warn] = useState(0);
+  const [canExtend, setCanExtend] = useState(false);
   useEffect(() => {
     const stream = new BroadcastChannel(channel);
     let id = 0;
-    async function check() {
+    let deadline = 0;
+    let sent = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = false;
+    let dismissed = false;
+    let checking = false;
+    function tick() {
+      clearTimeout(timer);
+      if (!deadline) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        // A sleeping tab can miss an extension in another tab. Cover the books immediately,
+        // but don't destroy unsaved edits until the server confirms the session has ended.
+        deadline = 0;
+        active = false;
+        checking = true;
+        setCheckingExpiry(true);
+        warn(0);
+        check();
+        return;
+      }
+      const warning = remaining <= 30_000;
+      warn(warning && !dismissed ? Math.ceil(remaining / 1000) : 0);
+      timer = setTimeout(tick, warning ? Math.min(1000, remaining) : remaining - 30_000);
+    }
+    async function sync(activity: boolean) {
       const current = ++id;
+      const started = Date.now();
       try {
-        const data = await api<Access>("/api/access");
+        const data = await api<AccessStatus>(
+          "/api/access",
+          activity ? { action: "activity" } : undefined,
+        );
         if (id === current) {
+          checking = false;
+          setCheckingExpiry(false);
           lock(data.locked);
           fail(false);
+          setService(data.service === true);
+          setMinutes(data.idleMinutes);
+          setCanExtend(data.canExtend);
+          active = data.idleMinutes > 0 && data.canExtend;
+          deadline = data.remainingMs ? started + data.remainingMs : 0;
+          if (!deadline || data.remainingMs > 30_000 || active) dismissed = false;
+          if (!deadline) warn(0);
+          tick();
+          if (activity) {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the current origin.
+            stream.postMessage("activity");
+          }
         }
       } catch {
-        if (id === current) fail(true);
+        if (id !== current) return;
+        if (activity) check();
+        else fail(true);
       }
     }
-    void check();
-    const timer = setInterval(check, 60000);
-    stream.onmessage = check;
-    window.addEventListener("focus", check);
-    window.addEventListener(channel, check);
+    function check() {
+      void sync(false);
+    }
+    function refresh(event: Event) {
+      if (event instanceof CustomEvent && event.detail === true) {
+        active = false;
+        deadline = 0;
+        checking = false;
+        clearTimeout(timer);
+        setCheckingExpiry(false);
+        lock(true);
+        warn(0);
+      }
+      check();
+    }
+    function wake() {
+      if (deadline && Date.now() >= deadline) tick();
+      else check();
+    }
+    function extend() {
+      if (checking) {
+        fail(false);
+        check();
+        return;
+      }
+      if (!active) {
+        dismissed = true;
+        warn(0);
+        return;
+      }
+      sent = Date.now();
+      void sync(true);
+    }
+    function interact(event: Event) {
+      if (!deadline || !event.isTrusted) return;
+      const now = Date.now();
+      if (now >= deadline) {
+        tick();
+        return;
+      }
+      if (active && deadline - now > 30_000 && now - sent >= 5_000) extend();
+    }
+    check();
+    const poll = setInterval(check, 60000);
+    stream.onmessage = ({ data }) => {
+      if (data === "activity") check();
+      else window.dispatchEvent(new CustomEvent(channel, { detail: data === "locked" }));
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "input", "wheel"];
+    for (const event of events)
+      window.addEventListener(event, interact, { capture: true, passive: true });
+    window.addEventListener("focus", wake);
+    window.addEventListener("pageshow", wake);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener(resume, extend);
+    window.addEventListener(channel, refresh);
     return () => {
       id++;
       stream.close();
-      clearInterval(timer);
-      window.removeEventListener("focus", check);
-      window.removeEventListener(channel, check);
+      clearTimeout(timer);
+      clearInterval(poll);
+      for (const event of events) window.removeEventListener(event, interact, true);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("pageshow", wake);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener(resume, extend);
+      window.removeEventListener(channel, refresh);
     };
   }, []);
   useEffect(() => {
     if (locked) document.title = "Locked · Raven";
   }, [locked]);
-  if (locked === false) return children;
+  if (locked === false)
+    return (
+      <IdleMinutes value={minutes}>
+        <ServiceMode value={service}>{children}</ServiceMode>
+        {checkingExpiry && (
+          <dialog
+            aria-label="Raven access check"
+            className="max-w-[320px] gap-4 rounded-xl border border-border bg-background p-5 text-foreground backdrop:bg-background open:grid"
+            onCancel={(event) => event.preventDefault()}
+            ref={showExpiryCover}
+          >
+            <p role="status">{failed ? "Unable to reach Raven." : "Checking access…"}</p>
+            {failed && <Button onClick={resumeSession}>Retry</Button>}
+          </dialog>
+        )}
+        {seconds > 0 && (
+          <Modal
+            title="Raven will lock soon"
+            role="alertdialog"
+            descriptionId="idle-warning"
+            close={resumeSession}
+          >
+            <p id="idle-warning" className="mb-4 text-sm">
+              {canExtend ? "You’ve been inactive." : "Your 12-hour session is ending."} Raven locks
+              in <span className="tabular-nums">{seconds}</span>{" "}
+              {seconds === 1 ? "second" : "seconds"}. Unsaved edits may be lost.
+            </p>
+            <Button onClick={resumeSession}>
+              {canExtend ? "Stay unlocked" : "Return to work"}
+            </Button>
+          </Modal>
+        )}
+      </IdleMinutes>
+    );
   return (
     <main className="grid min-h-dvh place-items-center">
       <section className={panel + " grid w-[385px] gap-6 p-7"}>
@@ -164,7 +324,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
             <Button onClick={() => location.reload()}>Retry</Button>
           </>
         ) : locked ? (
-          <Passphrase action="unlock" done={() => lock(false)} />
+          <Passphrase action="unlock" />
         ) : (
           <p>Opening Raven…</p>
         )}
@@ -174,11 +334,25 @@ export function AccessGate({ children }: { children: ReactNode }) {
 }
 
 export function AccessPanel({ id, connections }: { id: string; connections: boolean }) {
+  const minutes = useContext(IdleMinutes);
+  const service = useContext(ServiceMode);
   const [info, setInfo] = useState<Connection>();
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const [dialog, open] = useState<Change | "rotate" | "revoke" | "config">();
   const [pending, setPending] = useState(false);
+  async function setIdle(next: number) {
+    setPending(true);
+    setError("");
+    try {
+      await api("/api/access", { action: "idle", next });
+      changed();
+    } catch {
+      setError("Couldn’t save the inactivity timeout. Check Raven and try again.");
+    } finally {
+      setPending(false);
+    }
+  }
   const url = "/api/connections?companyId=" + encodeURIComponent(id);
   useEffect(() => {
     let live = true;
@@ -214,7 +388,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
     try {
       if (action === "lock") {
         await api("/api/access", { action });
-        changed();
+        changed(true);
         return;
       }
       const result = await api<{ key: string }>(url, { action });
@@ -259,9 +433,37 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
             <>
               <p className="text-[13px] leading-5 text-muted-foreground">
                 {info.enabled
-                  ? "Raven locks on server restart or after 12 hours. Locking closes all open Raven sessions. Save your edits first."
+                  ? "Raven locks on restart or after 12 hours. Lock now closes all sessions. Save your edits first."
                   : "Anyone with access to this PC can open these books. Set one passphrase for all companies."}
               </p>
+              {service && (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  Service mode requires a passphrase. You can change it here.
+                </p>
+              )}
+              {info.enabled && (
+                <div className="grid gap-1.5">
+                  <label className={labelClass}>
+                    Lock after inactivity
+                    <ControlSelect
+                      aria-label="Lock after inactivity"
+                      disabled={pending}
+                      value={minutes}
+                      onChange={(e) => void setIdle(Number(e.target.value))}
+                    >
+                      {idleMinutes.map((m) => (
+                        <option key={m} value={m}>
+                          {m ? m + " minutes" : "Off"}
+                        </option>
+                      ))}
+                    </ControlSelect>
+                  </label>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Applies to all companies. Activity in one tab keeps this browser session open.
+                    Raven warns you 30 seconds before locking.
+                  </p>
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 {info.enabled && (
                   <Button size="sm" disabled={pending} onClick={() => void update("lock")}>
@@ -275,7 +477,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
                 >
                   {info.enabled ? "Change passphrase" : "Set passphrase"}
                 </Button>
-                {info.enabled && (
+                {info.enabled && !service && (
                   <Button variant="ghost-muted" size="sm" onClick={() => open("disable")}>
                     Remove
                   </Button>

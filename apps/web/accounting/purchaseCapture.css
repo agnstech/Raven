@@ -1,0 +1,50 @@
+.capture-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.capture-review form {
+  min-width: 0;
+  container: capture / inline-size;
+}
+.capture-fields {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+}
+.capture-fields > label {
+  display: grid;
+  align-content: space-between;
+}
+.capture-line {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr auto;
+  gap: 8px;
+  margin-block: 12px;
+  align-items: end;
+}
+.capture-line label:first-child {
+  grid-column: 1/-1;
+}
+@container capture (min-width: 540px) {
+  .capture-line {
+    grid-template-columns: 2.5fr 0.8fr 1.3fr 1fr auto;
+  }
+  .capture-line label:first-child {
+    grid-column: auto;
+  }
+}
+@container billing (min-width: 780px) {
+  .capture-review {
+    grid-template-columns: 36% minmax(0, 1fr);
+  }
+  .capture-review aside {
+    position: sticky;
+    top: 14px;
+  }
+  .capture-review .bl-reference img {
+    height: auto;
+    max-height: 66dvh;
+  }
+}

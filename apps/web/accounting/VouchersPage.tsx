@@ -1,6 +1,15 @@
 import { DateField } from "./DateField";
-import { useState, type FormEvent } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { ArrowLeft, BookOpen, Plus, Search, Trash2, Undo2 } from "lucide-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { displayDate, money as formatMoney, today, type ScreenProps } from "./books";
 import {
   activeOpening,
@@ -13,6 +22,7 @@ import {
   type VoucherKind,
   type VoucherLine,
 } from "./vouchers";
+import { PagedRegister } from "./PagedRegister";
 import { ControlSelect } from "./ControlSelect";
 import { useConfirmation } from "./Common";
 import { createDraftStore } from "./draftStore";
@@ -192,7 +202,10 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
   }
   const lock = p.books.company.lockedThrough;
   const locked = !!(date && lock && date <= lock);
-  const duplicate = kind === "opening" && activeOpening(p.books.vouchers, opening);
+  const duplicate = useMemo(
+    () => kind === "opening" && activeOpening(p.books.vouchers, opening),
+    [kind, p.books.vouchers, opening],
+  );
   const pair = kind === "journal" ? null : accounts(kind, cash, opening);
   const lines: VoucherLine[] = pair
     ? [
@@ -481,6 +494,64 @@ function Detail({ p, voucher: v }: { p: ScreenProps; voucher: Voucher }) {
   );
 }
 
+const VoucherResults = memo(function VoucherResults({
+  rows,
+  open,
+}: {
+  rows: Voucher[];
+  open: (id: string, trigger: HTMLButtonElement) => void;
+}) {
+  return (
+    <PagedRegister label="Voucher register pages" rows={rows}>
+      {(visible) => (
+        <div className="ac-grid vo-table" role="region" aria-label="Voucher entries" tabIndex={0}>
+          <table aria-label="Voucher register">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Memo / Reference</th>
+                <th>Accounts</th>
+                <th>Status</th>
+                <th className="ac-num">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((v) => (
+                <tr key={v.id}>
+                  <td>{displayDate(v.date)}</td>
+                  <td>{kinds[v.kind]}</td>
+                  <td className="ac-memo">
+                    <button
+                      className="ac-link"
+                      dir="auto"
+                      onClick={(event) => open(v.id, event.currentTarget)}
+                    >
+                      {v.memo}
+                    </button>
+                    {v.reference && <small dir="auto">{v.reference}</small>}
+                  </td>
+                  <td>{v.lines.map((line) => line.account).join(" · ")}</td>
+                  <td>
+                    <Status voucher={v} />
+                  </td>
+                  <td className="ac-num">{money(total(v.lines, "debit"))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </PagedRegister>
+  );
+});
+
+function voucherSearchText(v: Voucher) {
+  return [v.memo, v.reference, kinds[v.kind], v.date, v.id, ...v.lines.map((line) => line.account)]
+    .join(" ")
+    .toLowerCase();
+}
+
 function Register({ p }: { p: ScreenProps }) {
   const { request, dialog } = useConfirmation();
   const companyId = p.books.company.id;
@@ -490,48 +561,69 @@ function Register({ p }: { p: ScreenProps }) {
     drafts.has(companyId) ||
       (!id && (!vouchers.length || (p.route.page === "vouchers" && !!p.route.create))),
   );
+  const [lastCreate, setLastCreate] = useState(p.route);
+  if (p.route.page === "vouchers" && p.route.create && p.route !== lastCreate) {
+    setLastCreate(p.route);
+    toggle(true);
+  }
   const [query, search] = useState("");
   const [kind, filter] = useState("");
   const [status, show] = useState("All");
   const [from, start] = useState("");
   const [to, end] = useState("");
-  const selected = id ? vouchers.find((v) => v.id === id) : undefined;
-  const invalid = from && to && from > to;
-  const term = query.trim().toLowerCase();
-  const rows =
-    id || invalid
-      ? []
-      : vouchers
-          .filter(
-            (v) =>
-              (!kind || kind === v.kind) &&
-              (status === "All" || status === (v.reversed ? "Reversed" : "Posted")) &&
-              (!from || from <= v.date) &&
-              (!to || to >= v.date) &&
-              (!term ||
-                [
-                  v.memo,
-                  v.reference,
-                  kinds[v.kind],
-                  v.date,
-                  v.id,
-                  ...v.lines.map((line) => line.account),
-                ]
-                  .join(" ")
-                  .toLowerCase()
-                  .includes(term)),
-          )
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .reverse();
+  const origin = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const open = useStableCallback((voucherId: string, trigger: HTMLButtonElement) => {
+    origin.current = trigger;
+    p.go({ page: "vouchers", id: voucherId });
+  });
+  // Restore the row after the shell resets scroll on navigation. Reversals can filter it out.
+  useEffect(() => {
+    if (id) {
+      back.current?.focus({ preventScroll: true });
+    } else if (origin.current) {
+      const target = origin.current.isConnected ? origin.current : searchField.current;
+      origin.current = null;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [id]);
+  const selected = useMemo(
+    () => (id ? vouchers.find((v) => v.id === id) : undefined),
+    [vouchers, id],
+  );
+  const invalid = !!from && !!to && from > to;
+  const normalized = query.trim().toLowerCase();
+  const term = useDeferredValue(normalized);
+  // Reversing the stable date order puts the latest posting first within each day.
+  const ordered = useMemo(
+    () => vouchers.toSorted((a, b) => a.date.localeCompare(b.date)).reverse(),
+    [vouchers],
+  );
+  const searching = !!term;
+  const searchText = useMemo(
+    () => (searching ? ordered.map(voucherSearchText) : null),
+    [ordered, searching],
+  );
+  const rows = useMemo(() => {
+    if (invalid) return [];
+    if (!kind && status === "All" && !from && !to && !term) return ordered;
+    return ordered.filter(
+      (v, index) =>
+        (!kind || kind === v.kind) &&
+        (status === "All" || status === (v.reversed ? "Reversed" : "Posted")) &&
+        (!from || from <= v.date) &&
+        (!to || to >= v.date) &&
+        (!searchText || searchText[index]!.includes(term)),
+    );
+  }, [ordered, invalid, kind, status, from, to, term, searchText]);
   function reset() {
     search("");
     filter("");
     show("All");
     start("");
     end("");
-  }
-  function view(v: Voucher) {
-    p.go({ page: "vouchers", id: v.id });
   }
   function toggleEntry() {
     if (!adding || !drafts.has(companyId)) return toggle(!adding);
@@ -551,7 +643,7 @@ function Register({ p }: { p: ScreenProps }) {
       {dialog}
       {id && (
         <>
-          <button className="ac-link" onClick={() => p.go({ page: "vouchers" })}>
+          <button ref={back} className="ac-link" onClick={() => p.go({ page: "vouchers" })}>
             <ArrowLeft size={15} />
             Voucher register
           </button>
@@ -566,7 +658,7 @@ function Register({ p }: { p: ScreenProps }) {
           )}
         </>
       )}
-      <div hidden={!!id} className="vo-register">
+      <div hidden={!!id} className="vo-register" aria-busy={normalized !== term}>
         <header className="ac-row">
           <h1>Vouchers</h1>
           <button
@@ -591,7 +683,7 @@ function Register({ p }: { p: ScreenProps }) {
             posted={(voucher) => {
               toggle(false);
               reset();
-              view(voucher);
+              p.go({ page: "vouchers", id: voucher.id });
             }}
           />
         )}
@@ -622,6 +714,7 @@ function Register({ p }: { p: ScreenProps }) {
               <label className="ac-search">
                 <Search size={16} />
                 <input
+                  ref={searchField}
                   type="search"
                   aria-label="Search vouchers"
                   placeholder="Memo, reference or account"
@@ -658,39 +751,11 @@ function Register({ p }: { p: ScreenProps }) {
             </div>
             {!invalid &&
               (rows.length ? (
-                <div className="ac-grid vo-table" tabIndex={0}>
-                  <table aria-label="Voucher register">
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Type</th>
-                        <th>Memo / Reference</th>
-                        <th>Accounts</th>
-                        <th>Status</th>
-                        <th className="ac-num">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((v) => (
-                        <tr key={v.id}>
-                          <td>{displayDate(v.date)}</td>
-                          <td>{kinds[v.kind]}</td>
-                          <td className="ac-memo">
-                            <button className="ac-link" dir="auto" onClick={() => view(v)}>
-                              {v.memo}
-                            </button>
-                            {v.reference && <small dir="auto">{v.reference}</small>}
-                          </td>
-                          <td>{v.lines.map((line) => line.account).join(" · ")}</td>
-                          <td>
-                            <Status voucher={v} />
-                          </td>
-                          <td className="ac-num">{money(total(v.lines, "debit"))}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <VoucherResults
+                  key={JSON.stringify([kind, status, from, to, term])}
+                  rows={rows}
+                  open={open}
+                />
               ) : (
                 <div className="ac-empty">
                   <BookOpen />

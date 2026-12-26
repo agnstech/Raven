@@ -52,6 +52,13 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Purchase bills → New bill. Enter supplier, dates, items and GST. Add Supplier bill number to check duplicates within the FY. Review & issue → Issue purchase bill.",
   },
   {
+    title: "Capture a purchase bill from an image",
+    keywords: "AI OCR scan photo PNG JPEG bill capture supplier draft",
+    page: "capture",
+    steps:
+      "Purchase bills → Capture bill from image. Choose a PNG or JPEG. Enter manually to keep the image on this device, or use Review & choose model and approve sharing the image. Check the supplier, bill number, dates, tax and amounts against the image before saving a purchase draft. Issuing is a separate step.",
+  },
+  {
     title: "Correct an invoice or bill",
     keywords: "sales purchase edit mistake cancel delete void locked draft date",
     page: "sales",
@@ -141,21 +148,21 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "general ledger bahi khata journal trial balance debit credit account CSV",
     page: "ledger",
     steps:
-      "General ledger → Journal, Account ledger or Trial balance. Check the date range before Export CSV.",
+      "General ledger → Journal, Account ledger or Trial balance. Select a financial year or enter custom dates before exporting. The trial balance shows opening balances, movement and closing balances.",
   },
   {
     title: "Read financial reports",
     keywords: "P&L profit loss balance sheet GST income statements",
     page: "reports",
     steps:
-      "Financial reports → Profit & loss, Balance sheet or GST summary. Purchases are expensed in full. Stock valuation is a separate estimate.",
+      "Financial reports → Profit & loss, Balance sheet or GST summary. Choose a financial year or enter custom dates. Profit & loss covers the period. Balance sheet is cumulative through the selected end date. Purchases are expensed in full. Stock valuation is a separate estimate.",
   },
   {
     title: "Review monthly GST",
     keywords: "GST review GSTR-1 GSTR-3B HSN SAC GSTIN e-invoice IRP IRN CGST SGST IGST",
     page: "gst",
     steps:
-      "GST review → Posting month. Compare sales and purchases net of returns to the ledger. Check flagged rows and export CSV. Raven cannot file returns or generate IRNs.",
+      "GST review → Posting month. Compare sales and purchases net of returns to the ledger. Review the GSTR-1 or GSTR-3B workpaper and export its CSV for review. Raven cannot determine eligible ITC, file returns or generate IRNs.",
   },
   {
     title: "Match GSTR-2B",
@@ -232,7 +239,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "connections",
     steps:
-      "Settings → MCP connections → Show MCP configuration or, with a passphrase, Create MCP key. Add the configuration privately to a trusted stdio client. Access is read-only for this company and stays active when Raven locks.",
+      "Settings → MCP connections → Show MCP configuration or, with a passphrase, Create MCP key. Add the configuration privately to a trusted stdio client. Access is read-only, includes the Day book and stays active for this company when Raven locks.",
   },
   {
     title: "Protect and back up all companies",
@@ -240,7 +247,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "protection",
     steps:
-      "Settings → Access & backups → Set passphrase. Recheck tests the daily snapshot. Download encrypted backup covers all companies and excludes browser chats. Keep its passphrase safe. Verify backup checks a .raven file up to 64 MiB locally without restoring. Live books and daily snapshots remain unencrypted.",
+      "Settings → Access & backups → Set passphrase. Use Lock after inactivity to choose when the browser session locks. Recheck tests the daily snapshot. Download encrypted backup covers all companies and excludes browser chats. Verify backup checks a .raven file up to 64 MiB locally. Live books and daily snapshots remain unencrypted.",
   },
   {
     title: "Change the workspace",

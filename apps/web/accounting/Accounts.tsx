@@ -1,5 +1,5 @@
 import { DateField } from "./DateField";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowDownLeft,
@@ -11,32 +11,42 @@ import {
   Pencil,
 } from "lucide-react";
 import { InlineButton } from "~/components/ui/button";
-import { displayDate, type ScreenProps, type Invoice, type Party, type Posting } from "./books";
+import {
+  displayDate,
+  today,
+  type ScreenProps,
+  type Invoice,
+  type Party,
+  type Posting,
+} from "./books";
 import { status } from "./Common";
 import {
+  financialStatement,
+  financialYears,
   formatPaise as money,
   ledgerEntries,
   outstanding as due,
-  statementRows,
   trialBalance,
+  trialTotals,
   type Report,
 } from "./financialStatements";
 import type { VoucherKind } from "./vouchers";
 import { ControlSelect } from "./ControlSelect";
+import { PagedRegister } from "./PagedRegister";
 import { PartyStatement, PaymentReceipt } from "./PartyDocuments";
 import "./accounts.css";
 
 type Cell = string | number | bigint;
-function Export({ name, rows }: { name: string; rows: Cell[][] }) {
+function Export({ name, rows }: { name: string; rows: Cell[][] | (() => Cell[][]) }) {
   function download() {
-    const data = rows
+    const data = (typeof rows === "function" ? rows() : rows)
       .map((row) =>
         row
           .map((value) => {
             const s =
               typeof value !== "string"
                 ? money(value, "csv")
-                : /^[\s\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value)
+                : /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value)
                   ? "'" + value
                   : value;
             return '"' + s.replaceAll('"', '""') + '"';
@@ -52,7 +62,11 @@ function Export({ name, rows }: { name: string; rows: Cell[][] }) {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
   return (
-    <button className="ac-btn" onClick={download} disabled={rows.length < 2}>
+    <button
+      className="ac-btn"
+      onClick={download}
+      disabled={typeof rows !== "function" && rows.length < 2}
+    >
       <Download size={15} />
       Export CSV
     </button>
@@ -143,19 +157,34 @@ function Grid({
     </div>
   );
 }
-function usePeriod(month?: string, closingOnly = false) {
-  const [from, start] = useState(month ? month + "-01" : ""),
-    [to, end] = useState(() => {
-      if (!month) return "";
-      const date = new Date(month + "-01T00:00:00Z");
-      date.setUTCMonth(date.getUTCMonth() + 1, 0);
-      return date.toISOString().slice(0, 10);
-    });
-  const reset = () => {
-    start("");
-    end("");
-  };
-  const invalid = !closingOnly && !!(from && to && from > to);
+function usePeriod(month?: string, postings?: Posting[], asOf = false) {
+  const now = today();
+  const years = useMemo(() => postings && financialYears(postings, now), [postings, now]);
+  const [preset, choose] = useState(month ? "custom" : "all");
+  const [fromValid, setFromValid] = useState(true);
+  const [toValid, setToValid] = useState(true);
+  const [resetKey, setResetKey] = useState(0);
+  const [custom, setCustom] = useState(() => {
+    if (!month) return { from: "", to: "" };
+    const date = new Date(month + "-01T00:00:00Z");
+    date.setUTCMonth(date.getUTCMonth() + 1, 0);
+    return { from: month + "-01", to: date.toISOString().slice(0, 10) };
+  });
+  const { from, to } =
+    preset === "all"
+      ? { from: "", to: "" }
+      : (years?.find((year) => year.from === preset) ?? custom);
+  function edit(from: string, to: string) {
+    setCustom({ from, to });
+    choose("custom");
+  }
+  function selectPreset(next: string) {
+    choose(next);
+    setResetKey((key) => key + 1);
+  }
+  const reset = () => selectPreset("all");
+  const reversed = !!(from && to && from > to);
+  const invalid = !fromValid || !toValid || reversed;
   return {
     from,
     to,
@@ -164,27 +193,49 @@ function usePeriod(month?: string, closingOnly = false) {
     includes: ({ date }: { date: string }) => (!from || date >= from) && (!to || date <= to),
     controls: (
       <div className="ac-tools">
-        {!closingOnly && (
-          <label>
-            From{" "}
-            <DateField type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
-          </label>
+        {years && (
+          <ControlSelect
+            aria-label="Financial year"
+            value={preset}
+            onChange={(e) => selectPreset(e.target.value)}
+          >
+            <option value="all">All dates</option>
+            {years.map((year) => (
+              <option key={year.from} value={year.from}>
+                {year.label}
+              </option>
+            ))}
+            <option value="custom">Custom dates</option>
+          </ControlSelect>
         )}
         <label>
-          {closingOnly ? "As of" : "To"}{" "}
+          From{" "}
           <DateField
+            key={resetKey}
             type="date"
-            min={closingOnly ? "" : from}
-            value={to}
-            onChange={(e) => end(e.target.value)}
+            value={from}
+            max={to}
+            onValidityChange={setFromValid}
+            onChange={(e) => edit(e.target.value, to)}
           />
         </label>
-        {((!closingOnly && from) || to) && (
+        <label>
+          {asOf ? "As of" : "To"}{" "}
+          <DateField
+            key={resetKey}
+            onValidityChange={setToValid}
+            type="date"
+            min={from}
+            value={to}
+            onChange={(e) => edit(from, e.target.value)}
+          />
+        </label>
+        {(invalid || (!years && (from || to))) && (
           <button className="ac-link" onClick={reset}>
             All dates
           </button>
         )}
-        {invalid && <span role="alert">End date must be on or after start date.</span>}
+        {reversed && <span role="alert">End date must be on or after start date.</span>}
       </div>
     ),
   };
@@ -378,7 +429,7 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
         <Tabs options={["Invoices", "Statement"]} value={tab} onChange={change} />
         <div className="ac-tools">
           {period.controls}
-          {tab === "Statement" && (
+          {tab === "Statement" && !period.invalid && (
             <PartyStatement books={p.books} party={party} from={period.from} to={period.to} />
           )}
         </div>
@@ -477,6 +528,53 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
 function signed(value: bigint) {
   return money(value < 0n ? -value : value) + (value > 0n ? " Dr" : value < 0n ? " Cr" : "");
 }
+function BalanceSummary({
+  title,
+  opening,
+  movement,
+  closing,
+}: {
+  title: string;
+  opening: ReactNode;
+  movement: ReactNode;
+  closing: ReactNode;
+}) {
+  return (
+    <section className="ac-summary">
+      <h2>{title}</h2>
+      <dl>
+        <div>
+          <dt>Opening</dt>
+          <dd>{opening}</dd>
+        </div>
+        <div>
+          <dt>Movement</dt>
+          <dd>{movement}</dd>
+        </div>
+        <div>
+          <dt>Closing</dt>
+          <dd>{closing}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+function TrialSummary({ balances }: { balances: ReturnType<typeof trialBalance> }) {
+  const { opening, movement, closing } = trialTotals(balances);
+  const sides = ({ debit, credit }: typeof opening) => (
+    <>
+      <span>{money(debit)} Dr</span> <span>{money(credit)} Cr</span>
+    </>
+  );
+  return (
+    <BalanceSummary
+      title="Trial balance · all accounts"
+      opening={sides(opening)}
+      movement={sides(movement)}
+      closing={sides(closing)}
+    />
+  );
+}
 const voucherNames: Record<VoucherKind, string> = {
   expense: "Expense",
   transfer: "Transfer",
@@ -499,8 +597,9 @@ function Entries({
   select?: (account: string) => void;
 }) {
   const l = links(p);
-  const vouchers = new Map(p.books.vouchers.map((v) => [v.id, v]));
-  const notes = new Map(p.books.notes.map((n) => [n.id, n]));
+  const { vouchers: voucherList, notes: noteList, postings } = p.books;
+  const vouchers = useMemo(() => new Map(voucherList.map((v) => [v.id, v])), [voucherList]);
+  const notes = useMemo(() => new Map(noteList.map((n) => [n.id, n])), [noteList]);
   function voucherLabel(id: string) {
     const voucher = vouchers.get(id);
     if (!voucher) return "Voucher " + id.slice(0, 8);
@@ -537,12 +636,21 @@ function Entries({
     );
   }
   const running = !!(account || party);
-  const lines = p.books.postings.filter((x) =>
-    party
-      ? x.partyId === party.id && (x.account === "Receivables" || x.account === "Payables")
-      : !account || x.account === account,
-  );
-  const { opening, closing, debit, credit, rows } = ledgerEntries(lines, period);
+  const { from, to } = period;
+  const { opening, closing, debit, credit, rows, hasPrior } = useMemo(() => {
+    const lines = party
+      ? postings.filter(
+          (x) =>
+            x.partyId === party.id && (x.account === "Receivables" || x.account === "Payables"),
+        )
+      : account
+        ? postings.filter((x) => x.account === account)
+        : postings;
+    return {
+      ...ledgerEntries(lines, { from, to }, running),
+      hasPrior: running && !!from && lines.some((x) => x.date < from),
+    };
+  }, [postings, party, account, from, to, running]);
   const headers = [
     "Date",
     party ? "Invoice" : "Source",
@@ -568,13 +676,21 @@ function Entries({
     value,
     ...(party ? [] : ["", ""]),
   ];
-  if (!rows.length && !(running && lines.some((x) => x.date < period.from)))
+  if (!rows.length && !(running && hasPrior))
     return <NoEntries p={p} party={party} period={period} />;
   return (
     <>
+      {account && (
+        <BalanceSummary
+          title={account}
+          opening={signed(opening)}
+          movement={signed(debit - credit)}
+          closing={signed(closing)}
+        />
+      )}
       <div className="ac-row">
         <div>
-          <h2>{party ? "Statement" : account || "Journal entries"}</h2>
+          <h2>{party ? "Statement" : account ? "Account entries" : "Journal entries"}</h2>
           {running && (
             <small>
               {party ? "Dr means they owe you. Cr means you owe them. " : ""}CSV shows credits as
@@ -584,7 +700,7 @@ function Entries({
         </div>
         <Export
           name={party ? "statement" : account || "journal"}
-          rows={[
+          rows={() => [
             [
               running ? "Contact or account" : "Event",
               ...headers,
@@ -600,50 +716,64 @@ function Entries({
               x.memo,
               x.debit,
               x.credit,
-              ...(running ? [x.balance] : []),
+              ...(x.balance === undefined ? [] : [x.balance]),
               ...(party ? [] : [x.voucherId ?? "", voucherStatus(x)]),
             ]),
             ...(running ? [csvEdge("Closing balance", closing)] : []),
           ]}
         />
       </div>
-      <Grid headers={headers} numeric={["Debit", "Credit", "Balance"]}>
-        {running && edge("Opening balance", opening)}
-        {rows.map((x, index) => (
-          <tr
-            key={x.id}
-            className={!running && index && rows[index - 1]?.groupId === x.groupId ? "ac-sub" : ""}
-          >
-            <td>{displayDate(x.date)}</td>
-            <td>{source(x)}</td>
-            {!party && <td>{x.partyId ? l.contact(x.partyId) : "—"}</td>}
-            {!account && (
-              <td>
-                {select ? (
-                  <button className="ac-link" onClick={() => select(x.account)}>
-                    {x.account}
-                  </button>
+      {!rows.length ? (
+        <Grid headers={headers} numeric={["Debit", "Credit", "Balance"]}>
+          {edge("Opening balance", opening)}
+          {edge("Closing balance", closing)}
+        </Grid>
+      ) : (
+        <PagedRegister key={[account, from, to].join("/")} label="Ledger pages" rows={rows}>
+          {(visible) => (
+            <Grid headers={headers} numeric={["Debit", "Credit", "Balance"]}>
+              {running && visible[0] === rows[0] && edge("Opening balance", opening)}
+              {visible.map((x, index) => (
+                <tr
+                  key={x.id}
+                  className={
+                    !running && index && visible[index - 1]?.groupId === x.groupId ? "ac-sub" : ""
+                  }
+                >
+                  <td>{displayDate(x.date)}</td>
+                  <td>{source(x)}</td>
+                  {!party && <td>{x.partyId ? l.contact(x.partyId) : "—"}</td>}
+                  {!account && (
+                    <td>
+                      {select ? (
+                        <button className="ac-link" onClick={() => select(x.account)}>
+                          {x.account}
+                        </button>
+                      ) : (
+                        x.account
+                      )}
+                    </td>
+                  )}
+                  <td className="ac-memo">{x.memo}</td>
+                  <td className="ac-num">{x.debit ? money(x.debit) : "—"}</td>
+                  <td className="ac-num">{x.credit ? money(x.credit) : "—"}</td>
+                  {x.balance !== undefined && <td className="ac-num">{signed(x.balance)}</td>}
+                </tr>
+              ))}
+              {visible.at(-1) === rows.at(-1) &&
+                (running ? (
+                  edge("Closing balance", closing)
                 ) : (
-                  x.account
-                )}
-              </td>
-            )}
-            <td className="ac-memo">{x.memo}</td>
-            <td className="ac-num">{x.debit ? money(x.debit) : "—"}</td>
-            <td className="ac-num">{x.credit ? money(x.credit) : "—"}</td>
-            {running && <td className="ac-num">{signed(x.balance)}</td>}
-          </tr>
-        ))}
-        {running ? (
-          edge("Closing balance", closing)
-        ) : (
-          <tr className="ac-total">
-            <td colSpan={headers.length - 2}>Period totals</td>
-            <td className="ac-num">{money(debit)}</td>
-            <td className="ac-num">{money(credit)}</td>
-          </tr>
-        )}
-      </Grid>
+                  <tr className="ac-total">
+                    <td colSpan={headers.length - 2}>Period totals</td>
+                    <td className="ac-num">{money(debit)}</td>
+                    <td className="ac-num">{money(credit)}</td>
+                  </tr>
+                ))}
+            </Grid>
+          )}
+        </PagedRegister>
+      )}
     </>
   );
 }
@@ -686,22 +816,31 @@ function Trial({
   p,
   period,
   select,
+  sums,
 }: {
   p: ScreenProps;
   period: Period;
   select: (account: string) => void;
+  sums: ReturnType<typeof trialBalance>;
 }) {
-  const sums = trialBalance(p.books.postings, period);
   const rows = Array.from(sums, ([account, s]) => {
     const close = s.closing;
     return {
       account,
-      values: [s.opening, s.debit, s.credit, close > 0n ? close : 0n, close < 0n ? -close : 0n],
+      values: [
+        s.opening > 0n ? s.opening : 0n,
+        s.opening < 0n ? -s.opening : 0n,
+        s.debit,
+        s.credit,
+        close > 0n ? close : 0n,
+        close < 0n ? -close : 0n,
+      ],
     };
   }).sort((a, b) => a.account.localeCompare(b.account));
   const headers = [
     "Account",
-    "Opening",
+    "Opening Dr",
+    "Opening Cr",
     "Period debit",
     "Period credit",
     "Closing Dr",
@@ -715,7 +854,8 @@ function Trial({
     <>
       <div className="ac-row">
         <small>
-          Choose an account to inspect its entries. Opening credits export as negative amounts.
+          Choose an account to inspect its entries. Opening balances include all earlier postings,
+          including income and expenses.
         </small>
         <Export
           name="trial-balance"
@@ -736,7 +876,7 @@ function Trial({
             </td>
             {r.values.map((v, i) => (
               <td className="ac-num" key={headers[i + 1]}>
-                {i ? money(v) : signed(v)}
+                {money(v)}
               </td>
             ))}
           </tr>
@@ -748,17 +888,19 @@ function Trial({
 function Reports({ books }: ScreenProps) {
   const [tab, change] = useState<Report>("Profit & loss");
   const balance = tab === "Balance sheet";
-  const period = usePeriod(undefined, balance);
+  const period = usePeriod(undefined, books.postings, balance);
   const gst = tab === "GST summary";
-  const rows = statementRows(books.postings, period, tab);
+  const { from, to } = period;
+  const { rows, summary } = useMemo(
+    () => financialStatement(books.postings, { from, to }, tab),
+    [books.postings, from, to, tab],
+  );
   const note = balance
-    ? "Includes opening balances and all entries through the selected date. Stock is tracked by quantity only."
+    ? "The start date sets the opening balance. The balance sheet includes all entries through the end date. Stock is tracked by quantity only."
     : gst
       ? "Recorded tax includes credit and debit notes on their posting dates. Credit eligibility, tax payable and return filing require separate review."
       : "Sales and purchases include note adjustments on their posting dates. Purchases are expensed in full. Stock quantities do not affect profit.";
-  const range = balance
-    ? "Through " + (period.to || "latest entry")
-    : (period.from || "First entry") + " to " + (period.to || "latest entry");
+  const range = (period.from || "First entry") + " to " + (period.to || "latest entry");
   return (
     <>
       <Heading title="Financial reports">{period.controls}</Heading>
@@ -768,24 +910,34 @@ function Reports({ books }: ScreenProps) {
           value={tab}
           onChange={change}
         />
-        {!period.invalid && rows.length > 0 && (
+        {!period.invalid && summary && (
           <Export
             name={balance ? "balance-sheet" : gst ? "gst-summary" : "profit-loss"}
             rows={[
               [books.company.name, tab],
               [range, note],
+              ["Summary (INR)", "Opening", "Movement", "Closing"],
+              [summary.label, summary.opening, summary.movement, summary.closing],
               ["Account", "INR"],
               ...rows.map(([label, value]) => [label, value]),
             ]}
           />
         )}
       </div>
+      {!period.invalid && summary && (
+        <BalanceSummary
+          title={summary.label}
+          opening={money(summary.opening)}
+          movement={money(summary.movement)}
+          closing={money(summary.closing)}
+        />
+      )}
       {!period.invalid &&
         (rows.length ? (
           <>
             <div className="surface ac-statement">
               <h2>
-                {tab} <span>· {range}</span>
+                {tab} <span>· {balance ? "As of " + (period.to || "latest entry") : range}</span>
               </h2>
               <p>{note}</p>
               <Grid headers={["Account", "Amount (INR)"]} numeric={["Amount (INR)"]}>
@@ -810,8 +962,14 @@ function Reports({ books }: ScreenProps) {
 function Ledger(p: ScreenProps) {
   const [tab, change] = useState("Journal"),
     [account, set] = useState("");
-  const period = usePeriod();
-  const accounts = [...new Set(p.books.postings.map((x) => x.account))].sort();
+  const period = usePeriod(undefined, p.books.postings);
+  const { from, to, invalid } = period;
+  const postings = p.books.postings;
+  const sums = useMemo(
+    () => (tab === "Account ledger" || invalid ? null : trialBalance(postings, { from, to })),
+    [tab, invalid, postings, from, to],
+  );
+  const accounts = useMemo(() => [...new Set(postings.map((x) => x.account))].sort(), [postings]);
   const current = accounts.find((x) => x === account) ?? accounts[0];
   function selectAccount(name: string) {
     set(name);
@@ -838,9 +996,10 @@ function Ledger(p: ScreenProps) {
           </ControlSelect>
         )}
       </div>
+      {sums && sums.size > 0 && <TrialSummary balances={sums} />}
       {!period.invalid &&
-        (tab === "Trial balance" ? (
-          <Trial p={p} period={period} select={selectAccount} />
+        (tab === "Trial balance" && sums ? (
+          <Trial p={p} period={period} select={selectAccount} sums={sums} />
         ) : (
           <Entries
             p={p}
@@ -873,7 +1032,7 @@ function Payments(p: ScreenProps) {
   return (
     <>
       <Heading title="Invoice payments">
-        {!reversed && (
+        {!reversed && !period.invalid && (
           <Export
             name="invoice-payments"
             rows={[

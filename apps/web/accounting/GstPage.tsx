@@ -14,16 +14,17 @@ import { displayDate, today, type ScreenProps } from "./books.ts";
 import { ControlSelect } from "./ControlSelect";
 import { formatPaise as amount } from "./financialStatements.ts";
 import { checks, filterGst, gstCsv, gstReport, type GstRow } from "./gst.ts";
+import { gstGuides, gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import "./accounts.css";
 import "./gst.css";
 
 type Report = ReturnType<typeof gstReport>;
 type Go = ScreenProps["go"];
 
-function download(rows: GstRow[], month: string) {
+function download(csv: string, month: string, name = "gst") {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([gstCsv(rows)], { type: "text/csv;charset=utf-8" }));
-  link.download = "gst-workpaper-" + (month || "all-periods") + ".csv";
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  link.download = name + "-workpaper-" + (month || "all-periods") + ".csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
@@ -123,7 +124,7 @@ function Readiness({ rows }: { rows: GstRow[] }) {
   );
 }
 
-function Detail({ row, go }: { row: GstRow; go: Go }) {
+function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?: boolean }) {
   const { invoice, note, doc } = row;
   const sign = note ? -1 : 1;
   return (
@@ -147,7 +148,7 @@ function Detail({ row, go }: { row: GstRow; go: Go }) {
           </Button>
         </div>
       </div>
-      {row.flags.length > 0 && (
+      {showFlags && row.flags.length > 0 && (
         <ul>
           {row.flags.map((f) => (
             <li key={f.message}>
@@ -307,7 +308,11 @@ function Documents({ report, go, month }: { report: Report; go: Go; month: strin
             · {rows.length} of {report.rows.length}
           </small>
         </h2>
-        <Button variant="outline" disabled={!rows.length} onClick={() => download(rows, month)}>
+        <Button
+          variant="outline"
+          disabled={!rows.length}
+          onClick={() => download(gstCsv(rows), month)}
+        >
           <Download /> Export {rows.length} to CSV
         </Button>
       </header>
@@ -369,14 +374,201 @@ function Documents({ report, go, month }: { report: Report; go: Go; month: strin
   );
 }
 
+type Form = keyof typeof gstGuides;
+
+function Workpaper({
+  report,
+  gstin,
+  form,
+  go,
+}: {
+  report: Report;
+  gstin: string;
+  form: Form;
+  go: Go;
+}) {
+  const papers = useMemo(() => gstWorkpapers(report, gstin), [report, gstin]);
+  const [limit, setLimit] = useState(25);
+  const [codeLimit, setCodeLimit] = useState(25);
+  const [open, setOpen] = useState("");
+  const salesOnly = form === "GSTR-1";
+  const groups = salesOnly ? papers.gstr1 : papers.gstr3b;
+  const held = salesOnly
+    ? papers.held.filter(({ row }) => row.invoice.kind === "sale")
+    : papers.held;
+  const exportCsv = salesOnly ? gstr1Csv : gstr3bCsv;
+  const columns = [
+    ["subtotal", "Pre-tax"],
+    ["igst", "IGST"],
+    ["cgst", "CGST"],
+    ["sgst", "SGST"],
+    ["unallocated", "Unallocated"],
+    ["tax", "GST"],
+  ] as const;
+  const amounts = columns.filter(
+    ([key]) => key !== "unallocated" || groups.some((group) => group.unallocated !== 0n),
+  );
+  return (
+    <>
+      <header className="ac-row">
+        <div>
+          <h2>{form} workpaper</h2>
+          <small>
+            {report.month} · {papers.gstin || "Missing company GSTIN"} · Offline review only
+          </small>
+        </div>
+        <Button
+          variant="outline"
+          disabled={salesOnly && !report.sale.count}
+          onClick={() => download(exportCsv(papers), report.month, form.toLowerCase())}
+        >
+          <Download /> Export {form} CSV
+        </Button>
+      </header>
+      <p>
+        {salesOnly
+          ? "Review taxable B2B sales and registered credit notes. The CSV lists each candidate line and each held document once."
+          : "Net outward figures cover B2B candidates only. Purchases are book amounts. Check GSTR-2B separately for input tax review."}
+      </p>
+      {(papers.salesGap || (!salesOnly && papers.purchasesGap)) && (
+        <p className="gst-warning">
+          The register differs from the ledger. Reconcile the difference above before using these
+          figures.
+        </p>
+      )}
+      {!salesOnly && papers.negativeOutward && (
+        <p className="gst-warning">
+          Credit notes leave a negative outward amount. Raven keeps signed book values. Check the
+          portal’s treatment of negative amounts before preparing the return.
+        </p>
+      )}
+      <div className="ac-grid gst-paper" tabIndex={0}>
+        <table aria-label={form + " book figures"}>
+          <thead>
+            <tr>
+              <th>Section</th>
+              <th className="ac-num">Docs</th>
+              {amounts.map(([key, name]) => (
+                <th className="ac-num" key={key}>
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((group) => (
+              <tr key={group.label}>
+                <td>{group.label}</td>
+                <td className="ac-num">{group.count}</td>
+                {amounts.map(([key]) => (
+                  <td className="ac-num" key={key}>
+                    {amount(group[key])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <small>
+        Held documents are excluded from candidates. Verify registration, place of supply, note
+        treatment, reverse charge, exports and other special cases separately. Raven does not check
+        GSTIN status, calculate eligible credit or tax payable, or produce upload files.
+      </small>
+      <div className="ac-row">
+        <a className="ac-link" href={gstGuides[form]} target="_blank" rel="noreferrer">
+          GST Portal guide <ArrowUpRight size={14} />
+        </a>
+        {!salesOnly && (
+          <Button size="sm" variant="outline" onClick={() => go({ page: "gstrmatch" })}>
+            Review GSTR-2B <ArrowUpRight />
+          </Button>
+        )}
+      </div>
+      {salesOnly && papers.breakdown.length > 0 && (
+        <details className="gst-help">
+          <summary>
+            <ChevronRight size={16} />
+            HSN / SAC by rate <small>Net of credit notes · B2B candidates</small>
+          </summary>
+          <div className="ac-grid gst-paper" tabIndex={0}>
+            <table aria-label="Net B2B candidates by HSN and rate">
+              <thead>
+                <tr>
+                  <th>HSN / SAC</th>
+                  <th className="ac-num">Rate</th>
+                  <th className="ac-num">Pre-tax</th>
+                  <th className="ac-num">GST</th>
+                </tr>
+              </thead>
+              <tbody>
+                {papers.breakdown.slice(0, codeLimit).map((item) => (
+                  <tr key={item.hsn + "/" + item.rate}>
+                    <td>{item.hsn}</td>
+                    <td className="ac-num">{item.rate / 100}%</td>
+                    <td className="ac-num">{amount(item.subtotal)}</td>
+                    <td className="ac-num">{amount(item.tax)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {papers.breakdown.length > codeLimit && (
+              <div className="gst-more">
+                <Button variant="outline" onClick={() => setCodeLimit(codeLimit + 25)}>
+                  Show more codes
+                </Button>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+      {held.length > 0 && (
+        <section className="gst-register">
+          <h2 className="gst-held">{held.length} held for review</h2>
+          {held.slice(0, limit).map(({ row, reasons }) => (
+            <div className="gst-record" key={row.doc.id}>
+              <button
+                className="gst-held"
+                aria-expanded={open === row.doc.id}
+                onClick={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+              >
+                <span className="ac-row">
+                  <span className="ac-tools">
+                    <ChevronRight size={14} /> {row.type} <bdi>{row.doc.number}</bdi>
+                    <bdi>{row.invoice.party.name}</bdi>
+                  </span>
+                  <span>GST {amount(row.tax)}</span>
+                </span>
+                <span className="gst-warning">{reasons.join(" ")}</span>
+              </button>
+              {open === row.doc.id && <Detail row={row} go={go} showFlags={false} />}
+            </div>
+          ))}
+          {held.length > limit && (
+            <div className="gst-more">
+              <Button variant="outline" onClick={() => setLimit(limit + 25)}>
+                Show more documents
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
 export function GstPage({ books, go }: ScreenProps) {
   const current = today().slice(0, 7);
   const [month, setMonth] = useState(current);
+  const [view, setView] = useState<"Register" | Form>("Register");
   const report = useMemo(() => gstReport(books, month), [books, month]);
   const months = [...new Set([current, ...report.months, ...(month ? [month] : [])])]
     .sort()
     .reverse();
   const flagged = report.rows.filter((r) => r.flags.length).length;
+  const hasLedgerActivity = [report.sale, report.purchase].some(
+    (side) => side.ledgerBase !== 0n || side.ledgerTax !== 0n,
+  );
   return (
     <div className="ac gst">
       <header className="ac-row">
@@ -408,15 +600,40 @@ export function GstPage({ books, go }: ScreenProps) {
       </div>
       <div className="ac-row">
         <small>Issued documents less active returns · {report.rows.length} documents</small>
-        <span className={flagged ? "gst-warning" : ""}>{flagged} flagged for review</span>
+        <span className={flagged ? "gst-warning" : ""}>{flagged} flagged in register</span>
       </div>
       {report.rows.some((r) => !r.posted) && (
         <p className="gst-warning">
           * Missing postings use the document date. Check these rows against the ledger.
         </p>
       )}
-      <Readiness rows={report.rows} />
-      {report.rows.length ? (
+      <div className="ac-row">
+        <div className="ac-tabs" role="group" aria-label="GST view">
+          {(["Register", "GSTR-1", "GSTR-3B"] as const).map((name) => (
+            <button key={name} aria-pressed={view === name} onClick={() => setView(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {view === "Register" && <Readiness rows={report.rows} />}
+      {view !== "Register" && !month ? (
+        <section className="ac-empty">
+          <h2>Choose a posting month for {view}</h2>
+          <small>Monthly workpapers keep different periods separate.</small>
+          <Button variant="outline" onClick={() => setMonth(report.months[0] ?? current)}>
+            Use latest month
+          </Button>
+        </section>
+      ) : view !== "Register" && (report.rows.length > 0 || hasLedgerActivity) ? (
+        <Workpaper
+          key={month + view}
+          report={report}
+          gstin={books.company.taxId}
+          form={view}
+          go={go}
+        />
+      ) : report.rows.length ? (
         <Documents key={month} report={report} month={month} go={go} />
       ) : (
         <section className="ac-empty">
@@ -431,8 +648,9 @@ export function GstPage({ books, go }: ScreenProps) {
         </section>
       )}
       <small>
-        Raven uses saved tax amounts and document tax modes. Local splits assign any spare paise to
-        SGST. Review only · No filing, IRN generation or transmission.
+        Raven uses saved tax amounts and document tax modes. Local invoices assign any spare paise
+        to SGST. Returns use the saved split when available. Review only · No filing, IRN generation
+        or transmission.
       </small>
     </div>
   );

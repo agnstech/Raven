@@ -12,6 +12,8 @@ import {
 } from "../vouchers.ts";
 import { Problem } from "./ledger.ts";
 
+type VoucherHistory = Pick<Books, "vouchers">;
+
 function validateLines(input: VoucherLine[]) {
   if (!Array.isArray(input) || input.length < 2 || input.length > voucherAccounts.length)
     throw new Problem("Enter at least two lines and use each account only once.");
@@ -42,7 +44,7 @@ function validateLines(input: VoucherLine[]) {
   return lines;
 }
 
-function validateOpening(books: Books, lines: VoucherLine[]) {
+function validateOpening(books: VoucherHistory, lines: VoucherLine[]) {
   const line = lines.find((item) => item.account !== "Opening equity");
   if (lines.length !== 2 || !line || !lines.some((item) => item.account === "Opening equity"))
     throw new Problem("Balance one opening account against Opening equity.");
@@ -55,7 +57,7 @@ function validateOpening(books: Books, lines: VoucherLine[]) {
     );
 }
 
-function validateKind(books: Books, kind: VoucherInput["kind"], lines: VoucherLine[]) {
+function validateKind(books: VoucherHistory, kind: VoucherInput["kind"], lines: VoucherLine[]) {
   const debit = lines.find((line) => line.debit)?.account;
   const credit = lines.find((line) => line.credit)?.account;
   const toFunds = debit === "Cash" || debit === "Bank";
@@ -85,7 +87,7 @@ function validateKind(books: Books, kind: VoucherInput["kind"], lines: VoucherLi
   }
 }
 
-function createVoucher(books: Books, input: VoucherInput): Voucher {
+function createVoucher(books: VoucherHistory, input: VoucherInput): Voucher {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new Problem("Invalid voucher.");
   const { kind, date, memo, reference } = input;
@@ -115,7 +117,7 @@ function createVoucher(books: Books, input: VoucherInput): Voucher {
 }
 
 export function applyVoucher(
-  books: Books,
+  books: VoucherHistory,
   c: VoucherCommand,
 ): { voucher: Voucher; postings: Posting[] } {
   let voucher: Voucher;

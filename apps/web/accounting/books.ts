@@ -218,6 +218,7 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | { page: "capture" }
   | { page: "daybook" | "gstrmatch" }
   | { page: "allocate"; partyId?: string; kind?: "sale" | "purchase" }
   | { page: "orders"; id?: string; create?: boolean }

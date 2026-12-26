@@ -45,6 +45,7 @@ import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useConversations } from "./conversations";
 import { useWorkspaceSync } from "./workspaceSync";
+import { mergeVoucher } from "./voucherResult";
 
 import { Billing } from "./Billing";
 import { Brand, status, Initial, Modal, ErrorNote } from "./Common";
@@ -66,6 +67,9 @@ const Assistant = lazy(() =>
   import("./Assistant").then((module) => ({ default: module.Assistant })),
 );
 const GstPage = lazy(() => import("./GstPage").then((m) => ({ default: m.GstPage })));
+const PurchaseCapture = lazy(() =>
+  import("./PurchaseCapture.tsx").then((m) => ({ default: m.PurchaseCapture })),
+);
 const DayBook = lazy(() => import("./DayBook.tsx").then((m) => ({ default: m.DayBook })));
 const GstrMatch = lazy(() => import("./GstrMatch.tsx").then((m) => ({ default: m.GstrMatch })));
 const PaymentAllocation = lazy(() =>
@@ -163,6 +167,7 @@ function Find({
     commandLink("New purchase order", { page: "orders", create: true }),
     commandLink("Receive or pay across invoices", { page: "allocate" }),
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
+    commandLink("Capture bill from image", { page: "capture" }),
     commandLink("New voucher or expense", { page: "vouchers", create: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
     commandLink("AI providers and models", { page: "settings", section: "providers" }),
@@ -349,19 +354,21 @@ function Shell({
   const content = useRef<HTMLElement>(null);
   const overdue = books.invoices.filter((d) => d.kind === "sale" && status(d) === "Overdue").length;
   const active =
-    route.page === "allocate"
-      ? "payments"
-      : route.page === "party"
-        ? "contacts"
-        : route.page === "compose"
-          ? route.kind === "sale"
-            ? "sales"
-            : "purchases"
-          : route.page === "invoice"
-            ? books.invoices.find((d) => d.id === route.id)?.kind === "purchase"
-              ? "purchases"
-              : "sales"
-            : route.page;
+    route.page === "capture"
+      ? "purchases"
+      : route.page === "allocate"
+        ? "payments"
+        : route.page === "party"
+          ? "contacts"
+          : route.page === "compose"
+            ? route.kind === "sale"
+              ? "sales"
+              : "purchases"
+            : route.page === "invoice"
+              ? books.invoices.find((d) => d.id === route.id)?.kind === "purchase"
+                ? "purchases"
+                : "sales"
+              : route.page;
   const label = navigation.find(([k]) => k === active)?.[1];
   const company = books.company;
   function close() {
@@ -615,6 +622,8 @@ function Shell({
                 <PaymentAllocation key={(route.partyId ?? "") + route.kind} {...p} />
               ) : route.page === "orders" ? (
                 <PurchaseOrdersPage key={route.id ?? (route.create ? "create" : "browse")} {...p} />
+              ) : route.page === "capture" ? (
+                <PurchaseCapture key={books.company.id} {...p} />
               ) : route.page === "gst" ? (
                 <GstPage {...p} />
               ) : route.page === "notes" ? (
@@ -776,6 +785,11 @@ function Shell({
               action: () => go({ page: "compose", kind: "purchase" }),
             },
             {
+              label: "Capture bill from image",
+              icon: FileInput,
+              action: () => go({ page: "capture" }),
+            },
+            {
               label: "Voucher or expense",
               icon: ScrollText,
               action: () => go({ page: "vouchers", create: true }),
@@ -820,14 +834,19 @@ function Shell({
   );
 }
 
-async function request(path: string, body?: string): Promise<Books> {
+async function request(path: string, body?: string, base?: Books): Promise<Books> {
   const res = await fetch(path, {
-    headers: { "X-Aara": "1", "Content-Type": "application/json" },
+    headers: {
+      "X-Aara": "1",
+      "Content-Type": "application/json",
+      ...(base ? { "X-Raven-Result": "voucher-v1" } : {}),
+    },
     ...(body ? { method: "POST", body } : {}),
     signal: AbortSignal.timeout(25000),
   });
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || "Unable to open your books.");
+  if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
   const books: Books = value;
   if (
     !Array.isArray(books.vouchers) ||
@@ -900,6 +919,7 @@ function App() {
       const next = await request(
         "/api/command",
         JSON.stringify({ ...payload, requestId: retry.current.id }),
+        command.type === "postVoucher" || command.type === "reverseVoucher" ? data : undefined,
       );
       retry.current = { key: "", id: "" };
       accept(next);

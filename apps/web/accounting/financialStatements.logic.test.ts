@@ -1,6 +1,14 @@
 import { expect, it } from "vite-plus/test";
 import type { Posting } from "./books";
-import { formatPaise, ledgerEntries, statementRows, trialBalance } from "./financialStatements";
+import {
+  financialStatement,
+  financialYears,
+  formatPaise,
+  ledgerEntries,
+  statementRows,
+  trialBalance,
+  trialTotals,
+} from "./financialStatements";
 
 const period = { from: "2026-02-01", to: "2026-02-28" };
 
@@ -17,6 +25,51 @@ function entry(date: string, amounts: Partial<Record<Posting["account"], number>
     credit: Math.max(-value, 0),
   }));
 }
+
+it("carries March closing balances into April and includes both financial year boundaries", () => {
+  const lines = [
+    ...entry("2019-02-28", { Bank: 100, Capital: -100 }),
+    ...entry("2025-03-31", { Bank: 1180, Sales: -1000, "Output tax": -180 }),
+    ...entry("2025-04-01", { Bank: -400, Expenses: 400 }),
+    ...entry("2026-03-31", { Bank: 590, Sales: -500, "Output tax": -90 }),
+    ...entry("2026-04-01", { Bank: -200, Expenses: 200 }),
+  ];
+  const years = financialYears(lines, "2026-04-01");
+  expect(years.map((y) => y.from)).toEqual([
+    "2026-04-01",
+    "2025-04-01",
+    "2024-04-01",
+    "2018-04-01",
+  ]);
+  const previous = years[1]!;
+  expect(previous.to).toBe("2026-03-31");
+  expect(financialYears([], previous.to)[0]?.from).toBe(previous.from);
+  const trial = trialBalance(lines, previous);
+  expect(trialTotals(trial)).toEqual({
+    opening: { debit: 1280n, credit: 1280n },
+    movement: { debit: 990n, credit: 990n },
+    closing: { debit: 1870n, credit: 1870n },
+  });
+  expect(trialBalance(lines, years[0]!).get("Bank")?.opening).toBe(trial.get("Bank")?.closing);
+  expect(financialStatement(lines, previous, "Balance sheet").summary).toMatchObject({
+    opening: 1280n,
+    movement: 190n,
+    closing: 1470n,
+  });
+  expect(financialStatement(lines, previous, "Profit & loss").summary).toMatchObject({
+    opening: 1000n,
+    movement: 100n,
+    closing: 1100n,
+  });
+  expect(financialStatement(lines, previous, "GST summary").summary).toMatchObject({
+    opening: 180n,
+    movement: 90n,
+    closing: 270n,
+  });
+  const idle = financialStatement(lines, { from: "2026-04-02", to: "" }, "Profit & loss");
+  expect(idle.rows).toEqual([]);
+  expect(idle.summary).toMatchObject({ opening: 900n, movement: 0n, closing: 900n });
+});
 
 it("expenses purchases, separates tax and carries prior earnings only into the balance sheet", () => {
   const lines = [
@@ -63,6 +116,7 @@ it("keeps same-day reversals in turnover and the running ledger without overstat
     ...entry("2026-03-01", { Expenses: 30, Cash: -30 }),
   ];
   const balances = trialBalance(lines, period);
+  expect(trialTotals(balances).movement).toEqual({ debit: 285n, credit: 285n });
   expect(balances.get("Cash")).toEqual({ opening: 500n, debit: 80n, credit: 205n, closing: 375n });
   expect(balances.get("Opening equity")).toEqual({
     opening: -500n,
@@ -76,6 +130,19 @@ it("keeps same-day reversals in turnover and the running ledger without overstat
   );
   expect(cash.rows.map((line) => line.balance)).toEqual([420n, 500n, 375n]);
   expect(cash.closing).toBe(balances.get("Cash")?.closing);
+  const journal = ledgerEntries(lines, period, false);
+  expect(journal.debit).toBe(285n);
+  expect(journal.credit).toBe(285n);
+  expect(journal.rows[0]).toBe(lines[4]);
+  expect(journal.rows[0]?.balance).toBeUndefined();
+  expect(journal.rows.map((line) => line.date)).toEqual([
+    period.from,
+    period.from,
+    period.from,
+    period.from,
+    period.to,
+    period.to,
+  ]);
   expect(
     Object.fromEntries(statementRows(lines, period, "Profit & loss"))["Net profit / loss"],
   ).toBe(-125n);

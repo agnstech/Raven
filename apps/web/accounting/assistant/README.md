@@ -8,7 +8,7 @@ Use this read-only [stdio MCP adapter](https://modelcontextprotocol.io/specifica
 2. Choose a configuration below. Replace the sample UUID and both absolute paths. In PowerShell, run `(Get-Command node.exe).Source` and `(Resolve-Path .\adapter.mjs).Path` from this folder to find them. JSON accepts forward slashes in Windows paths.
 3. Use Raven's production port. Omit `RAVEN_PORT` for the default 43771. Only decimal ports from 1 to 65535 are accepted. Keep a separate entry and process for each company. Changing companies in the Raven window leaves the adapter on its configured company.
 4. If local access control is enabled, pass the **raw** key through the client's protected environment or secret input as `RAVEN_ACCESS_KEY`. The adapter adds the Bearer prefix. Leave the variable unset otherwise. Keep keys out of chat, command arguments, shared config and version control.
-5. Restart the client or reload its MCP configuration. Verify that it discovers six tools. Ask for the company UUID and revision using `aara_summary` and check the UUID before relying on any figures. If you want the companion guidance, load [SKILL.md](SKILL.md) through your client's skill loader separately.
+5. Restart the client or reload its MCP configuration. Verify that it discovers seven tools. Ask for the company UUID and revision using `aara_summary` and check the UUID before relying on any figures. If you want the companion guidance, load [SKILL.md](SKILL.md) through your client's skill loader separately.
 
 ### Clients using mcpServers
 
@@ -68,8 +68,15 @@ Use a [masked input in your user MCP configuration](https://code.visualstudio.co
 | Which items are at or below reorder level?           | `aara_stock`        | `{"lowOnly":true}`                                   |
 | Show the five latest posted expense vouchers.        | `aara_vouchers`     | `{"kind":"expense","status":"posted","limit":5}`     |
 | Which quotations have expired?                       | `aara_quotations`   | `{"status":"expired"}`                               |
+| Show the Day Book and closing balances for April.    | `aara_day_book`     | `{"from":"2026-04-01","to":"2026-04-30"}`            |
 
 All lists return the matching `count`, one page of `rows` and `nextOffset`. Pass a non-null `nextOffset` as `offset` with the same filters to continue. The default page size is 20, the maximum is 50. Check `companyId` and `revision` across pages, and `asOf` for quotation expiry. Money is in integer INR paise. Stock uses whole quantities in each item's own unit.
+
+### Reading the Day Book
+
+Supply both dates in `YYYY-MM-DD` format. The range includes both dates. For a single day, use the same date twice. Each row is one complete journal entry with its `groupId`, date, account lines, debits, credits and running `cash` and `bank` balances after the entry. Entries on the same date keep posting order. Voids and reversals appear separately from the original entries. To identify the source or status of an entry, check its event ID in Raven’s Day Book.
+
+Each page repeats the full period's `totals` and `balances`. Count these once. `totals.imbalances` counts entries whose debit and credit differ. For Cash and Bank, `opening` carries forward earlier postings even on a day with no entries. `adjustments` covers opening balance vouchers in the period. Closing equals opening plus adjustments plus inflow minus outflow. Day Book money fields are signed integer strings in INR paise, so even large totals stay exact. For example, `"-1250"` represents −₹12.50.
 
 ## Privacy and troubleshooting
 
@@ -79,4 +86,4 @@ Reports expose validated UUIDs, dates, fixed categories, flags and numbers. Name
 
 If discovery fails, check the Node version, paths, company ID and port. If reports fail, verify that Raven is running, the port matches, the client passes any required key and the requested IDs belong to the company. Each read has a five-second timeout and a 16 MiB cap on the report snapshot. Smaller pages only reduce output size.
 
-Run `node --test adapter.test.mjs` here for offline tests with synthetic data, injected HTTP responses and stdio discovery. The adapter accepts one JSON-RPC message per line, up to 65,536 UTF-16 code units. It handles initialization, ping, tool discovery and calls serially. It has no batch, cancellation, resource or prompt support.
+Run `node --test adapter.test.mjs` here for offline tests with an in-memory Raven ledger, synthetic data, injected HTTP responses and stdio discovery. The adapter accepts one JSON-RPC message per line, up to 65,536 UTF-16 code units. It handles initialization, ping, tool discovery and calls serially. It has no batch, cancellation, resource or prompt support.

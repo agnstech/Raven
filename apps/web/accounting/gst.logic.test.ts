@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { defaultTemplate, emptyDetails, type Invoice, type Posting } from "./books.ts";
 import { filterGst, gstCsv, gstReport } from "./gst.ts";
+import { gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import type { Note } from "./notes.ts";
 
 const invoice: Invoice = {
@@ -145,6 +146,15 @@ it("keeps issue and return periods independent and respects frozen rounding on l
   expect(april.rows.flatMap((r) => r.flags)).toEqual([]);
   expect(april.months).toEqual(["2026-04", "2026-03"]);
   expect(gstReport(books).sale.tax).toBe(1n);
+  const papers = gstWorkpapers(april, invoice.company.taxId);
+  expect(papers.gstr1[1]).toMatchObject({ count: 2, subtotal: -26n, tax: -1n });
+  expect(papers.gstr3b[0]).toMatchObject({ count: 2, cgst: 0n, sgst: -1n });
+  expect(papers.negativeOutward).toBe(true);
+  expect(gstr3bCsv(papers)).toContain("Negative outward amounts");
+  expect(papers.breakdown).toEqual([{ hsn: "8708", rate: 500, subtotal: -26n, tax: -1n }]);
+  expect(gstr1Csv(papers)).toContain('"CN1","2026-04-01","INV-1"');
+  expect(gstr3bCsv(papers)).toContain('"2","-0.26","0.00","0.00","-0.01","0.00","-0.01"');
+  expect(() => gstWorkpapers(gstReport(books), invoice.company.taxId)).toThrow("posting month");
 });
 
 it("keeps purchase debit notes on the input side and ignores settlement, drafts, voids and reversed notes", () => {
@@ -189,6 +199,18 @@ it("uses posting dates and exposes differences even for tax with no matching sou
   expect(report.sale).toMatchObject({ tax: 2n, ledgerTax: 4n });
   expect(report.rows[0]?.flags[0]?.check).toBe("Posting");
   expect(gstCsv(report.rows)).toContain('"2026-04-02","2026-03-31"');
+  const papers = gstWorkpapers(report, invoice.company.taxId);
+  expect(papers.salesGap).toBe(true);
+  expect(papers.gstr1[2]).toMatchObject({ count: 1, tax: 2n });
+  expect(gstr3bCsv(papers)).toContain("Register differs from ledger");
+  expect(gstr1Csv(papers)).toContain("Sales differ from ledger");
+  const unmatched = gstWorkpapers(
+    gstReport({ ...books, invoices: [] }, "2026-04"),
+    invoice.company.taxId,
+  );
+  expect(unmatched.salesGap).toBe(true);
+  expect(unmatched.gstr3b[0]).toMatchObject({ count: 0, tax: 0n });
+  expect(gstr3bCsv(unmatched)).toContain("Register differs from ledger");
 });
 
 it("leaves legacy or contradictory tax unallocated and flags incomplete snapshots", () => {
@@ -247,4 +269,96 @@ it("quotes spreadsheet formulas and embedded delimiters without turning signed a
   expect(csv).toContain('"\'@test"');
   expect(csv).toContain('"-0.01","-0.14"');
   expect(csv).not.toContain('"Invoice"');
+});
+
+it("keeps HSN rates distinct, totals each sale once in CSV and excludes purchase returns from outward figures", () => {
+  const extra = { ...invoice.items[0]!, rate: 100, quantity: 1, taxBps: 1800 };
+  const sale = {
+    ...invoice,
+    items: [...invoice.items, extra],
+    subtotal: 139,
+    tax: 20,
+    total: 159,
+    party: { ...invoice.party, name: "=Shop" },
+  };
+  const bill: Invoice = {
+    ...invoice,
+    id: "bill",
+    number: "B-100",
+    kind: "purchase",
+    taxMode: "interstate",
+    placeOfSupply: "29",
+  };
+  const debit: Note = {
+    ...note,
+    id: "dn",
+    number: "DN-1",
+    invoiceId: bill.id,
+    kind: "debit",
+    date: bill.date,
+  };
+  const report = gstReport(
+    {
+      invoices: [sale, bill],
+      notes: [debit],
+      postings: [...post(sale), ...post(bill), ...post(bill, debit)],
+    },
+    "2026-03",
+  );
+  const papers = gstWorkpapers(report, invoice.company.taxId.toLowerCase());
+  expect(papers.held).toEqual([]);
+  expect(papers.breakdown).toEqual([
+    { hsn: "8708", rate: 500, subtotal: 39n, tax: 2n },
+    { hsn: "8708", rate: 1800, subtotal: 100n, tax: 18n },
+  ]);
+  expect(papers.gstr3b[0]).toMatchObject({ count: 1, subtotal: 139n, tax: 20n });
+  expect(papers.gstr3b[1]).toMatchObject({ count: 2, subtotal: 26n, igst: 1n });
+  const csv = gstr1Csv(papers);
+  expect(csv.split("\r\n")).toHaveLength(3);
+  expect(csv.match(/"1\.59"/g)).toHaveLength(1);
+  expect(csv).toContain('"\'=Shop"');
+  expect(csv).not.toContain("B-100");
+  expect(csv).not.toContain("DN-1");
+});
+
+it("holds mixed-rate, unregistered and other-registration documents without dropping their book values", () => {
+  const mixed = {
+    ...invoice,
+    items: [...invoice.items, { ...invoice.items[0]!, taxBps: 0 }],
+    subtotal: 78,
+    total: 80,
+  };
+  const other = {
+    ...invoice,
+    id: "other",
+    company: { ...invoice.company, taxId: "27ABCDE1234F2Z4" },
+  };
+  const missing = { ...invoice, id: "blank", party: { ...invoice.party, taxId: "" } };
+  const same = {
+    ...invoice,
+    id: "same",
+    party: { ...invoice.party, taxId: invoice.company.taxId.toLowerCase() },
+  };
+  const noStateCode = { ...invoice, id: "no-code", placeOfSupply: "Maharashtra" };
+  const invoices = [mixed, other, missing, same, noStateCode];
+  const report = gstReport(
+    { invoices, notes: [], postings: invoices.flatMap((i) => post(i)) },
+    "2026-03",
+  );
+  const papers = gstWorkpapers(report, invoice.company.taxId);
+  expect(papers.gstr1[0]).toMatchObject({ count: 0, tax: 0n });
+  expect(papers.gstr3b[0]).toMatchObject({ count: 0, tax: 0n });
+  expect(papers.gstr1[2]).toMatchObject({
+    count: 5,
+    subtotal: report.sale.subtotal,
+    tax: report.sale.tax,
+  });
+  expect(papers.breakdown).toEqual([]);
+  const csv = gstr1Csv(papers);
+  expect(csv.split("\r\n")).toHaveLength(6);
+  expect(csv).toContain("same GSTIN");
+  expect(csv).toContain("zero-rate");
+  expect(csv).toContain("current registration");
+  expect(csv).toContain("Customer GSTIN missing");
+  expect(csv).toContain("Confirm the state code in the saved place of supply");
 });

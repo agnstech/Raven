@@ -83,6 +83,10 @@
   margin-top: 2px;
   font-size: 12px;
 }
+.vo-table,
+.vo-table .ac-link {
+  scroll-margin-top: 7rem;
+}
 .vo-table td {
   padding-block: 11px;
 }
@@ -120,6 +124,8 @@
   }
   .vo-table .ac-num {
     grid-area: 2 / 2;
+    white-space: normal;
+    max-width: 48cqw;
   }
   .vo-table .ac-memo,
   .vo-table td:nth-child(4) {

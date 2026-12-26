@@ -2,11 +2,15 @@ import * as NodePath from "node:path";
 import * as NodeHttp from "node:http";
 import * as NodeEvents from "node:events";
 import { today } from "../books.ts";
+import { dayBookReport, entryTotals } from "../dayBook.ts";
 import { stockBalances } from "../inventory.ts";
 import { quotationStatus } from "../quotations.ts";
 import { voucherAccounts } from "../vouchers.ts";
 
 const uuid = { type: "string", pattern: "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$" };
+const calendarDate = { type: "string", format: "date", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" };
+const uuidPattern = new RegExp(uuid.pattern);
+const datePattern = new RegExp(calendarDate.pattern);
 const voucherKinds = ["expense", "transfer", "capital", "opening", "journal"];
 const quotationStates = ["draft", "sent", "accepted", "declined", "converted"];
 const page = {
@@ -57,6 +61,12 @@ const tools = [
       status: { type: "string", enum: [...quotationStates, "expired"] },
     },
   ],
+  [
+    "aara_day_book",
+    "Journal entries by date, including reversals. Supply inclusive from and to dates as YYYY-MM-DD. Each row includes running Cash and Bank balances. Full-period totals, imbalance count and balances repeat on every page. Money is in exact INR paise strings. Default 20 entries, maximum 50.",
+    { ...page, from: calendarDate, to: calendarDate },
+    ["from", "to"],
+  ],
 ].map(([name, description, properties, required = []]) => ({
   name,
   description,
@@ -68,15 +78,20 @@ function check(ok) {
   if (!ok) throw new Error("Invalid data");
 }
 function id(value) {
-  check(typeof value === "string" && new RegExp(uuid.pattern).test(value));
+  check(typeof value === "string" && uuidPattern.test(value));
   return value;
 }
-function date(value) {
-  check(
+function isDate(value) {
+  return (
     typeof value === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      new Date(value).toISOString().slice(0, 10) === value,
+    datePattern.test(value) &&
+    !value.startsWith("0000") &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value
   );
+}
+function date(value) {
+  check(isDate(value));
   return value;
 }
 function amount(value) {
@@ -90,7 +105,8 @@ function valid(schema, args) {
     Object.entries(args).every(([k, v]) => {
       if (!Object.hasOwn(schema.properties, k)) return false;
       const field = schema.properties[k];
-      if (field === uuid) return typeof v === "string" && new RegExp(uuid.pattern).test(v);
+      if (field === uuid) return typeof v === "string" && uuidPattern.test(v);
+      if (field === calendarDate) return isDate(v);
       if (field.enum) return field.enum.includes(v);
       if (field.type === "boolean") return typeof v === "boolean";
       return Number.isInteger(v) && v >= field.minimum && v <= field.maximum;
@@ -198,6 +214,96 @@ function voucherRow(v) {
   };
 }
 
+const saleAccounts = ["Cash", "Bank", "Receivables", "Sales", "Output tax"];
+const purchaseAccounts = ["Cash", "Bank", "Payables", "Purchases", "Input tax"];
+
+function dayBook(books, { from, to }, paged) {
+  check(
+    Array.isArray(books.postings) &&
+      Array.isArray(books.parties) &&
+      Array.isArray(books.invoices) &&
+      Array.isArray(books.vouchers),
+  );
+  const parties = new Set(books.parties.map((party) => id(party.id)));
+  const invoices = new Map();
+  for (const invoice of books.invoices) {
+    issued(invoice, books.company.id);
+    check(!invoices.has(invoice.id) && parties.has(invoice.partyId));
+    invoices.set(id(invoice.id), invoice);
+  }
+  const vouchers = new Map();
+  for (const voucher of books.vouchers) {
+    check(voucherKinds.includes(voucher.kind) && !vouchers.has(voucher.id));
+    vouchers.set(id(voucher.id), date(voucher.date));
+  }
+  const groups = new Map();
+  for (const line of books.postings) {
+    const { groupId, voucherId, invoiceId, account, debit, credit } = line;
+    id(groupId);
+    date(line.date);
+    check(amount(debit) === 0 ? amount(credit) > 0 : credit === 0);
+    if (voucherId !== undefined) {
+      check(
+        vouchers.get(voucherId) === line.date &&
+          invoiceId === "" &&
+          line.partyId === "" &&
+          voucherAccounts.includes(account),
+      );
+    } else {
+      const invoice = invoices.get(invoiceId);
+      check(invoice && invoice.status !== "draft" && invoice.partyId === line.partyId);
+      check(
+        (invoice.kind === "sale" && saleAccounts.includes(account)) ||
+          (invoice.kind === "purchase" && purchaseAccounts.includes(account)),
+      );
+    }
+    const group = groups.get(groupId);
+    if (!group) groups.set(groupId, { first: line, accounts: new Set([account]) });
+    else {
+      check(
+        group.first.date === line.date &&
+          group.first.voucherId === voucherId &&
+          group.first.invoiceId === invoiceId &&
+          !group.accounts.has(account),
+      );
+      group.accounts.add(account);
+    }
+  }
+  // Only vouchers affect opening adjustments. Other source descriptions are private.
+  const { rows, balances } = dayBookReport(
+    {
+      postings: books.postings,
+      vouchers: books.vouchers,
+      invoices: [],
+      parties: [],
+      notes: [],
+      payments: [],
+    },
+    { from, to },
+  );
+  const page = paged(rows);
+  return {
+    ...page,
+    from,
+    to,
+    totals: entryTotals(rows),
+    balances,
+    rows: page.rows.map(({ id, date, debit, credit, cash, bank, lines }) => ({
+      groupId: id,
+      date,
+      debit,
+      credit,
+      cash,
+      bank,
+      lines: lines.map(({ account, debit, credit }) => ({
+        account,
+        debit: String(debit),
+        credit: String(credit),
+      })),
+    })),
+  };
+}
+
 function report(companyId, books, name, args) {
   const { partyId, kind, status, offset = 0, limit = 20 } = args;
   check(books.company?.id === companyId);
@@ -214,6 +320,7 @@ function report(companyId, books, name, args) {
     nextOffset: offset + limit < rows.length ? offset + limit : null,
   });
   if (name === "aara_stock") return paged(stockRows(books, args));
+  if (name === "aara_day_book") return dayBook(books, args, paged);
   const rows = [];
   if (name === "aara_vouchers") {
     check(Array.isArray(books.vouchers));
@@ -307,7 +414,7 @@ export async function dispatch(msg, companyId, read = readBooks) {
             ? params.protocolVersion
             : versions[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "aara-books", version: "1.1.0" },
+          serverInfo: { name: "aara-books", version: "1.2.0" },
         },
       };
     }
@@ -318,11 +425,18 @@ export async function dispatch(msg, companyId, read = readBooks) {
     case "tools/call": {
       const tool = tools.find((t) => t.name === params.name);
       const args = params.arguments === undefined ? {} : params.arguments;
-      if (!tool || !valid(tool.inputSchema, args))
+      if (
+        !tool ||
+        !valid(tool.inputSchema, args) ||
+        (tool.name === "aara_day_book" && args.from > args.to)
+      )
         return error(-32602, "Invalid tool or arguments");
       try {
         const data = report(id(companyId), await read(companyId), tool.name, args);
-        return { result: { content: [{ type: "text", text: JSON.stringify(data) }] } };
+        const text = JSON.stringify(data, (_, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        );
+        return { result: { content: [{ type: "text", text }] } };
       } catch {
         return {
           result: {
@@ -376,7 +490,7 @@ if (
   (process.argv[1] && NodePath.resolve(process.argv[1]) === import.meta.filename)
 ) {
   const companyId = process.env.AARA_COMPANY_ID;
-  if (!companyId || !new RegExp(uuid.pattern).test(companyId)) {
+  if (!companyId || !uuidPattern.test(companyId)) {
     console.error("Set AARA_COMPANY_ID to one lowercase company UUID.");
     process.exit(1);
   }

@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type AriaAttributes,
@@ -29,6 +30,7 @@ type DateFieldProps = AriaAttributes & {
   nativeInput?: boolean;
   unstyled?: boolean;
   onChange?: (event: { target: Selection; currentTarget: Selection }) => void;
+  onValidityChange?: (valid: boolean) => void;
 };
 
 const months = [
@@ -292,6 +294,7 @@ export function DateField({
   value,
   defaultValue = "",
   onChange,
+  onValidityChange,
   name,
   form,
   id,
@@ -337,6 +340,10 @@ export function DateField({
           ? "Choose " + display(upper) + " or earlier."
           : "";
   const editable = !disabled && !readOnly;
+  const isValid = !editable || !error;
+  useLayoutEffect(() => {
+    onValidityChange?.(isValid);
+  }, [isValid, onValidityChange]);
   const showError = editable && !!error && (touched || text.length >= format.length);
   const title = "Choose " + type;
   function commit(next: string) {

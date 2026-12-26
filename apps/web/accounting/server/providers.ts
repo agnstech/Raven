@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import { draftInstruction, type Provider, type Model, type ChatRequest } from "../chat.ts";
 import { ravenInstruction } from "../ravenGuide.ts";
 import { Problem } from "./ledger.ts";
+import { captureAnswer, captureInstruction, captureRequest } from "./capture.ts";
 import { styleAnswer, styleInstruction, styleRequest, type StyleImage } from "./style.ts";
 
 interface Connection {
@@ -368,7 +369,7 @@ async function generate(connection: Connection, request: Generation, signal: Abo
     body: JSON.stringify({
       model: request.model,
       ...(cloud
-        ? { system, max_tokens: 1500, messages: [message] }
+        ? { system, max_tokens: system === captureInstruction ? 4096 : 1500, messages: [message] }
         : {
             stream: false,
             ...(image ? { format: "json" } : {}),
@@ -378,6 +379,15 @@ async function generate(connection: Connection, request: Generation, signal: Abo
   });
   if (!res.ok) throw new Error();
   const data = await res.json();
+  // A model can close the JSON object early even when it ran out of room for the bill.
+  if (
+    system === captureInstruction &&
+    (cloud ? data.stop_reason === "max_tokens" : data.done_reason === "length")
+  )
+    throw new Problem(
+      "The model stopped before finishing the bill. Try another model or enter it manually.",
+      502,
+    );
   return cloud
     ? data.content
         .filter((p: { type: string }) => p.type === "text")
@@ -441,8 +451,12 @@ export function providerService(discoverAll = catalog, run = generate) {
     );
     return { text: text.slice(0, 16000) };
   }
-  async function style(value: unknown, cancel: AbortSignal) {
-    const request = styleRequest(value);
+  async function vision(
+    request: ReturnType<typeof captureRequest>,
+    system: string,
+    prompt: string,
+    cancel: AbortSignal,
+  ) {
     if (!known.length) await list();
     const connection = known.find((c) => c.provider.id === request.provider);
     if (
@@ -452,18 +466,22 @@ export function providerService(discoverAll = catalog, run = generate) {
       !connection.provider.models.some((m) => m.id === request.model)
     )
       throw new Problem("Select an available vision provider and model.");
-    const text = await execute(
+    return execute(
       connection,
-      {
-        model: request.model,
-        effort: "",
-        system: styleInstruction,
-        prompt: "Visual preferences (JSON string): " + JSON.stringify(request.preferences),
-        image: request.image,
-      },
+      { model: request.model, effort: "", system, prompt, image: request.image },
       cancel,
     );
-    return styleAnswer(text);
+  }
+  async function style(value: unknown, cancel: AbortSignal) {
+    const request = styleRequest(value);
+    const prompt = "Visual preferences (JSON string): " + JSON.stringify(request.preferences);
+    return styleAnswer(await vision(request, styleInstruction, prompt, cancel));
+  }
+  async function capture(value: unknown, cancel: AbortSignal) {
+    const request = captureRequest(value);
+    return captureAnswer(
+      await vision(request, captureInstruction, "Transcribe this invoice.", cancel),
+    );
   }
   async function execute(connection: Connection, request: Generation, cancel: AbortSignal) {
     if (active >= 3) throw new Problem("Three requests are running. Wait or stop one.", 429);
@@ -491,5 +509,5 @@ export function providerService(discoverAll = catalog, run = generate) {
       active--;
     }
   }
-  return { list, ask, style };
+  return { list, ask, style, capture };
 }
