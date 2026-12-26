@@ -605,7 +605,11 @@ function Workpaper({
         <a className="ac-link" href={gstGuides[form]} target="_blank" rel="noreferrer">
           GST Portal guide <ArrowUpRight size={14} />
         </a>
-        {!salesOnly && (
+        {salesOnly ? (
+          <Button size="sm" variant="outline" onClick={() => go({ page: "portal" })}>
+            E-invoice &amp; e-way bills <ArrowUpRight />
+          </Button>
+        ) : (
           <Button size="sm" variant="outline" onClick={() => go({ page: "gstrmatch" })}>
             Review GSTR-2B <ArrowUpRight />
           </Button>

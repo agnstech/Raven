@@ -76,6 +76,17 @@
 .bl-notice svg {
   flex: none;
 }
+.bl-review-warning {
+  align-items: flex-start;
+}
+.bl-review-warning svg {
+  margin-top: 2px;
+}
+.bl-review-warning ul {
+  list-style: disc;
+  margin-block: 4px;
+  padding-inline-start: 16px;
+}
 .bl-form,
 .bl-box,
 .bl-paper {
@@ -260,6 +271,16 @@
   margin-top: 4px;
   color: #aaaab4;
   font-weight: 400;
+}
+.bl-portal {
+  padding-block: 14px;
+}
+.bl-portal .bl-link {
+  flex-wrap: nowrap;
+  text-align: start;
+}
+.bl-portal .bl-link svg {
+  flex: none;
 }
 .bl-payment {
   margin-top: 14px;

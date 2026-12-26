@@ -19,31 +19,32 @@ const bill = {
   id: "b1",
   number: "PUR-001",
   reference: " a/01 ",
-  party: { taxId: "27ABCDE1234F1Z5", name: "Demo Paper Co" },
+  party: { taxId: "27ABCCE1234F1Z2", name: "Demo Paper Co" },
+  company: { taxId: "27ABCCE9876F1Z6" },
   date: "2026-03-31",
   subtotal: 10000,
   tax: 1801,
   total: 11801,
   taxMode: "local",
 } as const;
-const row = "27abcde1234f1z5,Demo Paper Co,A/01,31-03-2026,118.01,100,0,9,9.01,0";
+const row = "27abcce1234f1z2,Demo Paper Co,A/01,31-03-2026,118.01,100,0,9,9.01,0";
 const statement = parse2B(template2B + "\n" + row);
 
 it("reads a two-level B2B worksheet with titles, quoted names, currency and Indian grouping", () => {
   const report = parse2B(
     [
       "\uFEFFForm GSTR-2B",
-      "GSTIN,27ABCDE9876F1Z5",
+      "GSTIN,27ABCCE9876F1Z6",
       "GSTIN of supplier,Trade/Legal name,Invoice details,,,,Taxable Value (₹),Tax Amount,,,,Supply Attract Reverse Charge",
       ",,Invoice number,Invoice type,Invoice Date,Invoice Value (₹),,Integrated Tax(₹),Central Tax(₹),State/UT Tax(₹),Cess(₹),",
       "1,2,3,4,5,6,7,8,9,10,11,12",
-      '27ABCDE1234F1Z5,"Demo, ""West""\nCo",0001,Regular,29/02/2024,"₹1,18,000.01","1,00,000",0,9000,9000.01,0,No',
+      '27ABCCE1234F1Z2,"Demo, ""West""\nCo",0001,Regular,29/02/2024,"₹1,18,000.01","1,00,000",0,9000,9000.01,0,No',
     ].join("\r\n"),
   );
   expect(report).toEqual([
     {
       line: 6,
-      gstin: "27ABCDE1234F1Z5",
+      gstin: "27ABCCE1234F1Z2",
       supplier: 'Demo, "West"\nCo',
       reference: "0001",
       date: "2024-02-29",
@@ -85,8 +86,8 @@ it("rejects the whole file on malformed headers, unsupported rows, invalid dates
 });
 
 it("checks the recipient above the table and on every row without confusing it with the supplier", () => {
-  const first = "29ABCDE5678G1Z2";
-  const other = "27ABCDE9876F1Z5";
+  const first = "29ABCCE5678G1Z8";
+  const other = "27ABCCE9876F1Z6";
   const csv = template2B + "\n" + row;
   expect(parse2B("GSTIN,," + first.toLowerCase() + "\n" + csv, first)).toHaveLength(1);
   expect(() => parse2B("GSTIN of recipient: " + other + "\n" + csv, first)).toThrow(
@@ -96,11 +97,47 @@ it("checks the recipient above the table and on every row without confusing it w
   const mixed = [template2B + ",Recipient GSTIN", row + "," + first, row + "," + other].join("\n");
   expect(() => parse2B(mixed, first)).toThrow(/Line 3.*Recipient GSTIN/);
   expect(parse2B(csv, first)).toHaveLength(1);
+  expect(() => parse2B(csv.replace("1z2,", "1z3,"), first)).toThrow(
+    /Line 2.*Supplier GSTIN.*check(sum| digit)/i,
+  );
+  expect(() => parse2B(csv.replace("27abcce1234f1z2", "00ABCCE1234F1ZI"), first)).toThrow(
+    /Line 2.*Supplier GSTIN.*state code/i,
+  );
+  expect(() => parse2B("GSTIN,29ABCCE5678G1Z9\n" + csv)).toThrow(
+    /Line 1.*Recipient GSTIN.*check(sum| digit)/i,
+  );
+  expect(() => parse2B("GSTIN," + first + "\n" + csv, "27ABCCE9876F1Z7")).toThrow(
+    /company GSTIN.*checksum/i,
+  );
+  expect(parse2B(csv, "")).toHaveLength(1);
+});
+
+it("keeps invalid saved GSTINs and tax mode conflicts open despite agreeing figures", () => {
+  const badId = "27ABCCE9876F1Z7";
+  const bills = [
+    { ...bill, company: { taxId: badId } },
+    { ...bill, company: { taxId: "99ABCCE1234F1ZR" } },
+    { ...bill, company: { taxId: "" } },
+    { ...bill, placeOfSupply: "27 Karnataka" },
+    { ...bill, placeOfSupply: "Karnataka" },
+  ];
+  for (const candidate of bills) {
+    const group = match2B([candidate], statement, "2026-03")[0]!;
+    expect(group.status).toBe("Check bill");
+    expect(reviewOptions2B(group)).not.toContain("Reviewed");
+    expect(totals2B([group])).toMatchObject({ difference: 0n, taxDifference: 0n });
+    expect(export2B([group], "2026-03", "Demo")).toContain(group.reason);
+  }
+  expect(match2B([bill], statement, "2026-03", badId)[0]?.status).toBe("Check bill");
+  const supplier = { ...bill, party: { ...bill.party, taxId: badId } };
+  const groups = match2B([supplier], [{ ...statement[0]!, gstin: badId }], "2026-03");
+  expect(groups.map((g) => g.status)).toEqual(["Only in 2B", "Check bill"]);
+  expect(groups[1]?.reason).toMatch(/Supplier GSTIN.*check(sum| digit)/i);
 });
 
 it("flags identical figures when the saved recipient differs or the invoice postdates the selected month", () => {
-  const frozen = { ...bill, company: { taxId: "29ABCDE5678G1Z2" } };
-  const group = match2B([frozen], statement, "2026-03", "27ABCDE9876F1Z5")[0]!;
+  const frozen = { ...bill, company: { taxId: "29ABCCE5678G1Z8" } };
+  const group = match2B([frozen], statement, "2026-03", "27ABCCE9876F1Z6")[0]!;
   expect(group.status).toBe("Check bill");
   expect(group.reason).toContain("recipient GSTIN");
   expect(match2B([frozen], statement, "2026-03", frozen.company.taxId)[0]?.status).toBe("Matched");
@@ -128,7 +165,7 @@ it("uses the supplier reference and invoice FY, retaining late invoices and excl
   for (const different of [
     { ...bill, reference: "A01" },
     { ...bill, reference: "A/1" },
-    { ...bill, party: { ...bill.party, taxId: "29ABCDE5678G1Z2" } },
+    { ...bill, party: { ...bill.party, taxId: "29ABCCE5678G1Z8" } },
   ]) {
     expect(match2B([different], statement, "2026-03").map((g) => g.status)).toEqual([
       "Only in books",
@@ -243,10 +280,10 @@ it("keeps ambiguous groups open in filters and CSV even when both totals balance
     "2026-03",
   )[0]!;
   const wrongRecipient = match2B(
-    [{ ...bill, company: { taxId: "29ABCDE5678G1Z2" } }],
+    [{ ...bill, company: { taxId: "29ABCCE5678G1Z8" } }],
     statement,
     "2026-03",
-    "27ABCDE9876F1Z5",
+    "27ABCCE9876F1Z6",
   )[0]!;
   for (const group of [duplicate, wrongRecipient]) {
     expect(reviewOptions2B(group)).toEqual(["To review", "Follow up"]);

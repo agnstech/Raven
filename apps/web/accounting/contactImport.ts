@@ -1,4 +1,5 @@
 import type { Party } from "./books";
+import { inspectGstin } from "./gstin.ts";
 
 type Contact = Omit<Party, "id">;
 export type Mapping = Record<keyof Contact, number>;
@@ -235,6 +236,7 @@ export function previewContacts(
     const email = read("email");
     const address = read("address");
     const taxId = read("taxId").toUpperCase();
+    const { kind, message, state } = inspectGstin(taxId);
     const issues: string[] = [];
     function checkDuplicate(seen: Map<string, number>, value: string, label: string) {
       if (!value) return;
@@ -252,12 +254,12 @@ export function previewContacts(
     if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+$/.test(email)))
       issues.push("Check email");
     if (address.length > 2000) issues.push("Address exceeds 2,000 characters");
-    if (taxId && !/^[A-Z0-9]{15}$/.test(taxId)) issues.push("GSTIN needs 15 letters or digits");
+    if (kind === "invalid") issues.push(message);
     checkDuplicate(names, name.toLowerCase(), "Name");
     checkDuplicate(taxes, taxId, "GSTIN");
     const details = { name, phone, email, address, taxId };
     if (role && !issues.length) parties.push({ ...details, role });
-    return { line, ...details, role: role || rawRole, issues };
+    return { line, ...details, role: role || rawRole, gstin: { kind, message, state }, issues };
   });
   const problems = rows.filter((row) => row.issues.length);
   let error = "";

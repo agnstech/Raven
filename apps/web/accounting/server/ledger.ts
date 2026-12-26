@@ -1,3 +1,5 @@
+import { inspectGstin } from "../gstin.ts";
+import type { PortalRecord } from "../portal.ts";
 import { yearEnd } from "../yearEnd.ts";
 import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
@@ -63,13 +65,17 @@ function date(value: string) {
   );
   return value;
 }
-function details(input: Details) {
+function details(input: Details, previousTaxId = "") {
   record(input);
-  const taxId = field(input.taxId, 15).toUpperCase();
-  check(
-    !taxId || /^[A-Z0-9]{15}$/.test(taxId),
-    "Enter the 15 characters of the GSTIN or leave it blank.",
-  );
+  // Keep restored IDs verbatim when the user edits unrelated contact details.
+  const unchanged =
+    typeof input.taxId === "string" &&
+    input.taxId.trim().toUpperCase() === previousTaxId.trim().toUpperCase();
+  const taxId = unchanged ? previousTaxId : field(input.taxId, 15).toUpperCase();
+  if (!unchanged) {
+    const result = inspectGstin(taxId);
+    check(result.kind !== "invalid", "GSTIN: " + result.message);
+  }
   return {
     name: field(input.name, 160, true),
     phone: field(input.phone, 50),
@@ -82,10 +88,11 @@ function profile(
   id: string,
   command: Extract<Command, { type: "createCompany" | "updateCompany" }>,
   template = defaultTemplate,
+  previousTaxId = "",
 ): Company {
   const prefix = field(command.prefix, 10, true);
   check(/^[a-zA-Z0-9/-]+$/.test(prefix), "Use letters, digits, slashes or hyphens in the prefix.");
-  return { id, ...details(command.details), prefix, template };
+  return { id, ...details(command.details, previousTaxId), prefix, template };
 }
 
 type Request = { companyId: string | null; revision: number; requestId: string; command: Command };
@@ -126,6 +133,8 @@ export class Ledger {
         company TEXT NOT NULL REFERENCES companies(id), collection TEXT NOT NULL,
         id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(company,collection,id)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS portal_invoice ON entries(company,json_extract(data,'$.invoiceId')) WHERE collection='portalRecords';
+      CREATE INDEX IF NOT EXISTS portal_number ON entries(company,json_extract(data,'$.number')) WHERE collection='portalRecords';
       CREATE INDEX IF NOT EXISTS advance_party ON entries(company,json_extract(data,'$.partyId')) WHERE collection='advances';
       CREATE INDEX IF NOT EXISTS entry_pages ON entries(company,collection);
       CREATE INDEX IF NOT EXISTS bank_movements ON entries(company,json_extract(data,'$.groupId'))
@@ -207,6 +216,7 @@ export class Ledger {
       postings: [],
       vouchers: [],
       advances: [],
+      portalRecords: [],
       customAccounts: [],
       stockItems: [],
       reconciliations: [],
@@ -259,7 +269,8 @@ export class Ledger {
       let change: ReturnType<typeof applyVoucher> | undefined;
       let detail = "";
       if (command.type === "createCompany" || command.type === "updateCompany") {
-        const name = details(command.details).name;
+        record(command.details);
+        const name = field(command.details.name, 160, true);
         check(
           !this.db
             .prepare(
@@ -380,7 +391,9 @@ export class Ledger {
       this.db.prepare("UPDATE companies SET profile=? WHERE id=?").run(JSON.stringify(updated), id);
       return id;
     };
-    const lookup = <K extends "advances" | "invoices" | "parties" | "quotations" | "orders">(
+    const lookup = <
+      K extends "advances" | "invoices" | "parties" | "quotations" | "orders" | "portalRecords",
+    >(
       collection: K,
       key: string,
     ) => {
@@ -394,6 +407,7 @@ export class Ledger {
         parties: "Contact",
         quotations: "Quotation",
         orders: "Purchase order",
+        portalRecords: "Portal reference",
       };
       check(row, label[collection] + " not found.", 404);
       return JSON.parse(String(row.data)) as NonNullable<Books[K]>[number];
@@ -509,7 +523,7 @@ export class Ledger {
         );
         const existing = entries("parties");
         const names = new Set(existing.map((p) => p.name.toLowerCase()));
-        const gst = new Set(existing.map((p) => p.taxId).filter(Boolean));
+        const gst = new Set(existing.map((p) => p.taxId.trim().toUpperCase()).filter(Boolean));
         for (const party of c.parties) {
           const data = details(party);
           check(
@@ -654,7 +668,7 @@ export class Ledger {
         return upsert[0]?.id ?? remove[0] ?? id;
       }
       case "updateCompany":
-        return saveProfile({ ...company, ...profile(id, c, company.template) });
+        return saveProfile({ ...company, ...profile(id, c, company.template, company.taxId) });
       case "saveTemplate": {
         const t = c.template;
         record(t);
@@ -703,8 +717,8 @@ export class Ledger {
         });
       }
       case "saveParty": {
-        const data = details(c.party);
-        if (c.id !== undefined) lookup("parties", c.id);
+        const previous = c.id !== undefined ? lookup("parties", c.id) : undefined;
+        const data = details(c.party, previous?.taxId);
         check(["customer", "supplier", "both"].includes(c.party.role), "Invalid contact role.");
         return this.put(id, "parties", {
           ...data,
@@ -959,11 +973,110 @@ export class Ledger {
         this.put(id, "invoices", { ...invoice, credited });
         return this.put(id, "notes", note);
       }
+      case "recordPortal": {
+        const invoice = find(c.invoiceId);
+        check(
+          invoice.kind === "sale" && invoice.status === "issued",
+          "Choose an issued sales invoice.",
+        );
+        check(c.kind === "irn" || c.kind === "eway", "Select an IRN or individual e-way bill.");
+        const irn = c.kind === "irn";
+        const when = date(c.date);
+        check(
+          when >= invoice.date && when <= today(),
+          "Enter a date from the invoice date through today.",
+        );
+        const number = field(c.number, 64, true).toLowerCase();
+        if (irn)
+          check(/^[a-f0-9]{64}$/.test(number), "Enter the 64 hexadecimal characters of the IRN.");
+        else
+          check(
+            /^\d{12}(?:\d{2})?$/.test(number),
+            "Enter a 12 or 14 digit individual e-way bill number.",
+          );
+        const ack = field(c.ack === undefined ? "" : c.ack, 15);
+        const vehicle = field(c.vehicle === undefined ? "" : c.vehicle, 20).toUpperCase();
+        const validThrough = c.validThrough === undefined ? "" : c.validThrough;
+        check(
+          typeof validThrough === "string" &&
+            (!validThrough || (!irn && date(validThrough) >= when)),
+          "Check the e-way bill validity date.",
+        );
+        check(
+          !vehicle || (!irn && /^[A-Z0-9][A-Z0-9 -]{0,19}$/.test(vehicle)),
+          "Check the e-way bill vehicle number.",
+        );
+        check(
+          !ack || (irn && /^\d{15}$/.test(ack)),
+          "Enter a 15 digit IRN acknowledgement number or leave it blank.",
+        );
+        check(
+          !this.db
+            .prepare(
+              "SELECT 1 FROM entries WHERE company=? AND collection='portalRecords' AND json_extract(data,'$.number')=? AND json_extract(data,'$.inactive') IS NOT 'mistake' LIMIT 1",
+            )
+            .get(id, number),
+          "This number has already been recorded.",
+        );
+        if (irn)
+          check(
+            !this.db
+              .prepare(
+                "SELECT 1 FROM entries WHERE company=? AND collection='portalRecords' AND json_extract(data,'$.invoiceId')=? AND json_extract(data,'$.kind')='irn' AND json_extract(data,'$.inactive') IS NULL LIMIT 1",
+              )
+              .get(id, invoice.id),
+            "This invoice already has an active IRN.",
+          );
+        const reference: PortalRecord = {
+          id: NodeCrypto.randomUUID(),
+          invoiceId: invoice.id,
+          kind: c.kind,
+          date: when,
+          number,
+          ...(ack ? { ack } : {}),
+          ...(validThrough ? { validThrough } : {}),
+          ...(vehicle ? { vehicle } : {}),
+        };
+        describe(
+          invoice.number + " - " + (irn ? "IRN" : "E-way bill") + " ending " + number.slice(-6),
+        );
+        return this.put(id, "portalRecords", reference);
+      }
+      case "retirePortal": {
+        const reference = lookup("portalRecords", c.id);
+        check(!reference.inactive, "This reference is already inactive.");
+        check(
+          c.inactive === "cancelled" || c.inactive === "mistake",
+          "Choose a correction or external cancellation.",
+        );
+        const reason = field(c.reason, 500, true);
+        const invoice = find(reference.invoiceId);
+        describe(
+          invoice.number +
+            " - " +
+            (reference.kind === "irn" ? "IRN" : "E-way bill") +
+            " ending " +
+            reference.number.slice(-6) +
+            " - " +
+            c.inactive +
+            " - " +
+            reason,
+        );
+        return this.put(id, "portalRecords", { ...reference, inactive: c.inactive, reason });
+      }
       case "voidInvoice": {
         const invoice = find(c.id);
         check(
           invoice.status === "issued" && invoice.paid === 0,
           "Only unpaid issued documents can be voided.",
+        );
+        check(
+          !this.db
+            .prepare(
+              "SELECT 1 FROM entries WHERE company=? AND collection='portalRecords' AND json_extract(data,'$.invoiceId')=? AND json_extract(data,'$.inactive') IS NULL LIMIT 1",
+            )
+            .get(id, invoice.id),
+          "Review active portal references before voiding this invoice.",
         );
         check(!invoice.credited, "Reverse the active notes before voiding this document.");
         writable(invoice.date);

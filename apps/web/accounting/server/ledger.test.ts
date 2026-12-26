@@ -78,7 +78,7 @@ NodeTest.test(
     const batch = request(initial, {
       type: "importParties",
       parties: [
-        { ...emptyDetails, name: " Example, Co ", role: "customer", taxId: "12abcde1234f1z5" },
+        { ...emptyDetails, name: " Example, Co ", role: "customer", taxId: "12aaacb1234f1zk" },
         { ...emptyDetails, name: "Depot", role: "supplier" },
       ],
     });
@@ -87,7 +87,7 @@ NodeTest.test(
     NodeAssert.deepEqual(
       books.parties.slice(1).map(({ name, role, taxId }) => [name, role, taxId]),
       [
-        ["Example, Co", "customer", "12ABCDE1234F1Z5"],
+        ["Example, Co", "customer", "12AAACB1234F1ZK"],
         ["Depot", "supplier", ""],
       ],
     );
@@ -101,12 +101,12 @@ NodeTest.test(
       ],
     );
 
-    const first = { ...emptyDetails, name: "New", role: "both", taxId: "22ABCDE1234F1Z5" } as const;
+    const first = { ...emptyDetails, name: "New", role: "both", taxId: "22AAACB1234F1ZJ" } as const;
     for (const duplicate of [
       { name: " depot ", taxId: "" },
-      { name: "Other", taxId: "12abcde1234f1z5" },
+      { name: "Other", taxId: "12aaacb1234f1zk" },
       { name: " NEW ", taxId: "" },
-      { name: "Other", taxId: "22abcde1234f1z5" },
+      { name: "Other", taxId: "22aaacb1234f1zj" },
     ]) {
       const parties = [first, { ...first, ...duplicate }];
       NodeAssert.throws(
@@ -475,5 +475,89 @@ NodeTest.test(
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  },
+);
+
+NodeTest.test(
+  "new GSTINs require a check digit while legacy IDs do not block unrelated edits",
+  (t) => {
+    const { ledger } = setup(t);
+    const bad = "29AAACB1234F1Z0";
+    const good = "29AAACB1234F1Z5";
+    const details = { ...emptyDetails, name: "Billing", taxId: bad };
+    NodeAssert.throws(
+      () => ledger.execute(request(null, { type: "createCompany", prefix: "INV", details })),
+      /GSTIN/i,
+    );
+    const books = create(ledger);
+    const party = { ...books.parties[0]!, taxId: bad };
+    NodeAssert.throws(() => ledger.execute(request(books, { type: "saveParty", party })), /GSTIN/i);
+    NodeAssert.throws(
+      () =>
+        ledger.execute(
+          request(books, {
+            type: "importParties",
+            parties: [
+              { ...party, name: "First supplier", taxId: good },
+              { ...party, name: "Last supplier" },
+            ],
+          }),
+        ),
+      /GSTIN/i,
+    );
+    NodeAssert.throws(
+      () => ledger.execute(request(books, { type: "updateCompany", prefix: "INV", details })),
+      /GSTIN/i,
+    );
+    NodeAssert.deepEqual(ledger.read(null), books);
+    ledger["db"]
+      .prepare("UPDATE companies SET profile=json_set(profile,'$.taxId',?) WHERE id=?")
+      .run(bad, books.company!.id);
+    ledger["db"]
+      .prepare(
+        "UPDATE entries SET data=json_set(data,'$.taxId',?) WHERE collection='parties' AND id=?",
+      )
+      .run(bad, party.id);
+    const updated = ledger.execute(
+      request(books, { type: "updateCompany", prefix: "INV", details }),
+    );
+    NodeAssert.equal(updated.company!.taxId, bad);
+    const edited = ledger.execute(
+      request(updated, { type: "saveParty", id: party.id, party: { ...party, name: "Updated" } }),
+    );
+    NodeAssert.equal(edited.parties[0]!.taxId, bad);
+    NodeAssert.throws(
+      () =>
+        ledger.execute(
+          request(edited, {
+            type: "saveParty",
+            id: party.id,
+            party: { ...party, taxId: bad.slice(0, -1) + "8" },
+          }),
+        ),
+      /GSTIN/i,
+    );
+    const corrected = ledger.execute(
+      request(edited, {
+        type: "saveParty",
+        id: party.id,
+        party: { ...party, taxId: good.toLowerCase() },
+      }),
+    );
+    NodeAssert.equal(corrected.parties[0]!.taxId, good);
+    const legacy = " legacy-id ";
+    ledger["db"]
+      .prepare(
+        "UPDATE entries SET data=json_set(data,'$.taxId',?) WHERE collection='parties' AND id=?",
+      )
+      .run(legacy, party.id);
+    const preserved = ledger.execute(
+      request(corrected, {
+        type: "saveParty",
+        id: party.id,
+        party: { ...party, name: "Renamed", taxId: "LEGACY-ID" },
+      }),
+    );
+    NodeAssert.equal(preserved.parties[0]!.taxId, legacy);
   },
 );

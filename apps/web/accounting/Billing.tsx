@@ -19,7 +19,16 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  LockKeyhole,
+  Pencil,
+  Plus,
+  Printer,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { appliedAdvance, availableAdvance } from "./advances.ts";
@@ -37,6 +46,7 @@ import {
   type Item,
   type Route,
 } from "./books.ts";
+import { inspectGstin, gstStateCode } from "./gstin.ts";
 import { rateText, stockBalances, stockQuantities } from "./inventory.ts";
 import { paymentDueDate } from "./quotations.ts";
 import { ControlSelect } from "./ControlSelect";
@@ -346,6 +356,53 @@ function linkedOrder(books: ScreenProps["books"], d?: Invoice) {
     : undefined;
 }
 
+function GstReview({
+  company,
+  party,
+  input,
+}: {
+  company: Details;
+  party: Details;
+  input: DocumentInput;
+}) {
+  const sale = input.kind === "sale";
+  const companyGstin = inspectGstin(company.taxId);
+  const partyGstin = inspectGstin(party.taxId);
+  const supplier = sale ? companyGstin : partyGstin;
+  const place = gstStateCode(input.placeOfSupply ?? "");
+  const { taxMode } = input;
+  const warnings: string[] = [];
+  if (companyGstin.kind === "invalid") warnings.push(`Company GSTIN. ${companyGstin.message}`);
+  if (partyGstin.kind === "invalid")
+    warnings.push(`${sale ? "Customer" : "Supplier"} GSTIN. ${partyGstin.message}`);
+  if (
+    supplier.kind === "standard" &&
+    place &&
+    (taxMode === "local" || taxMode === "interstate") &&
+    (supplier.stateCode === place) !== (taxMode === "local")
+  ) {
+    const treatment = taxMode === "local" ? "intra-state (CGST + SGST)" : "inter-state (IGST)";
+    warnings.push(
+      `The supplier GSTIN has state code ${supplier.stateCode} and the place of supply has code ${place}. Check the selected ${treatment} GST treatment.`,
+    );
+  }
+  if (!warnings.length) return null;
+  return (
+    <div className="bl-notice bl-review-warning">
+      <TriangleAlert size={16} aria-hidden="true" />
+      <div>
+        <strong>GST details to review</strong>
+        <ul>
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+        <p>You can still issue this {sale ? "invoice" : "purchase bill"}.</p>
+      </div>
+    </div>
+  );
+}
+
 function Compose({
   p,
   r,
@@ -585,6 +642,7 @@ function Compose({
                 })}
             </div>
           </div>
+          <GstReview company={books.company} party={party} input={input} />
           <Paper
             doc={{
               ...input,
@@ -883,6 +941,12 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const returns = books.notes.filter((n) => n.invoiceId === d.id);
   const order = linkedOrder(books, d);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
+  const activePortalKinds = new Set(
+    (books.portalRecords ?? [])
+      .filter((record) => sale && open && record.invoiceId === d.id && !record.inactive)
+      .map((record) => record.kind),
+  );
+  const hasActivePortalReferences = activePortalKinds.size > 0;
   const advanceApplied = appliedAdvance(books, d.id);
   const asOf = today();
   const canApplyAdvance =
@@ -925,7 +989,8 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
       onConfirm: removeConfirmed,
     });
   }
-  async function removeConfirmed() {
+  const removeConfirmed = useStableCallback(async () => {
+    if (busy || hasActivePortalReferences) return;
     try {
       await save({ type: draft ? "deleteDraft" : "voidInvoice", id: d.id });
       if (draft) {
@@ -935,7 +1000,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     } catch (e) {
       fail(message(e));
     }
-  }
+  });
   const doc = draft
     ? {
         ...d,
@@ -1022,6 +1087,27 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                         : "Paid in full"}
             </p>
           </div>
+          {sale && open && (
+            <div className="bl-box bl-portal">
+              <button
+                type="button"
+                className="bl-link"
+                onClick={() => go({ page: "portal", invoiceId: d.id })}
+              >
+                E-invoice &amp; e-way bills <ArrowRight size={13} aria-hidden="true" />
+              </button>
+              <p>
+                {hasActivePortalReferences
+                  ? `Active locally · ${Array.from(activePortalKinds, (kind) =>
+                      kind === "irn" ? "IRN" : "E-way bill",
+                    ).join(", ")}`
+                  : "No active local references"}
+              </p>
+              {hasActivePortalReferences && (
+                <p id="bl-portal-void">Voiding is blocked while these references are active.</p>
+              )}
+            </div>
+          )}
           {d.quotationId && (
             <button
               className="bl-box text-left hover:underline"
@@ -1113,7 +1199,13 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
             </div>
           )}
           {(draft || (open && !d.paid && !d.credited)) && (
-            <Button variant="outline" className="bl-danger" disabled={busy} onClick={remove}>
+            <Button
+              variant="outline"
+              className="bl-danger"
+              disabled={busy || hasActivePortalReferences}
+              aria-describedby={hasActivePortalReferences ? "bl-portal-void" : undefined}
+              onClick={remove}
+            >
               <Trash2 />
               {draft ? "Delete draft" : sale ? "Void invoice" : "Void bill"}
             </Button>

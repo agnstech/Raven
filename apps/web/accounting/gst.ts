@@ -1,6 +1,7 @@
 import type { Advance, AdvanceEvent } from "./advances.ts";
 import { totals, type Books, type Invoice, type Party } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
+import { gstStateCode, inspectGstin } from "./gstin.ts";
 import type { Note } from "./notes.ts";
 
 type Register = Pick<Books, "invoices" | "notes" | "postings" | "advances"> &
@@ -17,8 +18,29 @@ export const checks = [
 type Check = (typeof checks)[number];
 type Flag = { check: Check; message: string };
 
-const modes = { local: "Intra-state", interstate: "Inter-state", none: "No tax" };
-const gstin = /^\d{2}[A-Z0-9]{13}$/i;
+export const gstTaxModes = { local: "Intra-state", interstate: "Inter-state", none: "No tax" };
+
+export function gstinIssue(id: ReturnType<typeof inspectGstin>, role: string) {
+  if (id.kind === "empty") return role + " GSTIN missing. Confirm registration status.";
+  return id.kind === "standard" ? "" : role + " GSTIN · " + id.message;
+}
+
+export function placeOfSupplyIssue(
+  place: string,
+  supplierCode: string,
+  taxMode: Invoice["taxMode"],
+) {
+  if (!place) return "Confirm the place of supply on the source document.";
+  const code = gstStateCode(place);
+  if (!code) return "Check the place of supply for an unknown or conflicting state name or code.";
+  if (
+    supplierCode &&
+    (taxMode === "local" || taxMode === "interstate") &&
+    (code === supplierCode) !== (taxMode === "local")
+  )
+    return `Check the ${gstTaxModes[taxMode].toLowerCase()} tax mode against supplier state ${supplierCode} and place of supply ${code}. Confirm any special treatment.`;
+  return "";
+}
 
 function split(mode: Invoice["taxMode"], tax: bigint, localShare?: bigint) {
   // Match Raven's printed document, including the spare paise on local tax.
@@ -100,29 +122,24 @@ function review(invoice: Invoice, note: Note | undefined, entry: Journal | undef
   const { company, party, taxMode, items } = invoice;
   const place = invoice.placeOfSupply?.trim() ?? "";
   const sale = invoice.kind === "sale";
+  const companyId = inspectGstin(company.taxId);
+  const partyId = inspectGstin(party.taxId);
   for (const [role, id] of [
-    ["Company", company.taxId],
-    [sale ? "Customer" : "Supplier", party.taxId],
+    ["Company", companyId],
+    [sale ? "Customer" : "Supplier", partyId],
   ] as const) {
-    if (!id.trim()) flag("GSTIN", role + " GSTIN missing. Confirm registration status.");
-    else if (!gstin.test(id))
-      flag("GSTIN", "Check the format of the " + role.toLowerCase() + " tax ID.");
+    const issue = gstinIssue(id, role);
+    if (issue) flag("GSTIN", issue);
   }
-  if (!place) flag("Place of supply", "Confirm the place of supply on the source document.");
+  const supplier = sale ? companyId : partyId;
+  const placeIssue = placeOfSupplyIssue(
+    place,
+    supplier.kind === "standard" ? supplier.stateCode : "",
+    taxMode,
+  );
+  if (placeIssue) flag("Place of supply", placeIssue);
   if (sale && (!company.address.trim() || !party.address.trim()))
     flag("Address", "Seller or buyer address missing. Confirm the address if e-invoicing applies.");
-  const supplier = sale ? company : party;
-  const code = /^(\d{2})\b/.exec(place)?.[1];
-  if (
-    code &&
-    gstin.test(supplier.taxId) &&
-    (taxMode === "local" || taxMode === "interstate") &&
-    (code === supplier.taxId.slice(0, 2)) !== (taxMode === "local")
-  )
-    flag(
-      "Place of supply",
-      "Check the supplier state code and place against the selected tax mode, including any special treatment.",
-    );
   if (!taxMode) flag("Tax", "Confirm the missing tax mode before allocating tax.");
   if (sale && !/^[a-z0-9/-]{1,16}$/i.test(doc.number))
     flag("Document", "Check the document number, length and characters.");
@@ -167,7 +184,7 @@ function review(invoice: Invoice, note: Note | undefined, entry: Journal | undef
     total: sign * BigInt(doc.total),
     date: entry?.date ?? doc.date,
     posted: !!entry,
-    mode: taxMode ? modes[taxMode] : "Unspecified",
+    mode: taxMode ? gstTaxModes[taxMode] : "Unspecified",
     type: note
       ? note.kind === "credit"
         ? "Credit note"

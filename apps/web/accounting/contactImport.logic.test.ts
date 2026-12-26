@@ -4,21 +4,34 @@ import { matchColumns, parseContactCsv, previewContacts, template } from "./cont
 it("maps Tally and BUSY headers, preserves quoted text and leading zeroes, and ignores balances", () => {
   const csv = parseContactCsv(
     "\uFEFFLedger Name,Under,Mobile No.,E-mail ID,GSTIN/UIN,Address,Opening Balance\r\n" +
-      '"Rai, ""A""",Sundry Debtors,0012345,a@example.org,27abcde1234f1z5,"12, Hill\r\nPune",200\r\n' +
-      "\r\nMitra,Sundry Creditors,,,,,0\r\n",
+      '"Rai, ""A""",Sundry Debtors,0012345,a@example.org,27abcpa1234f1zf,"12, Hill\r\nPune",200\r\n' +
+      "\r\nMitra,Sundry Creditors,,,,,0\r\n" +
+      "Historic,Sundry Creditors,,,28ABCPA1234F1Z0,,0\r\n",
   );
   const preview = previewContacts(csv, matchColumns(csv.headers), "", []);
-  expect(preview.rows.map((r) => r.line)).toEqual([2, 5]);
+  expect(preview.rows.map((r) => r.line)).toEqual([2, 5, 6]);
+  expect(preview.rows.map((row) => row.gstin.kind)).toEqual(["standard", "empty", "review"]);
+  expect(preview.rows[0]?.gstin.state).toBe("Maharashtra");
+  expect(preview.rows[2]?.gstin.state).toBe("Andhra Pradesh");
+  expect(preview.problems).toEqual([]);
   expect(preview.parties).toEqual([
     {
       name: 'Rai, "A"',
       role: "customer",
       phone: "0012345",
       email: "a@example.org",
-      taxId: "27ABCDE1234F1Z5",
+      taxId: "27ABCPA1234F1ZF",
       address: "12, Hill\nPune",
     },
     { name: "Mitra", role: "supplier", phone: "", email: "", taxId: "", address: "" },
+    {
+      name: "Historic",
+      role: "supplier",
+      phone: "",
+      email: "",
+      taxId: "28ABCPA1234F1Z0",
+      address: "",
+    },
   ]);
 });
 
@@ -47,14 +60,14 @@ it("reads tab-delimited exports, including a blank first header and embedded sep
 
 it("blocks the entire batch for name and GSTIN collisions in Contacts and within the CSV", () => {
   const csv = parseContactCsv(
-    "Party Name,GST No\n First ,27abcde1234f1z5\nFIRST,\nOther,27ABCDE1234F1Z5\n old ,\nNext,09abcde1234f1z5",
+    "Party Name,GST No\n First ,27abcpa1234f1zf\nFIRST,\nOther,27ABCPA1234F1ZF\n old ,\nNext,09abcpa1234f1zd",
   );
   const result = previewContacts(csv, matchColumns(csv.headers), "customer", [
     {
       id: "1",
       name: "Old ",
       role: "both",
-      taxId: "09ABCDE1234F1Z5",
+      taxId: "09ABCPA1234F1ZD",
       phone: "",
       address: "",
       email: "",
@@ -71,11 +84,13 @@ it("blocks the entire batch for name and GSTIN collisions in Contacts and within
 
 it("never silently substitutes a role for an unknown group or drops invalid data", () => {
   const csv = parseContactCsv(
-    `${template}\nValid,Both,,,,\n,Cash,${"0".repeat(51)},bad,123,${"x".repeat(2001)}\n${"x".repeat(161)},Supplier,,,,`,
+    `${template}\nValid,Both,,,,\n,Cash,${"0".repeat(51)},bad,27ABCPA1234F1Z0,${"x".repeat(2001)}\n${"x".repeat(161)},Supplier,,,,`,
   );
   const result = previewContacts(csv, matchColumns(csv.headers), "customer", []);
   expect(result.parties).toEqual([]);
   expect(result.problems.map((row) => row.issues.length)).toEqual([6, 1]);
+  expect(result.problems[0]?.gstin).toMatchObject({ kind: "invalid", state: "Maharashtra" });
+  expect(result.problems[0]?.issues).toContain(result.problems[0]?.gstin.message);
 });
 
 it("rejects malformed quoting, shifted columns, binary content and empty lists", () => {

@@ -31,7 +31,7 @@ export function validateSnapshot(db: NodeSqlite.DatabaseSync) {
   if (
     db
       .prepare(
-        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes','customAccounts','advances')",
+        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes','customAccounts','advances','portalRecords')",
       )
       .get() ||
     db
@@ -84,6 +84,9 @@ export async function backupBeforeUpgrade(directory: string) {
         .get() &&
       reader
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='advance_party'")
+        .get() &&
+      reader
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='portal_number'")
         .get()
     )
       return;

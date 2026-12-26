@@ -39,7 +39,7 @@ $runtime = @(
     'README.md', 'Start Raven.cmd', 'books.ts', 'chat.ts', 'costing.ts', 'draft.ts',
     'idleLock.ts', 'dayBook.ts', 'purchaseCapture.ts', 'voucherResult.ts', 'changes.ts',
     'server/capture.ts', 'server/capture.test.ts', 'server/idleLock.test.ts',
-    'server/openingImport.test.ts', 'yearEnd.ts', 'server/yearEnd.test.ts', 'financialStatements.ts', 'gst.ts', 'inventory.ts', 'notes.ts', 'quotations.ts',
+    'server/openingImport.test.ts', 'gstin.ts', 'portal.ts', 'server/portal.test.ts', 'yearEnd.ts', 'server/yearEnd.test.ts', 'financialStatements.ts', 'gst.ts', 'inventory.ts', 'notes.ts', 'quotations.ts',
     'reconciliation.ts', 'vouchers.ts', 'purchaseOrders.ts', 'allocation.ts', 'ravenGuide.ts',
     'server/advances.ts', 'advances.ts', 'server/advances.test.ts',
     'server/workspace.ts', 'server/booksJson.ts', 'ownerSessions.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',

@@ -1,9 +1,10 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, CalendarDays, Check, HardDrive, IndianRupee } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { emptyDetails, type Company, type Details, type ScreenProps } from "./books";
 import { Brand, Initial, labelClass, textBox } from "./Common";
+import { inspectGstin } from "./gstin.ts";
 import "./onboarding.css";
 
 type SaveProps = Pick<ScreenProps, "save" | "busy">;
@@ -12,6 +13,77 @@ type Issues = Partial<Record<keyof Profile, string>>;
 
 function focusReview(node: HTMLHeadingElement | null) {
   node?.focus();
+}
+
+export function checkGstinField(value: string, previous?: string) {
+  const normalized = value.trim().toUpperCase();
+  const unchanged = previous !== undefined && normalized === previous.trim().toUpperCase();
+  const { kind, message, state } = inspectGstin(normalized);
+  return {
+    taxId: unchanged ? previous : normalized,
+    kind: kind === "invalid" && unchanged ? ("legacy" as const) : kind,
+    message,
+    state,
+  };
+}
+
+type GstinCheck = ReturnType<typeof checkGstinField>;
+
+function GstinStatus({ check, id }: { check: GstinCheck; id?: string }) {
+  const { kind, message, state } = check;
+  const color =
+    kind === "invalid"
+      ? "text-destructive-foreground"
+      : kind === "legacy" || kind === "review"
+        ? "text-[#f5cc62]"
+        : "text-muted-foreground";
+  return (
+    <span id={id} role="status" className={`block text-xs font-normal wrap-anywhere ${color}`}>
+      {kind === "legacy" && "You can keep this saved GSTIN. "}
+      {kind === "empty" ? "Offline format check." : message}
+      {state && ` State: ${state}.`}
+    </span>
+  );
+}
+
+export function GstinField({
+  label,
+  placeholder,
+  value,
+  onChange,
+  check,
+  disabled,
+}: {
+  label: ReactNode;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  check: GstinCheck;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const statusId = `${id}-status`;
+  return (
+    <div className={labelClass} data-field="taxId">
+      <label htmlFor={id}>
+        <span>{label}</span>
+      </label>
+      <Input
+        id={id}
+        nativeInput
+        size="lg"
+        name="taxId"
+        autoComplete="off"
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        aria-invalid={check.kind === "invalid" || undefined}
+        aria-describedby={statusId}
+      />
+      <GstinStatus check={check} id={statusId} />
+    </div>
+  );
 }
 
 function validate(profile: Profile): Issues {
@@ -23,8 +95,6 @@ function validate(profile: Profile): Issues {
     issues.phone = "Use digits, spaces, brackets, dots or dashes, with an optional + at the start.";
   else if (profile.phone && profile.phone.replace(/\D/g, "").length < 6)
     issues.phone = "Enter a phone number with at least 6 digits.";
-  if (profile.taxId && !/^[A-Z0-9]{15}$/.test(profile.taxId))
-    issues.taxId = "Enter 15 letters or digits, or leave GSTIN blank.";
   if (!/^[A-Za-z0-9/-]{1,10}$/.test(profile.prefix))
     issues.prefix = "Use 1–10 letters, digits, slashes or hyphens.";
   return issues;
@@ -57,13 +127,11 @@ const fields = [
     name: "taxId",
     title: "GSTIN",
     placeholder: "15 characters, if registered",
-    max: 15,
-    autoComplete: "off",
   },
   { name: "prefix", title: "Invoice prefix", placeholder: "INV", max: 10, autoComplete: "off" },
 ] as const;
 
-function Review({ profile }: { profile: Profile }) {
+function Review({ profile, gstin }: { profile: Profile; gstin: GstinCheck }) {
   return (
     <div className="company-review">
       <div className="flex items-center gap-3">
@@ -78,7 +146,10 @@ function Review({ profile }: { profile: Profile }) {
             name !== "name" && (
               <div key={name}>
                 <dt>{title}</dt>
-                <dd dir="auto">{profile[name] || <span>Not provided</span>}</dd>
+                <dd dir="auto">
+                  {profile[name] || <span>Not provided</span>}
+                  {name === "taxId" && gstin.kind !== "empty" && <GstinStatus check={gstin} />}
+                </dd>
               </div>
             ),
         )}
@@ -106,6 +177,7 @@ function BusinessForm({
   const [review, setReview] = useState(false);
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState("");
+  const gstin = checkGstinField(profile.taxId, company?.taxId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,10 +185,12 @@ function BusinessForm({
     setError("");
     const clean = { ...profile };
     for (const { name } of fields) clean[name] = clean[name].trim();
-    clean.taxId = clean.taxId.toUpperCase();
+    clean.taxId = gstin.taxId;
     const errors = validate(clean);
     setIssues(errors);
-    const invalid = fields.find(({ name }) => errors[name]);
+    const invalid = fields.find(({ name }) =>
+      name === "taxId" ? gstin.kind === "invalid" : errors[name],
+    );
     if (invalid) {
       const input = event.currentTarget.elements.namedItem(invalid.name);
       if (input instanceof HTMLElement) input.focus();
@@ -167,10 +241,31 @@ function BusinessForm({
         </div>
       )}
       {review ? (
-        <Review profile={profile} />
+        <Review profile={profile} gstin={gstin} />
       ) : (
         <div className="company-fields">
-          {fields.map(({ name, title, placeholder, max, autoComplete }) => {
+          {fields.map((field) => {
+            if (field.name === "taxId") {
+              return (
+                <GstinField
+                  key={field.name}
+                  label={
+                    <>
+                      GSTIN <small>Optional</small>
+                    </>
+                  }
+                  placeholder={field.placeholder}
+                  value={profile.taxId}
+                  onChange={(taxId) => {
+                    setProfile({ ...profile, taxId });
+                    setError("");
+                  }}
+                  check={gstin}
+                  disabled={busy}
+                />
+              );
+            }
+            const { name, title, placeholder, max, autoComplete } = field;
             const required = name === "name" || name === "prefix";
             const errorId = id + "-" + name;
             const props = {

@@ -1,0 +1,733 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  ClipboardList,
+  FileText,
+  History,
+  Plus,
+  Search,
+  Truck,
+} from "lucide-react";
+import { Button, InlineButton } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Copy, labelClass, Modal } from "./Common";
+import { ControlSelect } from "./ControlSelect";
+import { DateField } from "./DateField";
+import { LedgerExport } from "./LedgerExport";
+import { PagedRegister } from "./PagedRegister";
+import { displayDate, money, today, type Invoice, type ScreenProps } from "./books";
+import type { PortalCommand, PortalRecord } from "./portal";
+import { portalChecks } from "./portalReview";
+import "./accounts.css";
+import "./portalRegister.css";
+
+const title = "E-invoice & e-way bill register";
+const kinds = { irn: "IRN", eway: "E-way bill" };
+const inactiveLabels = { cancelled: "Marked cancelled", mistake: "Entered by mistake" };
+type Kind = PortalRecord["kind"];
+type Details = { p: ScreenProps; invoice: Invoice };
+
+function visibleSale(invoice: Invoice, hasHistory: boolean) {
+  return (
+    invoice.kind === "sale" &&
+    (invoice.status === "issued" || (invoice.status === "void" && hasHistory))
+  );
+}
+
+function registerRows({ invoices, portalRecords }: ScreenProps["books"]) {
+  const byInvoice = new Map<string, PortalRecord[]>();
+  for (const record of portalRecords ?? []) {
+    const records = byInvoice.get(record.invoiceId);
+    if (records) records.push(record);
+    else byInvoice.set(record.invoiceId, [record]);
+  }
+  return invoices
+    .filter((invoice) => visibleSale(invoice, byInvoice.has(invoice.id)))
+    .reverse()
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((invoice) => {
+      const records = byInvoice.get(invoice.id) ?? [];
+      const irn = records.find((r) => r.kind === "irn" && !r.inactive);
+      const bills = records.filter((r) => r.kind === "eway" && !r.inactive);
+      const history = records.filter((r) => r.inactive);
+      const search = [
+        invoice.number,
+        invoice.date,
+        invoice.party.name,
+        invoice.party.taxId,
+        ...records.flatMap((r) => [r.number, r.ack, r.vehicle, r.reason]),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return { invoice, irn, bills, history, search };
+    });
+}
+
+type Row = ReturnType<typeof registerRows>[number];
+const allInvoices = { label: "All invoices", matches: () => true };
+const filters = [
+  allInvoices,
+  { label: "With IRN", matches: (row: Row) => !!row.irn },
+  { label: "With e-way bill", matches: (row: Row) => row.bills.length > 0 },
+  {
+    label: "No active reference",
+    matches: (row: Row) => row.invoice.status === "issued" && !row.irn && !row.bills.length,
+  },
+  { label: "With history", matches: (row: Row) => row.history.length > 0 },
+];
+
+function exportRows(rows: Row[]) {
+  return [
+    [
+      "Invoice",
+      "Invoice date",
+      "Invoice status",
+      "Customer",
+      "Customer tax ID",
+      "Amount (INR)",
+      "IRN",
+      "IRN date",
+      "Acknowledgement",
+      "E-way bill numbers",
+      "Issue dates",
+      "Valid through",
+      "Vehicles",
+      "Inactive references and reasons",
+    ],
+    ...rows.map(({ invoice, irn, bills, history }) => [
+      invoice.number,
+      invoice.date,
+      invoice.status,
+      invoice.party.name,
+      invoice.party.taxId,
+      invoice.total,
+      irn?.number ?? "",
+      irn?.date ?? "",
+      irn?.ack ?? "",
+      ...(["number", "date", "validThrough", "vehicle"] as const).map((key) =>
+        bills.map((bill) => bill[key] ?? "—").join(" | "),
+      ),
+      history
+        .map((r) =>
+          [
+            kinds[r.kind],
+            r.number,
+            r.date,
+            r.inactive && inactiveLabels[r.inactive],
+            r.reason,
+          ].join(" · "),
+        )
+        .join("\n"),
+    ]),
+  ];
+}
+
+function Register({ books, go }: ScreenProps) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<(typeof filters)[number]>(allInvoices);
+  const all = useMemo(() => registerRows(books), [books]);
+  const term = query.trim().toLowerCase();
+  const matches = term ? all.filter((row) => row.search.includes(term)) : all;
+  const rows = matches.filter(status.matches);
+  return (
+    <div className="ac portal-register">
+      <header className="ac-row">
+        <div>
+          <h1>{title}</h1>
+          <small>
+            Track references issued on external portals. Raven does not file, verify or cancel
+            documents.
+          </small>
+        </div>
+        <LedgerExport name="portal-register" rows={rows.length ? () => exportRows(rows) : []} />
+      </header>
+      <div className="portal-filters" role="group" aria-label="Filter by saved references">
+        {filters.map((filter) => (
+          <button
+            key={filter.label}
+            aria-pressed={filter === status}
+            onClick={() => setStatus(filter)}
+          >
+            {filter.label}
+            <strong>{matches.filter(filter.matches).length}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="ac-row">
+        <label className="ac-search">
+          <Search size={15} />
+          <Input
+            unstyled
+            type="search"
+            aria-label="Search invoices and references"
+            placeholder="Invoice, customer, IRN, e-way bill or vehicle"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <div className="ac-tools">
+          {(query || status !== allInvoices) && (
+            <InlineButton
+              onClick={() => {
+                setQuery("");
+                setStatus(allInvoices);
+              }}
+            >
+              Clear filters
+            </InlineButton>
+          )}
+          <small role="status">
+            {rows.length} of {all.length} sales invoices
+          </small>
+        </div>
+      </div>
+      {rows.length === 0 && (
+        <div className="ac-empty">
+          <FileText />
+          <h2>{all.length ? "No matching invoices" : "No issued sales invoices"}</h2>
+          <p>
+            {all.length
+              ? "Try another search or clear the filters."
+              : "Issue a sales invoice to record its portal references here."}
+          </p>
+        </div>
+      )}
+      <PagedRegister key={status.label + term} rows={rows} label="Portal register pages">
+        {(visible) => (
+          <div className="ac-grid" tabIndex={0} role="region" aria-label="Sales invoices">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th className="ac-num">Amount</th>
+                  <th>IRN</th>
+                  <th>E-way bills</th>
+                  <th aria-label="References" />
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map(({ invoice, irn, bills, history }) => (
+                  <tr key={invoice.id}>
+                    <td>
+                      <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
+                        {invoice.number} <ArrowUpRight size={13} />
+                      </InlineButton>
+                      {invoice.status === "void" && <span className="portal-inactive">Void</span>}
+                      {!!history.length && (
+                        <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                          <History size={12} /> {history.length} inactive
+                        </span>
+                      )}
+                    </td>
+                    <td>{displayDate(invoice.date)}</td>
+                    <td>
+                      <bdi>{invoice.party.name}</bdi>
+                      <span className="block text-xs text-muted-foreground">
+                        {invoice.party.taxId}
+                      </span>
+                    </td>
+                    <td className="ac-num">{money(invoice.total)}</td>
+                    <td data-label="IRN">
+                      {irn ? (
+                        <span className="portal-saved">…{irn.number.slice(-6)}</span>
+                      ) : (
+                        <span className="text-muted-foreground">None</span>
+                      )}
+                    </td>
+                    <td data-label="E-way bills">
+                      {bills.length ? (
+                        <span className="portal-saved">{bills.length} recorded</span>
+                      ) : (
+                        <span className="text-muted-foreground">None</span>
+                      )}
+                    </td>
+                    <td>
+                      <Button
+                        size="compact"
+                        variant="outline"
+                        aria-label={"Details for " + invoice.number}
+                        onClick={() => go({ page: "portal", invoiceId: invoice.id })}
+                      >
+                        Details <ArrowRight />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </PagedRegister>
+    </div>
+  );
+}
+
+function Checklist({ invoice }: { invoice: Invoice }) {
+  const warnings = portalChecks(invoice);
+  return (
+    <aside className="portal-panel">
+      <h2 className="flex items-center gap-2">
+        <ClipboardList size={17} /> Offline review
+      </h2>
+      {warnings.length > 0 && (
+        <div className="mt-3 rounded-lg bg-amber-500/10 p-3 text-amber-200">
+          <strong>Items to review</strong>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ul className="portal-checks">
+        <li>Check which documents apply to this sale.</li>
+        <li>
+          Compare both parties’ tax IDs, invoice number, date and total with the portal record.
+        </li>
+        <li>Match the IRN and acknowledgement or the bill number, vehicle and validity dates.</li>
+      </ul>
+      <h2>Official portals</h2>
+      <p className="mt-1 mb-3 text-muted-foreground">
+        Links open separately. Raven sends no invoice data.
+      </p>
+      <div className="flex flex-wrap gap-4">
+        <a
+          className="ac-link"
+          href="https://einvoice.gst.gov.in/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          E-invoice <ArrowUpRight size={14} />
+        </a>
+        <a
+          className="ac-link"
+          href="https://ewaybillgst.gov.in/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          E-way bill <ArrowUpRight size={14} />
+        </a>
+      </div>
+    </aside>
+  );
+}
+
+type Reference = Pick<
+  PortalRecord,
+  "kind" | "number" | "date" | "ack" | "vehicle" | "validThrough"
+>;
+
+function ReferenceData({ record }: { record: Reference }) {
+  return (
+    <div className="min-w-0">
+      <p className="font-mono text-sm wrap-anywhere">{record.number}</p>
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+        <span>Issued {displayDate(record.date)}</span>
+        {record.ack && <span>Ack. {record.ack}</span>}
+        {record.validThrough && <span>Valid through {displayDate(record.validThrough)}</span>}
+        {record.vehicle && (
+          <span>
+            Vehicle <bdi>{record.vehicle}</bdi>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type Action = { kind: Kind; record?: PortalRecord };
+
+function InvoiceDetails({ p, invoice }: Details) {
+  const [action, setAction] = useState<Action>();
+  const records = (p.books.portalRecords ?? []).filter((r) => r.invoiceId === invoice.id).reverse();
+  const history = records.filter((r) => r.inactive);
+  const future = invoice.date > today();
+  return (
+    <>
+      <header className="ac-row">
+        <div className="min-w-0 wrap-anywhere">
+          <h1>{invoice.number}</h1>
+          <small>
+            <bdi>{invoice.party.name}</bdi> · {displayDate(invoice.date)} · {money(invoice.total)}
+          </small>
+        </div>
+        <Button variant="outline" onClick={() => p.go({ page: "invoice", id: invoice.id })}>
+          View invoice <ArrowUpRight />
+        </Button>
+      </header>
+      <div className="portal-layout">
+        <div className="grid min-w-0 gap-4">
+          {invoice.status === "void" && (
+            <p className="text-muted-foreground">Voided invoice. Reference history is read-only.</p>
+          )}
+          {invoice.status === "issued" && future && (
+            <p className="text-loss">You can add references from {displayDate(invoice.date)}.</p>
+          )}
+          {invoice.status === "issued" &&
+            (["irn", "eway"] as const).map((kind) => {
+              const active = records.filter((r) => !r.inactive && r.kind === kind);
+              const Icon = kind === "irn" ? FileText : Truck;
+              return (
+                <section className="portal-panel" key={kind}>
+                  <header className="ac-row">
+                    <h2 className="flex items-center gap-2">
+                      <Icon size={17} /> {kind === "irn" ? "E-invoice · IRN" : "E-way bills"}
+                      <span className="ac-tag">{active.length}</span>
+                    </h2>
+                    {(kind === "eway" || !active.length) && (
+                      <Button
+                        size="compact"
+                        disabled={p.busy || future}
+                        onClick={() => setAction({ kind })}
+                      >
+                        <Plus /> {kind === "irn" ? "Add IRN" : "Add e-way bill"}
+                      </Button>
+                    )}
+                  </header>
+                  {!active.length && (
+                    <p className="mt-3 text-muted-foreground">
+                      {kind === "irn"
+                        ? "No active IRN recorded."
+                        : "No active e-way bills recorded."}
+                    </p>
+                  )}
+                  {active.map((record) => (
+                    <div key={record.id} className="portal-entry">
+                      <ReferenceData record={record} />
+                      <div className="ac-row mt-3">
+                        <Copy value={record.number} />
+                        <Button
+                          variant="ghost-muted"
+                          size="sm"
+                          disabled={p.busy}
+                          onClick={() => setAction({ kind, record })}
+                        >
+                          Mark inactive
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              );
+            })}
+          {history.length > 0 && (
+            <section className="portal-panel">
+              <h2 className="flex items-center gap-2">
+                <History size={17} /> Inactive history
+              </h2>
+              {history.map((record) => (
+                <div className="portal-entry" key={record.id}>
+                  <div className="mb-2 flex items-center gap-2">
+                    <strong>{kinds[record.kind]}</strong>
+                    <span className="portal-inactive">
+                      {record.inactive && inactiveLabels[record.inactive]}
+                    </span>
+                  </div>
+                  <ReferenceData record={record} />
+                  <p className="mt-2">
+                    Reason · <bdi>{record.reason}</bdi>
+                  </p>
+                </div>
+              ))}
+            </section>
+          )}
+          <small>
+            Only record references issued externally. Raven does not file, verify or cancel
+            documents.
+          </small>
+        </div>
+        {invoice.status === "issued" && <Checklist invoice={invoice} />}
+      </div>
+      {invoice.status === "issued" &&
+        action &&
+        createPortal(
+          <ReferenceDialog
+            p={p}
+            invoice={invoice}
+            {...action}
+            close={() => setAction(undefined)}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function ReferenceDialog({
+  p,
+  invoice,
+  kind,
+  record,
+  close,
+}: Details & Action & { close: () => void }) {
+  const irn = kind === "irn";
+  const [date, setDate] = useState(today);
+  const [draft, setDraft] = useState<PortalCommand>();
+  const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const addition = draft?.type === "recordPortal" ? draft : undefined;
+  const retirement = draft?.type === "retirePortal" ? draft : undefined;
+  const busy = saving || p.busy;
+
+  function preview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const value = (name: string) => String(form.get(name) ?? "").trim();
+    setError("");
+    if (record) {
+      const reason = value("reason");
+      if (!reason) return setError("Give a reason for marking this reference inactive.");
+      const inactive = value("inactive");
+      if (inactive !== "cancelled" && inactive !== "mistake") return setError("Choose a status.");
+      setDraft({ type: "retirePortal", id: record.id, inactive, reason });
+    } else {
+      const number = value("number").toLowerCase();
+      const ack = value("ack");
+      const validThrough = value("validThrough");
+      const vehicle = value("vehicle").toUpperCase();
+      if (irn && !/^[0-9a-f]{64}$/.test(number))
+        return setError("Enter the full 64-character IRN using digits and letters A–F.");
+      if (!irn && !/^[0-9]{12}(?:[0-9]{2})?$/.test(number))
+        return setError("Enter an individual e-way bill number with 12 or 14 digits.");
+      if (ack && !/^[0-9]{15}$/.test(ack))
+        return setError("Enter a 15-digit acknowledgement number or leave it blank.");
+      if (vehicle && !/^[A-Z0-9][A-Z0-9 -]{0,19}$/.test(vehicle))
+        return setError(
+          "Enter up to 20 letters, digits, spaces or hyphens, starting with a letter or digit.",
+        );
+      setDraft({
+        type: "recordPortal",
+        invoiceId: invoice.id,
+        kind,
+        number,
+        date,
+        ...(ack && { ack }),
+        ...(vehicle && { vehicle }),
+        ...(validThrough && { validThrough }),
+      });
+    }
+    setReview(true);
+  }
+
+  async function confirm() {
+    if (!draft || !review || busy) return;
+    setSaving(true);
+    setError("");
+    try {
+      await p.save(draft);
+      close();
+    } catch (cause) {
+      setSaving(false);
+      setError(cause instanceof Error ? cause.message : "Could not save this reference.");
+    }
+  }
+
+  const heading = record ? "Mark reference inactive" : irn ? "Add IRN" : "Add e-way bill";
+  return (
+    <Modal
+      wide
+      key={String(review)}
+      title={review ? "Review changes" : heading}
+      close={() => {
+        if (!saving) close();
+      }}
+    >
+      <div className="mb-4 rounded-lg bg-background p-3 text-[13px] wrap-anywhere">
+        <strong>
+          {invoice.number} · <bdi>{invoice.party.name}</bdi>
+        </strong>
+        <p className="text-muted-foreground">
+          {displayDate(invoice.date)} · {money(invoice.total)}
+        </p>
+      </div>
+      {error && (
+        <p className="mb-3 text-[13px] text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      {review && draft ? (
+        <div className="grid gap-4 wrap-anywhere">
+          <div>
+            <h3 className="mb-1 font-semibold">{kinds[kind]}</h3>
+            {record && <ReferenceData record={record} />}
+            {addition && <ReferenceData record={addition} />}
+          </div>
+          {retirement && (
+            <div>
+              <strong>{inactiveLabels[retirement.inactive]}</strong>
+              <p className="mt-1">
+                <bdi>{retirement.reason}</bdi>
+              </p>
+            </div>
+          )}
+          <p className="text-[13px] leading-5 text-muted-foreground">
+            {record
+              ? "This permanently moves the reference to inactive history in Raven. Nothing changes on the portal."
+              : "Compare these details with the document issued on the portal. Saved references cannot be edited. Raven only stores a local record."}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              data-initial-focus
+              variant="outline"
+              disabled={saving}
+              onClick={() => {
+                setReview(false);
+                setError("");
+              }}
+            >
+              Back
+            </Button>
+            <Button
+              variant={record ? "destructive-outline" : "default"}
+              disabled={busy}
+              onClick={confirm}
+            >
+              {saving ? "Saving…" : record ? "Confirm inactive" : "Save reference"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={preview} className="grid gap-4" autoComplete="off">
+          {record ? (
+            <>
+              <ReferenceData record={record} />
+              <p className="text-[13px] text-muted-foreground">
+                Choose cancellation only if it has already happened on the portal. Raven cannot
+                cancel a document.
+              </p>
+              <label className={labelClass}>
+                Inactive status
+                <ControlSelect
+                  name="inactive"
+                  aria-required="true"
+                  aria-label="Inactive status"
+                  defaultValue={retirement?.inactive ?? ""}
+                >
+                  <option value="">Choose a status</option>
+                  <option value="cancelled">Already cancelled on the portal</option>
+                  <option value="mistake">Entered by mistake</option>
+                </ControlSelect>
+              </label>
+              <label className={labelClass}>
+                Reason
+                <Input
+                  nativeInput
+                  size="lg"
+                  name="reason"
+                  required
+                  maxLength={500}
+                  defaultValue={retirement?.reason ?? ""}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <p className="text-[13px] text-muted-foreground">
+                Enter the details issued by the portal. Saving here sends nothing to the portal.
+              </p>
+              <label className={labelClass}>
+                {irn ? "Invoice reference number (IRN)" : "Individual e-way bill number"}
+                <Input
+                  nativeInput
+                  font="mono"
+                  size="lg"
+                  name="number"
+                  required
+                  spellCheck={false}
+                  inputMode={irn ? "text" : "numeric"}
+                  defaultValue={addition?.number ?? ""}
+                  placeholder={irn ? "64 hexadecimal characters" : "12 or 14 digits"}
+                />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className={labelClass}>
+                  Issue date
+                  <DateField
+                    required
+                    value={date}
+                    min={invoice.date}
+                    max={today()}
+                    onChange={(event) => setDate(event.target.value)}
+                  />
+                </label>
+                {irn ? (
+                  <label className={labelClass}>
+                    Acknowledgement no. (optional)
+                    <Input
+                      nativeInput
+                      name="ack"
+                      size="lg"
+                      inputMode="numeric"
+                      defaultValue={addition?.ack ?? ""}
+                      placeholder="15 digits"
+                    />
+                  </label>
+                ) : (
+                  <label className={labelClass}>
+                    Valid through (optional)
+                    <DateField
+                      name="validThrough"
+                      min={date}
+                      defaultValue={addition?.validThrough ?? ""}
+                    />
+                  </label>
+                )}
+              </div>
+              {!irn && (
+                <label className={labelClass}>
+                  Vehicle number (optional)
+                  <Input
+                    nativeInput
+                    name="vehicle"
+                    size="lg"
+                    defaultValue={addition?.vehicle ?? ""}
+                  />
+                </label>
+              )}
+            </>
+          )}
+          <div className="mt-1 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              Review <ArrowRight />
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+export function PortalRegister(p: ScreenProps) {
+  const invoiceId = p.route.page === "portal" ? p.route.invoiceId : undefined;
+  if (!invoiceId) return <Register {...p} />;
+  const hasHistory = p.books.portalRecords?.some((r) => r.invoiceId === invoiceId) ?? false;
+  const invoice = p.books.invoices.find(
+    (item) => item.id === invoiceId && visibleSale(item, hasHistory),
+  );
+  return (
+    <div className="ac portal-register">
+      <div>
+        <InlineButton tone="muted" onClick={() => p.go({ page: "portal" })}>
+          <ArrowLeft size={14} /> {title}
+        </InlineButton>
+      </div>
+      {invoice ? (
+        <InvoiceDetails key={invoice.id} p={p} invoice={invoice} />
+      ) : (
+        <div className="ac-empty">
+          <h2>Invoice unavailable</h2>
+          <p>Choose an issued sales invoice from the register.</p>
+        </div>
+      )}
+    </div>
+  );
+}

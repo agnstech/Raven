@@ -37,6 +37,8 @@ const actions = new Map([
   ["pay", "Payment recorded"],
   ["allocatePayment", "Payment allocated"],
   ["reversePayment", "Payment reversed"],
+  ["recordPortal", "Portal reference recorded"],
+  ["retirePortal", "Portal reference retired"],
   ["recordAdvance", "Advance recorded"],
   ["applyAdvance", "Advance applied"],
   ["refundAdvance", "Advance refunded"],
@@ -76,6 +78,7 @@ function recordLinks(books: ScreenProps["books"]) {
     batches.set(payment.batchId, links);
   }
   const contacts = new Map(books.parties.map((item) => [item.id, item.name]));
+  const portal = new Map((books.portalRecords ?? []).map((r) => [r.id, r.invoiceId]));
   const advances = new Map((books.advances ?? []).map((advance) => [advance.id, advance]));
   const stock = new Map(books.stockItems.map((item) => [item.id, item.name]));
   const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
@@ -96,6 +99,16 @@ function recordLinks(books: ScreenProps["books"]) {
       case "convertOrder": {
         const number = orders.get(id);
         return number ? { route: { page: "orders", id }, label: number } : undefined;
+      }
+      case "recordPortal":
+      case "retirePortal": {
+        const invoiceId = portal.get(id);
+        return invoiceId
+          ? {
+              route: { page: "portal", invoiceId },
+              label: invoices.get(invoiceId)?.number || "Portal reference",
+            }
+          : undefined;
       }
       case "recordAdvance":
       case "applyAdvance":

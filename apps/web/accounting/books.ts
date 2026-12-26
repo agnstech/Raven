@@ -1,3 +1,4 @@
+import type { PortalCommand, PortalRecord } from "./portal.ts";
 import type { Advance, AdvanceCommand } from "./advances.ts";
 import type {
   Voucher,
@@ -118,6 +119,7 @@ export interface AuditEvent {
   detail: string;
 }
 export interface Books {
+  portalRecords?: PortalRecord[];
   advances?: Advance[];
   audit: AuditEvent[];
   stockItems: StockItem[];
@@ -138,6 +140,7 @@ export interface Books {
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | PortalCommand
   | AdvanceCommand
   | PurchaseOrderCommand
   | {
@@ -233,6 +236,7 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | { page: "portal"; invoiceId?: string }
   | {
       page: "advances";
       id?: string;

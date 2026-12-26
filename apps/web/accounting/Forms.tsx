@@ -13,6 +13,7 @@ import {
 } from "./books";
 import { Modal, ErrorNote, labelClass, textBox } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { checkGstinField, GstinField } from "./Onboarding";
 
 export { CompanyForm, Welcome } from "./Onboarding";
 
@@ -23,14 +24,12 @@ export type ContactAction = {
   onSaved?: (party: Party) => void;
 };
 
-function fields(data: FormData): Details {
+function fields(data: FormData, taxId: string): Details {
   return {
     name: String(data.get("name")).trim(),
     email: String(data.get("email") ?? "").trim(),
     phone: String(data.get("phone") ?? "").trim(),
-    taxId: String(data.get("taxId") ?? "")
-      .trim()
-      .toUpperCase(),
+    taxId,
     address: String(data.get("address") ?? "").trim(),
   };
 }
@@ -85,23 +84,11 @@ function Fields({ defaults }: { defaults: Details }) {
           rows={2}
         />
       </label>
-      <label className={labelClass}>
-        GSTIN, if registered
-        <Input
-          nativeInput
-          name="taxId"
-          size="lg"
-          pattern="[a-zA-Z0-9]{15}"
-          maxLength={15}
-          placeholder="15 characters"
-          defaultValue={defaults.taxId}
-        />
-      </label>
     </div>
   );
 }
 
-function useSave(action: (data: FormData) => Promise<void>) {
+function useSave(action: (data: FormData, form: HTMLFormElement) => Promise<void>) {
   const [error, fail] = useState("");
   return {
     error,
@@ -111,7 +98,7 @@ function useSave(action: (data: FormData) => Promise<void>) {
       const form = e.currentTarget;
       if (!form.reportValidity()) return;
       try {
-        await action(new FormData(form));
+        await action(new FormData(form), form);
       } catch (err) {
         fail(err instanceof Error ? err.message : "Please check your details and try again.");
       }
@@ -127,10 +114,20 @@ export function ContactDialog({
 }: { action: ContactAction; close: () => void } & SaveProps) {
   const { party, onSaved, role } = action;
   const [type, set] = useState<Party["role"]>(party?.role ?? role ?? "customer");
-  const { error, submit } = useSave(async (data) => {
+  const [taxId, setTaxId] = useState(party?.taxId ?? "");
+  const gstin = checkGstinField(taxId, party?.taxId);
+  const { error, submit } = useSave(async (data, form) => {
+    const enteredTaxId = String(data.get("taxId") ?? "");
+    const check = checkGstinField(enteredTaxId, party?.taxId);
+    if (check.kind === "invalid") {
+      setTaxId(enteredTaxId);
+      const input = form.elements.namedItem("taxId");
+      if (input instanceof HTMLInputElement) input.focus();
+      return;
+    }
     const books = await save({
       type: "saveParty",
-      party: { ...fields(data), role: type },
+      party: { ...fields(data, check.taxId), role: type },
       ...(party ? { id: party.id } : {}),
     });
     const customer = party ? books.parties.find((x) => x.id === party.id) : books.parties.at(-1);
@@ -154,6 +151,13 @@ export function ContactDialog({
           ))}
         </div>
         <Fields defaults={party ?? emptyDetails} />
+        <GstinField
+          label="GSTIN, if registered"
+          placeholder="15 characters"
+          value={taxId}
+          onChange={setTaxId}
+          check={gstin}
+        />
         <ErrorNote text={error} />
         <footer className="flex justify-end gap-2">
           <Button variant="outline" onClick={close}>

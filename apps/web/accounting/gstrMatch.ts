@@ -1,10 +1,11 @@
 import type { Invoice } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
+import { gstinIssue, placeOfSupplyIssue } from "./gst.ts";
+import { inspectGstin } from "./gstin.ts";
 
 export const template2B =
   "GSTIN of supplier,Trade/Legal name,Invoice number,Invoice date,Invoice value,Taxable value,Integrated tax,Central tax,State/UT tax,Cess";
 export const maxBytes2B = 8 * 1024 * 1024;
-const gstinPattern = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
 const referencePattern = /^(?=.*[a-zA-Z0-9])[a-zA-Z0-9/-]{1,16}$/;
 
 export const fields2B = {
@@ -31,7 +32,14 @@ type Document = {
   cess: bigint | null;
 };
 export type StatementRow = Document & { line: number };
-type PurchaseRow = Document & { id: string; bill: string; unallocated: bigint; recipient: string };
+type PurchaseRow = Document & {
+  id: string;
+  bill: string;
+  unallocated: bigint;
+  recipient: string;
+  place: string;
+  taxMode: Invoice["taxMode"];
+};
 export const buckets2B = [
   "Mismatch",
   "Only in books",
@@ -61,7 +69,7 @@ export const checks2B: Record<Bucket, string> = {
   "Only in books": "Check other statement months and confirm the reference with the supplier.",
   "Only in 2B": "Look for a missing bill or a different supplier reference in purchases.",
   Duplicate: "Check each source row for repeated invoices or split entries.",
-  "Check bill": "Verify the bill reference and both GSTINs against the invoice.",
+  "Check bill": "Check both GSTINs, reference, place of supply and tax mode against the invoice.",
   Matched: "",
 };
 
@@ -207,13 +215,13 @@ export function parse2B(source: string, recipient?: string): StatementRow[] {
   if (first < 0)
     throw new Error("Cannot find GSTIN of supplier. Use the B2B worksheet or the template.");
   const recipientLabels = ["gstinofrecipient", "recipientgstin", "gstinuinofrecipient"];
+  const companyIssue =
+    recipient === undefined ? "" : gstinIssue(inspectGstin(recipient), "Company");
   function checkRecipient(value: string, line: number) {
-    if (recipient === undefined) return;
-    const id = value.toUpperCase();
-    if (!gstinPattern.test(id)) throw new Error("Line " + line + " · Check the recipient GSTIN.");
-    if (!recipient)
-      throw new Error("Set the company GSTIN in Settings before loading this statement.");
-    if (id !== recipient.trim().toUpperCase())
+    const issue = gstinIssue(inspectGstin(value), "Recipient");
+    if (issue) throw new Error("Line " + line + " · " + issue);
+    if (companyIssue) throw new Error(companyIssue + " Check the company GSTIN in Settings.");
+    if (recipient !== undefined && value.toUpperCase() !== recipient.trim().toUpperCase())
       throw new Error(
         "Line " +
           line +
@@ -293,9 +301,10 @@ export function parse2B(source: string, recipient?: string): StatementRow[] {
     if (cells.length !== headers.length)
       fail("Expected " + headers.length + " columns. Check quotes and separators.");
     if (recipientIndex >= 0) checkRecipient(cells[recipientIndex]!, line);
-    const id = cells[gstin]!.toUpperCase();
+    const id = cells[gstin]!;
     const ref = cells[reference]!;
-    if (!gstinPattern.test(id)) fail("Check the supplier GSTIN format.");
+    const issue = gstinIssue(inspectGstin(id), "Supplier");
+    if (issue) fail(issue);
     if (!referencePattern.test(ref))
       fail(
         "Use 1–16 characters with at least one letter or digit. Only / and - are allowed as separators.",
@@ -317,7 +326,7 @@ export function parse2B(source: string, recipient?: string): StatementRow[] {
       fail("Use a valid invoice date in DD-MM-YYYY, DD/MM/YYYY or YYYY-MM-DD.");
     return {
       line,
-      gstin: id,
+      gstin: id.toUpperCase(),
       supplier: cells[supplier] ?? "",
       reference: ref,
       date: iso,
@@ -331,7 +340,12 @@ export function parse2B(source: string, recipient?: string): StatementRow[] {
   });
 }
 
-function assess(group: Group, month: string, recipient: string): MatchGroup {
+function assess(
+  group: Group,
+  month: string,
+  recipient: string | undefined,
+  companyIssue: string,
+): MatchGroup {
   const { books, statement } = group;
   const result = (status: Bucket, reason: string, differences: Field[] = []): MatchGroup => ({
     ...group,
@@ -354,10 +368,20 @@ function assess(group: Group, month: string, recipient: string): MatchGroup {
       "Only in 2B",
       "No issued purchase with this key. Check the supplier and reference.",
     );
-  if (!gstinPattern.test(book.gstin) || !referencePattern.test(book.reference))
-    return result("Check bill", "Check the supplier GSTIN and invoice reference before matching.");
-  if (recipient && book.recipient && book.recipient !== recipient)
+  const supplier = inspectGstin(book.gstin);
+  const idIssue =
+    gstinIssue(supplier, "Supplier") ||
+    gstinIssue(inspectGstin(book.recipient), "Saved recipient") ||
+    companyIssue;
+  if (idIssue) return result("Check bill", idIssue);
+  if (!referencePattern.test(book.reference))
+    return result("Check bill", "Check the supplier invoice reference before matching.");
+  if (recipient && book.recipient.toUpperCase() !== recipient)
     return result("Check bill", "The recipient GSTIN saved on the bill differs from this company.");
+  if (book.place) {
+    const issue = placeOfSupplyIssue(book.place, supplier.stateCode, book.taxMode);
+    if (issue) return result("Check bill", issue);
+  }
   if (!row)
     return result(
       "Only in books",
@@ -385,6 +409,7 @@ type Bill = Pick<
   | "number"
   | "id"
   | "taxMode"
+  | "placeOfSupply"
   | "tax"
   | "total"
   | "subtotal"
@@ -397,16 +422,19 @@ export function match2B(
   invoices: readonly Bill[],
   statement: readonly StatementRow[],
   month: string,
-  recipient = "",
+  recipient?: string,
 ) {
   const groups = new Map<string, Group>();
-  function groupFor(doc: Document, fallback = "") {
+  const companyIssue =
+    recipient === undefined ? "" : gstinIssue(inspectGstin(recipient), "Company");
+  const companyId = recipient?.trim().toUpperCase();
+  function groupFor(doc: Document, fallback: string) {
     const year = Number(doc.date.slice(0, 4)) - (doc.date.slice(5, 7) < "04" ? 1 : 0);
     const fy = year + "–" + String(year + 1).slice(-2);
     const key =
-      gstinPattern.test(doc.gstin) && referencePattern.test(doc.reference)
-        ? [fy, doc.gstin, doc.reference.toUpperCase()].join("|")
-        : "bill|" + fallback;
+      inspectGstin(doc.gstin).kind === "standard" && referencePattern.test(doc.reference)
+        ? [fy, doc.gstin.toUpperCase(), doc.reference.toUpperCase()].join("|")
+        : fallback;
     let group = groups.get(key);
     if (!group) {
       group = { key, fy, books: [], statement: [] };
@@ -414,7 +442,7 @@ export function match2B(
     }
     return group;
   }
-  for (const row of statement) groupFor(row).statement.push(row);
+  for (const row of statement) groupFor(row, "line|" + row.line).statement.push(row);
   for (const invoice of invoices) {
     if (invoice.kind !== "purchase" || invoice.status !== "issued") continue;
     const tax = BigInt(invoice.tax);
@@ -425,8 +453,10 @@ export function match2B(
       id: invoice.id,
       bill: invoice.number,
       supplier: invoice.party.name,
-      recipient: invoice.company?.taxId.trim().toUpperCase() ?? "",
-      gstin: invoice.party.taxId.trim().toUpperCase(),
+      recipient: invoice.company?.taxId.trim() ?? "",
+      place: invoice.placeOfSupply?.trim() ?? "",
+      taxMode: invoice.taxMode,
+      gstin: invoice.party.taxId.trim(),
       reference: invoice.reference.trim(),
       date: invoice.date,
       taxable: BigInt(invoice.subtotal),
@@ -437,19 +467,19 @@ export function match2B(
       cess: null,
       unallocated: tax - igst - cgst - sgst,
     };
-    groupFor(book, book.id).books.push(book);
+    groupFor(book, "bill|" + book.id).books.push(book);
   }
   // Late reporting can put older invoices in this statement. Keep all their candidates.
   return [...groups.values()]
     .filter((g) => g.statement.length || g.books.some((b) => b.date.slice(0, 7) === month))
-    .map((group) => assess(group, month, recipient.trim().toUpperCase()))
+    .map((group) => assess(group, month, companyId, companyIssue))
     .sort((a, b) => buckets2B.indexOf(a.status) - buckets2B.indexOf(b.status));
 }
 
 export function example2B(month: string) {
   const vendors = [
-    { name: "Demo Paper Co", taxId: "27ABCDE1234F1Z5" },
-    { name: "Example Tools", taxId: "29ABCDE5678G1Z2" },
+    { name: "Demo Paper Co", taxId: "27ABCCE1234F1Z2" },
+    { name: "Example Tools", taxId: "29ABCCE5678G1Z8" },
   ];
   const invoices: Bill[] = ["A/01", "A/02", "B/03", "B/04", ""].map((reference, i) => ({
     kind: "purchase",
@@ -459,6 +489,8 @@ export function example2B(month: string) {
     id: String(i),
     number: "DEMO-" + (i + 1),
     party: vendors[i < 2 ? 0 : 1]!,
+    company: { taxId: "27ABCCE9876F1Z6" },
+    placeOfSupply: "27 Maharashtra",
     taxMode: i < 2 ? "local" : "interstate",
     tax: 18000,
     subtotal: 100000,
@@ -467,11 +499,11 @@ export function example2B(month: string) {
   const statement = parse2B(
     [
       template2B,
-      "27ABCDE1234F1Z5,Demo Paper Co,A/01," + month + "-01,1180,1000,0,90,90,0",
-      "27ABCDE1234F1Z5,Demo Paper Co,A/02," + month + "-03,1180,1000,180,0,0,0",
-      "29ABCDE5678G1Z2,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
-      "29ABCDE5678G1Z2,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
-      "29ABCDE5678G1Z2,Example Tools,B/05," + month + "-05,2360,2000,360,0,0,0",
+      "27ABCCE1234F1Z2,Demo Paper Co,A/01," + month + "-01,1180,1000,0,90,90,0",
+      "27ABCCE1234F1Z2,Demo Paper Co,A/02," + month + "-03,1180,1000,180,0,0,0",
+      "29ABCCE5678G1Z8,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
+      "29ABCCE5678G1Z8,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
+      "29ABCCE5678G1Z8,Example Tools,B/05," + month + "-05,2360,2000,360,0,0,0",
     ].join("\n"),
   );
   return match2B(invoices, statement, month);

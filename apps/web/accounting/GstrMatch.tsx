@@ -8,6 +8,8 @@ import { ControlSelect } from "./ControlSelect";
 import { createDraftStore } from "./draftStore";
 import { displayDate, today, totals, type Invoice, type ScreenProps } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
+import { gstinIssue, gstTaxModes } from "./gst.ts";
+import { inspectGstin } from "./gstin.ts";
 import {
   buckets2B,
   checks2B,
@@ -110,6 +112,13 @@ function BillPreview({ bill, close }: { bill: Invoice; close: () => void }) {
           </p>
           <p>
             Supplier invoice · <bdi>{bill.reference || "No reference"}</bdi>
+          </p>
+          <p>
+            Saved recipient GSTIN · <bdi>{bill.company?.taxId || "Missing"}</bdi>
+          </p>
+          <p>
+            Place of supply · <bdi>{bill.placeOfSupply || "Missing"}</bdi> · Tax mode ·{" "}
+            {bill.taxMode ? gstTaxModes[bill.taxMode] : "Unspecified"}
           </p>
         </div>
         <div className="gm-scroll" role="region" aria-label="Purchase bill items" tabIndex={0}>
@@ -518,6 +527,7 @@ function Workspace({ books }: ScreenProps) {
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const demo = source === "demo";
+  const companyIssue = gstinIssue(inspectGstin(taxId), "Company");
   const changedRecipient = source && !demo && source.recipient !== taxId;
   const company = demo ? "Demo Trading Co · Synthetic" : books.company.name;
   const validMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month);
@@ -668,6 +678,12 @@ function Workspace({ books }: ScreenProps) {
         </div>
       </section>
       {!validMonth && <div role="alert">Choose a valid statement month.</div>}
+      {!demo && companyIssue && (
+        <div role="alert">
+          {companyIssue} Check the GSTIN in Settings. Bills will stay open for review and files
+          naming a recipient cannot be loaded.
+        </div>
+      )}
       {changedRecipient && (
         <div role="alert">
           The company GSTIN changed. Check the recipient and reload the CSV to resume matching.
@@ -684,6 +700,10 @@ function Workspace({ books }: ScreenProps) {
           <b>How matching works</b> · Supplier GSTIN + supplier invoice number in the bill reference
           + April–March FY. Raven compares all file rows with issued purchases across months. Only
           bills dated this month appear as missing from 2B.
+        </p>
+        <p>
+          Raven checks regular GSTIN formats, state codes and checksums offline. Confirm
+          registration status separately on the GST Portal.
         </p>
         <p>
           Raven compares the saved bill date, pre-tax subtotal, invoice value and GST split to the

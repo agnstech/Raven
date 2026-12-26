@@ -22,7 +22,7 @@ const invoice: Invoice = {
     id: "p",
     name: "Shop",
     role: "both",
-    taxId: "27ABCDE1234F1Z5",
+    taxId: "27ABCCE1234F1Z2",
     address: "1 Example Road",
   },
   company: {
@@ -31,7 +31,7 @@ const invoice: Invoice = {
     prefix: "INV",
     name: "Co",
     address: "2 Example Road",
-    taxId: "27ABCDE1234F1Z4",
+    taxId: "27ABCCE9876F1Z6",
     template: defaultTemplate,
   },
   taxMode: "local",
@@ -322,6 +322,33 @@ it("leaves legacy or contradictory tax unallocated and flags incomplete snapshot
   expect(result.rows[1]?.flags.filter((f) => f.check === "Tax")).toHaveLength(2);
 });
 
+it("holds saved GSTIN and state errors without rewriting booked tax or historical IDs", () => {
+  const invoices = [
+    { ...invoice, party: { ...invoice.party, taxId: "27ABCCE1234F1Z3" } },
+    { ...invoice, id: "company", company: { ...invoice.company, taxId: "27ABCCE9876F1Z7" } },
+    { ...invoice, id: "historical", party: { ...invoice.party, taxId: "25ABCCE1234F1Z6" } },
+    { ...invoice, id: "conflict", placeOfSupply: "27 Karnataka" },
+    { ...invoice, id: "unknown", placeOfSupply: "00" },
+    { ...invoice, id: "mode", placeOfSupply: "Karnataka" },
+  ];
+  const report = gstReport(
+    { invoices, notes: [], postings: invoices.flatMap((i) => post(i)) },
+    "2026-03",
+  );
+  expect(filterGst(report.rows, "", "GSTIN", "")).toHaveLength(3);
+  expect(filterGst(report.rows, "", "Place of supply", "")).toHaveLength(3);
+  expect(report.sale).toMatchObject({ cgst: 6n, sgst: 6n, igst: 0n, ledgerTax: 12n });
+  const papers = gstWorkpapers(report, invoice.company.taxId);
+  expect(papers.gstr1[2]).toMatchObject({ count: 6, tax: 12n });
+  expect(papers.breakdown).toEqual([]);
+  const csv = gstr1Csv(papers);
+  expect(csv).toContain("27ABCCE1234F1Z3");
+  expect(csv).toMatch(/Customer GSTIN.*historical state code/i);
+  expect(csv).toMatch(/Customer GSTIN.*check(sum| digit)/i);
+  expect(csv).toMatch(/Company GSTIN.*check(sum| digit)/i);
+  expect(csv).toContain("tax mode");
+});
+
 it("checks supplier state against coded place and reviews only lines in the note", () => {
   const extra = { ...invoice.items[0]!, hsn: "", rate: 0 };
   const doc = { ...invoice, items: [...invoice.items, extra], placeOfSupply: "29" };
@@ -415,7 +442,7 @@ it("holds mixed-rate, unregistered and other-registration documents without drop
   const other = {
     ...invoice,
     id: "other",
-    company: { ...invoice.company, taxId: "27ABCDE1234F2Z4" },
+    company: { ...invoice.company, taxId: "27ABCCE1234F2Z1" },
   };
   const missing = { ...invoice, id: "blank", party: { ...invoice.party, taxId: "" } };
   const same = {

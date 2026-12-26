@@ -29,6 +29,7 @@ import {
   PanelLeft,
   Plus,
   ReceiptText,
+  Files,
   Search,
   Settings2,
   Users,
@@ -76,6 +77,9 @@ const PurchaseCapture = lazy(() =>
 );
 const DayBook = lazy(() => import("./DayBook.tsx").then((m) => ({ default: m.DayBook })));
 const GstrMatch = lazy(() => import("./GstrMatch.tsx").then((m) => ({ default: m.GstrMatch })));
+const PortalRegister = lazy(() =>
+  import("./PortalRegister").then((m) => ({ default: m.PortalRegister })),
+);
 const AdvancesPage = lazy(() =>
   import("./AdvancesPage").then((m) => ({ default: m.AdvancesPage })),
 );
@@ -123,6 +127,7 @@ const navigation = [
   ["reports", "Financial reports", ChartNoAxesCombined],
   ["gst", "GST review", ListChecks],
   ["gstrmatch", "GSTR-2B matching", FileSpreadsheet],
+  ["portal", "E-invoice & e-way bills", Files],
   ["ageing", "Outstanding ageing", Clock3],
   ["yearEnd", "Year-end close", CalendarCheck2],
   ["audit", "Audit & locks", History],
@@ -156,8 +161,8 @@ type Dialog =
   | { payment: Invoice }
   | { contact: ContactAction };
 type OpenBooks = Books & { company: Company };
-function commandLink(label: string, route: Route) {
-  return { label, route };
+function commandLink(label: string, route: Route, key?: string) {
+  return { label, route, key };
 }
 function Find({
   books,
@@ -237,6 +242,19 @@ function Find({
               id: d.id,
             }),
           ),
+        ...(books.portalRecords ?? [])
+          .filter((r) => [r.number, r.ack, r.vehicle].join(" ").toLowerCase().includes(q))
+          .reverse()
+          .slice(0, 10)
+          .map((r) =>
+            commandLink(
+              (r.kind === "irn" ? "IRN " : "E-way bill ") +
+                r.number +
+                (r.inactive ? " (inactive)" : ""),
+              { page: "portal", invoiceId: r.invoiceId },
+              r.id,
+            ),
+          ),
         ...(books.advances ?? [])
           .filter((a) =>
             [a.reference, names.get(a.partyId), ...a.events.map((e) => e.reference)]
@@ -315,7 +333,7 @@ function Find({
             tabIndex={-1}
             onPointerMove={() => select(i)}
             className="flex w-full items-center justify-between gap-2 rounded-lg p-3 text-left aria-selected:bg-secondary hover:text-primary"
-            key={JSON.stringify(x.route)}
+            key={x.key ?? JSON.stringify(x.route)}
             onClick={() => go(x.route)}
           >
             <span className="break-all">{x.label}</span>
@@ -597,9 +615,16 @@ function Shell({
             <span className="crumb-section">
               {active === "home" || active === "daybook"
                 ? "Workspace"
-                : ["ledger", "reports", "ageing", "yearEnd", "audit", "gst", "gstrmatch"].includes(
-                      active,
-                    )
+                : [
+                      "ledger",
+                      "reports",
+                      "ageing",
+                      "yearEnd",
+                      "audit",
+                      "gst",
+                      "gstrmatch",
+                      "portal",
+                    ].includes(active)
                   ? "Reports"
                   : ["settings", "template", "import", "openings"].includes(active)
                     ? "Preferences"
@@ -670,6 +695,8 @@ function Shell({
             <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
               {route.page === "daybook" ? (
                 <DayBook {...p} />
+              ) : route.page === "portal" ? (
+                <PortalRegister key={JSON.stringify(route)} {...p} />
               ) : route.page === "gstrmatch" ? (
                 <GstrMatch {...p} />
               ) : route.page === "advances" ? (
@@ -927,6 +954,7 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
   if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
   const books: Books = base && value.kind === "changes-v1" ? mergeChanges(base, value) : value;
   if (
+    !Array.isArray(books.portalRecords) ||
     !Array.isArray(books.advances) ||
     !Array.isArray(books.customAccounts) ||
     !Array.isArray(books.vouchers) ||

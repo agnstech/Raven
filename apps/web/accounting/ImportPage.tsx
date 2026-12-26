@@ -164,7 +164,7 @@ function Review({
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [failure, setFailure] = useState("");
-  const { rows, problems, error, parties } = useMemo(
+  const { rows, error, parties } = useMemo(
     () => previewContacts(csv, mapping, fallback, p.books.parties),
     [csv, mapping, fallback, p.books.parties],
   );
@@ -175,7 +175,8 @@ function Review({
   }));
   const unused = csv.headers.filter((_, index) => !Object.values(mapping).includes(index));
   const needsRole = mapping.role < 0 || csv.rows.some((row) => !row.cells[mapping.role]);
-  const filtered = issuesOnly && problems.length > 0;
+  const attention = rows.filter((row) => row.issues.length || row.gstin.kind === "review");
+  const filtered = issuesOnly && attention.length > 0;
   const count = `${rows.length} ${rows.length === 1 ? "contact" : "contacts"}`;
   async function save() {
     if (p.busy || !parties.length) return;
@@ -252,13 +253,14 @@ function Review({
           </button>
           <button
             aria-pressed={filtered}
-            disabled={!problems.length}
+            disabled={!attention.length}
             onClick={() => setIssuesOnly(true)}
           >
-            Needs attention ({problems.length})
+            Needs attention ({attention.length})
           </button>
         </div>
       </div>
+      {mapping.taxId >= 0 && <p>GSTIN checks run offline. Registration status is unchecked.</p>}
       <div className="ac-grid" tabIndex={0} role="region" aria-label="Contact preview">
         <table>
           <thead>
@@ -271,18 +273,32 @@ function Review({
             </tr>
           </thead>
           <tbody>
-            {(filtered ? problems : rows).map((row) => (
+            {(filtered ? attention : rows).map((row) => (
               <tr key={row.line}>
                 <td>{row.line}</td>
                 <td>
-                  {row.issues.length ? (
+                  {row.issues.length > 0 && (
                     <span className="ci-issue">{row.issues.join(" · ")}</span>
-                  ) : (
+                  )}
+                  {row.gstin.kind === "review" && (
+                    <span className="block min-w-40 text-[#f5cc62]">{row.gstin.message}</span>
+                  )}
+                  {row.gstin.kind === "standard" && (
+                    <span className="block min-w-40 text-muted-foreground">
+                      {row.gstin.message}
+                    </span>
+                  )}
+                  {!row.issues.length && row.gstin.kind === "empty" && (
                     <span className="ci-ready">Ready</span>
                   )}
                 </td>
                 {fields.map((key) => (
-                  <td key={key}>{row[key] || "—"}</td>
+                  <td key={key}>
+                    {row[key] || "—"}
+                    {key === "taxId" && row.gstin.state && (
+                      <small className="block text-muted-foreground">{row.gstin.state}</small>
+                    )}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -290,9 +306,7 @@ function Review({
         </table>
       </div>
       <footer className="ac-row">
-        <p role={error || failure ? "alert" : "status"}>
-          {error || failure || "All rows passed. Existing contacts will stay unchanged."}
-        </p>
+        <p role={error || failure ? "alert" : "status"}>{error || failure || "Ready to import."}</p>
         <Button disabled={!parties.length || p.busy} onClick={() => setConfirming(true)}>
           Import {count}
         </Button>

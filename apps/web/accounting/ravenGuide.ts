@@ -200,6 +200,14 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "GST review → Posting month. Compare net sales and purchases to ledger. Export GSTR-1 or GSTR-3B workpaper CSV. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
   },
   {
+    title: "Record an IRN or e-way bill",
+    keywords:
+      "e-invoice eway portal IRN GSTIN offline reference acknowledgement vehicle cancellation",
+    page: "portal",
+    steps:
+      "E-invoice & e-way bills → Details → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Raven only records references locally.",
+  },
+  {
     title: "Match GSTR-2B",
     keywords:
       "GST match GSTR2B ITC input tax credit B2B supplier purchase reconciliation mismatch CSV follow up reviewed",
