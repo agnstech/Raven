@@ -21,8 +21,13 @@ interface Generation {
   effort: string;
   system: string;
   prompt: string;
-  image?: StyleImage;
+  images?: StyleImage[];
 }
+const incompleteCapture = () =>
+  new Problem(
+    "The model stopped before finishing the bill. Try another model or enter it manually.",
+    502,
+  );
 const ollama = "http://127.0.0.1:11434/api";
 const claude = "https://api.anthropic.com/v1";
 const user = NodeOS.homedir();
@@ -168,7 +173,7 @@ export function compatibleConnection(): Connection {
 
 async function runCompatible(connection: Connection, request: Generation, signal: AbortSignal) {
   const config = connection.compatible;
-  if (!config || request.image) throw new Problem("Select a configured text model.");
+  if (!config || request.images) throw new Problem("Select a configured text model.");
   const response = await fetch(config.endpoint, {
     method: "POST",
     redirect: "error",
@@ -234,7 +239,7 @@ async function discover(kind: "ollama" | "claude"): Promise<Connection> {
   return { provider };
 }
 
-export function codexArgs(model: string, effort: string, imagePath?: string) {
+export function codexArgs(model: string, effort: string, imagePaths: string[] = []) {
   return [
     "exec",
     "--ephemeral",
@@ -253,15 +258,18 @@ export function codexArgs(model: string, effort: string, imagePath?: string) {
     "--json",
     ...(model === "default" ? [] : ["--model", model]),
     ...(effort ? ["--effort", effort] : []),
-    ...(imagePath ? ["--image", imagePath] : []),
+    ...imagePaths.flatMap((path) => ["--image", path]),
     "-",
   ];
 }
-export function codexAnswer(stdout: string) {
+export function codexAnswer(stdout: string, requireComplete = false) {
   let text = "";
+  let complete = false;
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
     const event = JSON.parse(line);
+    if (requireComplete && event.type === "turn.failed") throw incompleteCapture();
+    if (event.type === "turn.completed") complete = true;
     if (
       event.type === "item.completed" &&
       event.item?.type === "agent_message" &&
@@ -269,24 +277,28 @@ export function codexAnswer(stdout: string) {
     )
       text = event.item.text;
   }
+  if (requireComplete && !complete) throw incompleteCapture();
   return text;
 }
 async function runCodex(connection: Connection, request: Generation, signal: AbortSignal) {
   if (!connection.binary || !connection.home) throw new Problem("Codex unavailable.");
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "aara-chat-"));
   try {
-    let imagePath: string | undefined;
-    if (request.image) {
-      imagePath = NodePath.join(
+    const images = request.images ?? [];
+    const imagePaths: string[] = [];
+    for (const [index, image] of images.entries()) {
+      const name = images.length === 1 ? "reference" : `page-${index + 1}`;
+      const imagePath = NodePath.join(
         directory,
-        request.image.mime === "image/png" ? "reference.png" : "reference.jpg",
+        name + (image.mime === "image/png" ? ".png" : ".jpg"),
       );
-      await NodeFSP.writeFile(imagePath, request.image.base64, {
+      await NodeFSP.writeFile(imagePath, image.base64, {
         encoding: "base64",
         flag: "wx",
         mode: 0o600,
         signal,
       });
+      imagePaths.push(imagePath);
     }
     const env: Record<string, string> = { CODEX_HOME: connection.home };
     for (const key of [
@@ -310,14 +322,14 @@ async function runCodex(connection: Connection, request: Generation, signal: Abo
     const output = await new Promise<string>((resolve, reject) => {
       const proc = NodeChildProcess.execFile(
         connection.binary!,
-        codexArgs(request.model, request.effort, imagePath),
+        codexArgs(request.model, request.effort, imagePaths),
         { env, cwd: directory, windowsHide: true, signal, maxBuffer: 2_000_000, encoding: "utf8" },
         (error, stdout) => (error ? reject(new Error("Codex failed")) : resolve(stdout)),
       );
       proc.stdin?.on("error", () => {});
       proc.stdin?.end(request.system + "\n\n" + request.prompt);
     });
-    return codexAnswer(output);
+    return codexAnswer(output, request.system === captureInstruction);
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -342,24 +354,24 @@ async function requireLocalVision(model: string, signal: AbortSignal) {
 }
 
 async function generate(connection: Connection, request: Generation, signal: AbortSignal) {
-  const { system, prompt, image } = request;
+  const { system, prompt, images } = request;
   if (connection.provider.kind === "codex") return runCodex(connection, request, signal);
   if (connection.provider.kind === "compatible") return runCompatible(connection, request, signal);
   const cloud = connection.provider.kind === "claude";
-  if (image && !cloud) await requireLocalVision(request.model, signal);
+  if (images && !cloud) await requireLocalVision(request.model, signal);
   const message = {
     role: "user",
     content:
-      cloud && image
+      cloud && images
         ? [
-            {
+            ...images.map((image) => ({
               type: "image",
               source: { type: "base64", media_type: image.mime, data: image.base64 },
-            },
+            })),
             { type: "text", text: prompt },
           ]
         : prompt,
-    ...(!cloud && image ? { images: [image.base64] } : {}),
+    ...(!cloud && images ? { images: images.map((image) => image.base64) } : {}),
   };
   const res = await fetch(cloud ? claude + "/messages" : ollama + "/chat", {
     method: "POST",
@@ -372,7 +384,7 @@ async function generate(connection: Connection, request: Generation, signal: Abo
         ? { system, max_tokens: system === captureInstruction ? 4096 : 1500, messages: [message] }
         : {
             stream: false,
-            ...(image ? { format: "json" } : {}),
+            ...(images ? { format: "json" } : {}),
             messages: [{ role: "system", content: system }, message],
           }),
     }),
@@ -382,12 +394,11 @@ async function generate(connection: Connection, request: Generation, signal: Abo
   // A model can close the JSON object early even when it ran out of room for the bill.
   if (
     system === captureInstruction &&
-    (cloud ? data.stop_reason === "max_tokens" : data.done_reason === "length")
+    (cloud
+      ? data.stop_reason !== "end_turn"
+      : data.done !== true || (data.done_reason != null && data.done_reason !== "stop"))
   )
-    throw new Problem(
-      "The model stopped before finishing the bill. Try another model or enter it manually.",
-      502,
-    );
+    throw incompleteCapture();
   return cloud
     ? data.content
         .filter((p: { type: string }) => p.type === "text")
@@ -468,14 +479,16 @@ export function providerService(discoverAll = catalog, run = generate) {
       throw new Problem("Select an available vision provider and model.");
     return execute(
       connection,
-      { model: request.model, effort: "", system, prompt, image: request.image },
+      { model: request.model, effort: "", system, prompt, images: request.images },
       cancel,
     );
   }
   async function style(value: unknown, cancel: AbortSignal) {
     const request = styleRequest(value);
     const prompt = "Visual preferences (JSON string): " + JSON.stringify(request.preferences);
-    return styleAnswer(await vision(request, styleInstruction, prompt, cancel));
+    return styleAnswer(
+      await vision({ ...request, images: [request.image] }, styleInstruction, prompt, cancel),
+    );
   }
   async function capture(value: unknown, cancel: AbortSignal) {
     const request = captureRequest(value);
@@ -498,7 +511,7 @@ export function providerService(discoverAll = catalog, run = generate) {
       throw new Problem(
         signal.aborted
           ? "Request stopped or timed out."
-          : request.image
+          : request.images
             ? connection.provider.name +
               " could not analyze the reference. Check vision support, sign-in and quota."
             : connection.provider.name +

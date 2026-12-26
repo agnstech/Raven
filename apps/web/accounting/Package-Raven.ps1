@@ -61,6 +61,11 @@ foreach ($name in $runtime) {
 Add-PackageFile 'licenses/T3.txt' "$web\..\..\LICENSE"
 Add-PackageFile 'licenses/Inter.txt' "$web\node_modules\@fontsource-variable\inter\LICENSE"
 Add-PackageFile 'licenses/bundle.md' "$dist\.vite\license.md"
+$pdf = Join-Path $web 'node_modules\pdfjs-dist'
+foreach ($file in @('LICENSE','cmaps/LICENSE','standard_fonts/LICENSE_FOXIT','standard_fonts/LICENSE_LIBERATION',
+                    'wasm/LICENSE_JBIG2','wasm/LICENSE_OPENJPEG','wasm/LICENSE_PDFJS_JBIG2','wasm/LICENSE_PDFJS_OPENJPEG')) {
+    Add-PackageFile ("licenses/pdfjs/" + $file) (Join-Path $pdf $file)
+}
 
 # Follow Vite's relative chunk and font references. Ignore unreferenced files from older builds.
 function Add-WebAsset([string]$Name) {
@@ -75,6 +80,16 @@ function Add-WebAsset([string]$Name) {
     }
 }
 Add-WebAsset 'index.html'
+# Font maps, standard fonts and decoders are loaded by name inside the PDF worker.
+foreach ($file in Get-ChildItem -LiteralPath "$dist\assets" -File) {
+    if ($file.Name -cmatch '^(pdf\.worker\.min\.mjs|[\w-]+\.(bcmap|pfb|ttf)|(?:jbig2|openjpeg)_nowasm_fallback\.js)$') {
+        Add-PackageFile ("dist/accounting/assets/" + $file.Name) $file.FullName
+    }
+}
+foreach ($asset in @('pdf.worker.min.mjs','LiberationSans-Regular.ttf','Adobe-CNS1-UCS2.bcmap',
+                     'openjpeg_nowasm_fallback.js','jbig2_nowasm_fallback.js')) {
+    if (!$files.Contains("dist/accounting/assets/$asset")) { throw "Missing PDF asset $asset" }
+}
 foreach ($type in 'js', 'css') {
     if (!($files.Keys -like "dist/accounting/assets/index-*.$type")) {
         throw "Missing Raven $type entry. Run vp run build:accounting first."

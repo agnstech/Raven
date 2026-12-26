@@ -1,8 +1,18 @@
 import { money, totals, type Books, type DocumentInput } from "./books.ts";
+import { inspectGstin } from "./gstin.ts";
+import { isHsnCode } from "./inventory.ts";
 
-export type CaptureLine = { description: string; quantity: string; rate: string; tax: string };
+export type CaptureLine = {
+  hsn?: string;
+  unit?: string;
+  description: string;
+  quantity: string;
+  rate: string;
+  tax: string;
+};
 export type Capture = {
   supplier: string;
+  supplierGstin?: string;
   reference: string;
   date: string;
   dueDate: string;
@@ -10,12 +20,13 @@ export type Capture = {
   items: CaptureLine[];
 };
 
-function fields(value: unknown, count: number): Record<string, unknown> {
+function fields(value: unknown, required: string[], optional: string[]): Record<string, unknown> {
   if (
     !value ||
     typeof value !== "object" ||
     Array.isArray(value) ||
-    Object.keys(value).length !== count
+    required.some((key) => !Object.hasOwn(value, key)) ||
+    Object.keys(value).some((key) => !required.includes(key) && !optional.includes(key))
   )
     throw new Error("Incomplete invoice.");
   return value as Record<string, unknown>;
@@ -53,19 +64,28 @@ function decimal(value: unknown) {
 
 // Allow unknown fields to stay blank for review. Never copy provider-supplied IDs or commands.
 export function readCapture(value: unknown): Capture {
-  const data = fields(value, 6);
+  const data = fields(
+    value,
+    ["supplier", "reference", "date", "dueDate", "total", "items"],
+    ["supplierGstin"],
+  );
   if (!Array.isArray(data.items) || !data.items.length || data.items.length > 50)
     throw new Error("Use 1 to 50 invoice lines.");
   return {
     supplier: text(data.supplier, 160),
+    ...(Object.hasOwn(data, "supplierGstin")
+      ? { supplierGstin: text(data.supplierGstin, 64) }
+      : {}),
     reference: text(data.reference, 200),
     date: date(data.date),
     dueDate: date(data.dueDate),
     total: decimal(data.total),
     items: data.items.map((value: unknown) => {
-      const row = fields(value, 4);
+      const row = fields(value, ["description", "quantity", "rate", "tax"], ["hsn", "unit"]);
       return {
         description: text(row.description, 1000),
+        ...(Object.hasOwn(row, "hsn") ? { hsn: text(row.hsn, 64) } : {}),
+        ...(Object.hasOwn(row, "unit") ? { unit: text(row.unit, 50) } : {}),
         quantity: decimal(row.quantity),
         rate: decimal(row.rate),
         tax: decimal(row.tax),
@@ -92,6 +112,8 @@ export function captureAmounts(lines: CaptureLine[], printed?: string) {
       throw new Error("Enter a positive whole quantity on line " + (i + 1) + ".");
     return {
       description: row.description.trim(),
+      ...(row.hsn ? { hsn: row.hsn } : {}),
+      ...(row.unit ? { unit: row.unit } : {}),
       quantity: Number(row.quantity),
       rate: hundredths(row.rate),
       taxBps: hundredths(row.tax),
@@ -109,6 +131,19 @@ export function captureAmounts(lines: CaptureLine[], printed?: string) {
   return { items, ...amounts, difference };
 }
 
+function standardGstin(raw: string) {
+  return inspectGstin(raw).kind === "standard" ? raw.trim().toUpperCase() : "";
+}
+
+export function matchCaptureSupplier(parties: Books["parties"], bill: Capture): string {
+  const gstin = standardGstin(bill.supplierGstin ?? "");
+  if (!gstin) return "";
+  const matches = parties.filter(
+    (p) => (p.role === "supplier" || p.role === "both") && standardGstin(p.taxId) === gstin,
+  );
+  return matches.length === 1 ? matches[0]!.id : "";
+}
+
 export function captureDraft(
   books: Pick<Books, "parties" | "invoices">,
   capture: Capture,
@@ -116,8 +151,16 @@ export function captureDraft(
   taxMode: DocumentInput["taxMode"] | "",
 ): DocumentInput {
   const bill = readCapture(capture);
-  if (!books.parties.some((p) => p.id === partyId && (p.role === "supplier" || p.role === "both")))
-    throw new Error("Select a supplier in this company.");
+  const supplier = books.parties.find(
+    (p) => p.id === partyId && (p.role === "supplier" || p.role === "both"),
+  );
+  if (!supplier) throw new Error("Select a supplier in this company.");
+  if (bill.supplierGstin) {
+    const gstin = standardGstin(bill.supplierGstin);
+    if (!gstin) throw new Error("Check the printed supplier GSTIN.");
+    if (gstin !== standardGstin(supplier.taxId))
+      throw new Error("The printed GSTIN does not match the selected supplier.");
+  }
   if (!bill.reference) throw new Error("Enter the supplier bill number.");
   if (!bill.date || !bill.dueDate || bill.dueDate < bill.date)
     throw new Error("Check both dates. The due date must be on or after the bill date.");
@@ -137,6 +180,10 @@ export function captureDraft(
       "A bill or draft with this number already exists for this supplier this financial year.",
     );
   const { items, total, difference } = captureAmounts(bill.items, bill.total);
+  items.forEach((item, i) => {
+    if (item.hsn && !isHsnCode(item.hsn))
+      throw new Error("Enter 4, 6 or 8 HSN/SAC digits on line " + (i + 1) + ".");
+  });
   if (items.some((item) => !item.description))
     throw new Error("Enter a description for every line.");
   if (taxMode === "none" && items.some((item) => item.taxBps))

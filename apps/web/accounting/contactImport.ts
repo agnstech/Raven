@@ -125,7 +125,7 @@ function delimiter(text: string) {
   return ",";
 }
 
-export function parseContactCsv(source: string): ContactCsv {
+export function parseCsvTable(source: string, maxRows: number, maxColumns: number): ContactCsv {
   if (source.includes("\0")) throw new Error("Save the file as UTF-8 CSV and try again.");
   const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const directive = /^sep=([,;\t])\n/i.exec(text);
@@ -155,13 +155,14 @@ export function parseContactCsv(source: string): ContactCsv {
       }
     } else if (char === separator || char === "\n") {
       cells.push(cell.trim());
-      if (cells.length > 128) throw new Error("Keep at most 128 columns in your CSV.");
+      if (cells.length > maxColumns)
+        throw new Error(`Keep at most ${maxColumns} columns in your CSV.`);
       cell = "";
       closed = false;
       if (char === "\n") {
         if (cells.some(Boolean)) records.push({ line: start, cells });
-        if (records.length > maxContacts + 1)
-          throw new Error(`Split the file into batches of up to ${maxContacts} contacts.`);
+        if (records.length > maxRows + 1)
+          throw new Error(`Include at most ${maxRows} data rows in your CSV.`);
         cells = [];
         start = ++line;
       }
@@ -175,7 +176,7 @@ export function parseContactCsv(source: string): ContactCsv {
   }
   if (quoted) throw new Error(`Close the quoted field starting on line ${start}.`);
   const [header, ...rows] = records;
-  if (!header || !rows.length) throw new Error("Include a header and at least one contact.");
+  if (!header || !rows.length) throw new Error("Include a header and at least one data row.");
   const headers = header.cells;
   const uneven = rows.find((row) => row.cells.length !== headers.length);
   if (uneven)
@@ -183,6 +184,10 @@ export function parseContactCsv(source: string): ContactCsv {
       `Line ${uneven.line} has ${uneven.cells.length} columns. Expected ${headers.length}. Check separators and quotes.`,
     );
   return { headers, rows };
+}
+
+export function parseContactCsv(source: string) {
+  return parseCsvTable(source, maxContacts, 128);
 }
 
 function contactRole(value: string): Contact["role"] | undefined {

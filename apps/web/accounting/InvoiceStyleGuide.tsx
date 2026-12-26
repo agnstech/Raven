@@ -12,7 +12,13 @@ import { readCapture, type Capture } from "./purchaseCapture.ts";
 type Style = Required<
   Pick<Template, "layout" | "accent" | "font" | "spacing" | "heading" | "rules">
 >;
-export type Reference = { url: string; width: number; height: number; bytes: number };
+export type Reference = {
+  url: string;
+  width: number;
+  height: number;
+  bytes: number;
+  pageNumber?: number;
+};
 type Choice = { provider: string; model: string };
 const headers = { "Content-Type": "application/json", "X-Aara": "1" };
 const jpegPrefix = "data:image/jpeg;base64,";
@@ -65,15 +71,7 @@ function readStyle(value: Style): Style {
 
 const accountLabel = (p: Provider) => [p.name, p.account].filter(Boolean).join(" · ");
 
-export function ImageApproval({
-  image,
-  choice,
-  choose,
-  generating,
-  setGenerating,
-  back,
-  ...task
-}: {
+type ImageApprovalProps = {
   image: Reference;
   choice: Choice;
   choose: (value: Choice) => void;
@@ -82,20 +80,57 @@ export function ImageApproval({
   back: () => void;
 } & (
   | { mode: "style"; preferences: string; apply: (style: Style) => void }
-  | { mode: "capture"; apply: (capture: Capture) => void }
-)) {
+  | { mode: "capture"; additionalImages?: Reference[]; apply: (capture: Capture) => void }
+);
+
+export function ImageApproval(props: ImageApprovalProps) {
+  const images = [props.image, ...(props.mode === "capture" ? (props.additionalImages ?? []) : [])];
+  const [selection, setSelection] = useState({ images, revision: 0 });
+  if (
+    selection.images.length !== images.length ||
+    images.some((image, index) => image !== selection.images[index])
+  ) {
+    setSelection({ images, revision: selection.revision + 1 });
+  }
+  if (images.length > 5) {
+    return (
+      <>
+        <p role="alert">Choose up to 5 pages to read a bill.</p>
+        <Button variant="outline" onClick={props.back}>
+          Back
+        </Button>
+      </>
+    );
+  }
+  return <ImageApprovalReview key={selection.revision} images={images} {...props} />;
+}
+
+function ImageApprovalReview({
+  images,
+  choice,
+  choose,
+  generating,
+  setGenerating,
+  back,
+  ...task
+}: ImageApprovalProps & { images: Reference[] }) {
   const capture = task.mode === "capture";
+  const multiple = images.length > 1;
   const { providers, prefs, loading, failed, warning } = useAiProviders();
   const { available, provider, model } = modelsForStyle(providers, prefs, choice);
+  const [previews, setPreviews] = useState<Record<number, "ready" | "failed">>({});
+  const visible = images.every((_, index) => previews[index] === "ready");
+  const previewFailed = images.some((_, index) => previews[index] === "failed");
   const [permission, approve] = useState<{ provider: Provider; modelId: string }>();
   const approved =
     !!permission &&
+    visible &&
     !loading &&
     permission.provider === provider &&
     permission.modelId === model?.id;
   if (permission && !approved) approve(undefined);
-  const [visible, setVisible] = useState(false);
-  const [zoom, setZoom] = useState(false);
+  const [zoom, setZoom] = useState<number>();
+  const zoomedImage = zoom === undefined ? undefined : images[zoom];
   const [error, fail] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -110,6 +145,10 @@ export function ImageApproval({
     try {
       const selected = { provider: provider.id, model: model.id };
       choose(selected);
+      const attachments = images.map(({ url }) => ({
+        mime: "image/jpeg",
+        base64: url.slice(jpegPrefix.length),
+      }));
       const response = await fetch(capture ? "/api/capture" : "/api/style", {
         method: "POST",
         headers,
@@ -119,7 +158,7 @@ export function ImageApproval({
           ...selected,
           approved: true,
           ...(task.mode === "style" ? { preferences: task.preferences } : {}),
-          image: { mime: "image/jpeg", base64: image.url.slice(jpegPrefix.length) },
+          ...(multiple ? { images: attachments } : { image: attachments[0] }),
         }),
       });
       const result = await response.json();
@@ -137,24 +176,52 @@ export function ImageApproval({
       if (!controller.signal.aborted) setGenerating(false);
     }
   }
-  return (
-    <>
-      <button className="bl-reference" type="button" onClick={() => setZoom(true)}>
+  const previewsToShare = images.map((reference, index) => {
+    const page = reference.pageNumber ?? (multiple ? index + 1 : undefined);
+    return (
+      <button
+        key={page ?? "reference"}
+        className="bl-reference"
+        type="button"
+        onClick={() => setZoom(index)}
+      >
         <img
-          src={image.url}
-          alt="JPEG to share"
-          onLoad={() => setVisible(true)}
-          onError={() => fail("Couldn’t preview the image. Choose another reference.")}
+          src={reference.url}
+          alt={page === undefined ? "JPEG to share" : `Page ${page} JPEG to share`}
+          onLoad={() => setPreviews((current) => ({ ...current, [index]: "ready" }))}
+          onError={() => {
+            approve(undefined);
+            setPreviews((current) => ({ ...current, [index]: "failed" }));
+          }}
         />
-        <span>
-          <ZoomIn size={15} /> Inspect JPEG · {image.width} × {image.height} ·{" "}
-          {Math.ceil(image.bytes / 1024)} KB
+        <span className={multiple ? "flex-wrap justify-center" : undefined}>
+          <ZoomIn size={15} /> {page === undefined ? "Inspect JPEG" : `Inspect page ${page}`} ·{" "}
+          {reference.width} × {reference.height} · {Math.ceil(reference.bytes / 1024)} KB
         </span>
       </button>
-      {zoom && (
-        <Modal title="Image to share" wide close={() => setZoom(false)}>
+    );
+  });
+  const zoomedPage =
+    zoomedImage?.pageNumber ?? (multiple && zoom !== undefined ? zoom + 1 : undefined);
+  return (
+    <>
+      {capture && (
+        <p className="bl-hint" role="status">
+          {images.length} {images.length === 1 ? "JPEG" : "JPEGs"} ·{" "}
+          {Math.ceil(images.reduce((total, reference) => total + reference.bytes, 0) / 1024)} KB
+          total
+          {!visible && !previewFailed && " · Loading previews…"}
+        </p>
+      )}
+      {multiple ? <div className="grid grid-cols-2 gap-2">{previewsToShare}</div> : previewsToShare}
+      {zoomedImage && (
+        <Modal
+          title={zoomedPage === undefined ? "Image to share" : `Page ${zoomedPage} to share`}
+          wide
+          close={() => setZoom(undefined)}
+        >
           <div className="scrollbar-gutter-both max-h-[68dvh] overflow-auto">
-            <img className="mx-auto max-w-none" src={image.url} alt="Full-size reference" />
+            <img className="mx-auto max-w-none" src={zoomedImage.url} alt="Full-size reference" />
           </div>
         </Modal>
       )}
@@ -167,6 +234,7 @@ export function ImageApproval({
           aria-label="Refresh providers"
           disabled={generating || loading}
           onClick={() => {
+            approve(undefined);
             fail("");
             void refreshProviders();
           }}
@@ -241,7 +309,8 @@ export function ImageApproval({
                 }
               />
               <span>
-                Allow Raven to send this JPEG{capture ? "" : " and my answers"} to{" "}
+                Allow Raven to send {multiple ? `these ${images.length} JPEGs` : "this JPEG"}
+                {capture ? "" : " and my answers"} to{" "}
                 <strong>
                   {accountLabel(provider)} · {model.name}
                 </strong>{" "}
@@ -259,9 +328,13 @@ export function ImageApproval({
           </p>
         </div>
       )}
-      {error && (
+      {(previewFailed || error) && (
         <p role="alert" className="text-red-300">
-          {error}
+          {previewFailed
+            ? multiple
+              ? "Couldn’t preview all selected pages. Go back to change the selection."
+              : "Couldn’t preview the image. Choose another reference."
+            : error}
         </p>
       )}
       {generating ? (
@@ -270,6 +343,7 @@ export function ImageApproval({
           <Button
             variant="outline"
             onClick={() => {
+              approve(undefined);
               request.current?.abort();
               setGenerating(false);
               fail("Stopped waiting. Your request may already have reached the provider.");
@@ -280,7 +354,13 @@ export function ImageApproval({
         </div>
       ) : (
         <div className="bl-row">
-          <Button variant="outline" onClick={back}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              approve(undefined);
+              back();
+            }}
+          >
             Back
           </Button>
           <Button disabled={!approved || !visible || !model} onClick={() => void generate()}>

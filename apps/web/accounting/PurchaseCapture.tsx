@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ImagePlus, Plus, Sparkles, Trash2, ZoomIn } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, FileUp, Plus, Sparkles, Trash2, ZoomIn } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { money, type DocumentInput, type ScreenProps } from "./books";
@@ -7,12 +7,20 @@ import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { DateField } from "./DateField";
 import { ImageApproval, prepareReference, type Reference } from "./InvoiceStyleGuide";
-import { captureAmounts, captureDraft, type Capture } from "./purchaseCapture.ts";
+import {
+  captureAmounts,
+  captureDraft,
+  matchCaptureSupplier,
+  type Capture,
+} from "./purchaseCapture.ts";
+import { inspectGstin } from "./gstin";
+import { parseCsvTable } from "./contactImport";
+import { billSheetHeaders, captureFromSheet } from "./billSheet";
 import { useLineEntry } from "./useLineEntry";
 import "./billing.css";
 import "./purchaseCapture.css";
 
-const blankLine = { description: "", quantity: "", rate: "", tax: "" };
+const blankLine = { description: "", hsn: "", unit: "", quantity: "", rate: "", tax: "" };
 const blankBill: Capture = {
   supplier: "",
   reference: "",
@@ -22,9 +30,110 @@ const blankBill: Capture = {
   items: [blankLine],
 };
 type BillImage = Reference & { file: File };
+type BillSheet = { name: string; rows: string[][] };
+
+const SheetPreview = memo(function SheetPreview({ sheet }: { sheet: BillSheet }) {
+  const [selected, setSelected] = useState<number>();
+  const source = selected === undefined ? undefined : sheet.rows[selected];
+  const headers =
+    selected &&
+    sheet.rows[0]?.some((value) => /^(description|item|particulars)$/i.test(value.trim()))
+      ? sheet.rows[0]
+      : undefined;
+  return (
+    <>
+      <div
+        className="capture-sheet"
+        tabIndex={0}
+        role="region"
+        aria-label="Original worksheet values"
+      >
+        <table>
+          <caption>{sheet.name} · Select a row number to inspect all columns</caption>
+          <tbody>
+            {Array.from(sheet.rows.entries(), ([i, row]) => (
+              <tr key={i}>
+                <th scope="row">
+                  <button
+                    className="bl-link"
+                    type="button"
+                    aria-label={"Inspect row " + (i + 1)}
+                    onClick={() => setSelected(i)}
+                  >
+                    {i + 1}
+                  </button>
+                </th>
+                {Array.from(row.entries(), ([j, value]) => (
+                  <td key={j} dir="auto">
+                    {value}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {source && selected !== undefined && (
+        <Modal title={sheet.name + " · Row " + (selected + 1)} close={() => setSelected(undefined)}>
+          <dl className="my-4 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-2">
+            {Array.from(source.entries(), ([j, value]) => (
+              <div key={j} className="contents">
+                <dt className="text-muted-foreground wrap-anywhere">
+                  {headers?.[j] ||
+                    "Column " + (j < 26 ? "" : "A") + String.fromCharCode(65 + (j % 26))}
+                </dt>
+                <dd dir="auto" className="min-w-0 wrap-anywhere">
+                  {value || "—"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {!source.length && <p className="bl-hint my-4">Empty row</p>}
+          <div className="bl-row">
+            <Button
+              variant="outline"
+              disabled={selected === 0}
+              onClick={() => setSelected(selected - 1)}
+            >
+              Previous row
+            </Button>
+            <Button
+              variant="outline"
+              disabled={selected === sheet.rows.length - 1}
+              onClick={() => setSelected(selected + 1)}
+            >
+              Next row
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+});
+
+function LocalImage({ file, alt }: { file: Blob; alt: string }) {
+  const show = useCallback(
+    (element: HTMLImageElement | null) => {
+      if (!element) return;
+      const url = URL.createObjectURL(file);
+      element.src = url;
+      return () => URL.revokeObjectURL(url);
+    },
+    [file],
+  );
+  return <img className="mx-auto max-w-none" ref={show} alt={alt} />;
+}
 
 export function PurchaseCapture(p: ScreenProps) {
-  const [image, setImage] = useState<BillImage>();
+  const [images, setImages] = useState<BillImage[]>([]);
+  const [sheets, setSheets] = useState<BillSheet[]>([]);
+  const [sheetIndex, selectSheet] = useState(0);
+  const sheet = sheets[sheetIndex];
+  const [pdf, setPdf] = useState<{ file: File; thumbnails: (Blob | null)[] }>();
+  const [pages, setPages] = useState<number[]>([]);
+  const job = useRef<AbortController | null>(null);
+  useEffect(() => () => job.current?.abort(), []);
+  const image = images[0];
   const [reading, setReading] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [choice, choose] = useState({ provider: "", model: "" });
@@ -33,17 +142,77 @@ export function PurchaseCapture(p: ScreenProps) {
   const [bill, setBill] = useState<Capture>();
   const [discard, setDiscard] = useState(false);
 
-  async function open(file: File) {
+  function clear() {
+    setSheets([]);
+    selectSheet(0);
+    setImages([]);
+    setPdf(undefined);
+    setPages([]);
+    fail("");
+  }
+  async function prepare(work: (signal: AbortSignal) => Promise<void>) {
+    if (job.current) return;
+    const controller = new AbortController();
+    job.current = controller;
     setReading(true);
     fail("");
-    setImage(undefined);
     try {
-      setImage({ ...(await prepareReference(file)), file });
+      await work(controller.signal);
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Couldn’t open the image.");
+      if (!controller.signal.aborted)
+        fail(e instanceof Error ? e.message : "Couldn’t open the bill.");
     } finally {
-      setReading(false);
+      if (job.current === controller) {
+        job.current = null;
+        setReading(false);
+      }
     }
+  }
+  function open(file: File) {
+    clear();
+    return prepare(async (signal) => {
+      if (!file.size || file.size > 12_000_000)
+        throw new Error("Choose a PDF, PNG or JPEG up to 12 MB.");
+      if (/\.(xlsx|csv)$/i.test(file.name)) {
+        if (file.size > 2_000_000) throw new Error("Choose an XLSX or CSV file up to 2 MB.");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        signal.throwIfAborted();
+        if (/\.csv$/i.test(file.name)) {
+          const source = new TextDecoder().decode(bytes);
+          if (source.includes("\uFFFD")) throw new Error("Save the spreadsheet as UTF-8 CSV.");
+          const { headers, rows } = parseCsvTable(source, 199, 40);
+          setSheets([{ name: file.name, rows: [headers, ...rows.map((row) => row.cells)] }]);
+        } else {
+          const { readBillWorkbook } = await import("./billWorkbook");
+          signal.throwIfAborted();
+          const workbook = await readBillWorkbook(bytes);
+          if (!signal.aborted) setSheets(workbook);
+        }
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        if ((await file.slice(0, 5).text()) !== "%PDF-")
+          throw new Error("This file doesn’t look like a PDF.");
+        const { pdfThumbnails } = await import("./billPdf");
+        const thumbnails = await pdfThumbnails(file, signal);
+        if (signal.aborted) return;
+        setPdf({ file, thumbnails });
+        setPages(thumbnails.length === 1 && thumbnails[0] ? [1] : []);
+      } else {
+        const reference = await prepareReference(file);
+        if (!signal.aborted) setImages([{ ...reference, file }]);
+      }
+    });
+  }
+  function begin(share: boolean) {
+    return prepare(async (signal) => {
+      if (pdf && !image) {
+        const { preparePdfPages } = await import("./billPdf");
+        const selected = await preparePdfPages(pdf.file, pages, signal);
+        if (signal.aborted) return;
+        setImages(selected);
+      }
+      if (share) setSharing(true);
+      else setBill(blankBill);
+    });
   }
   const back = () => p.go({ page: "purchases" });
   return (
@@ -60,13 +229,15 @@ export function PurchaseCapture(p: ScreenProps) {
         <p className="bl-hint">
           {p.books.company.name} ·{" "}
           {bill
-            ? "Check every field against the image before saving."
+            ? "Check every field against the supplier bill before saving."
             : "Prepare a purchase draft from one INR invoice with up to 50 lines."}
         </p>
       </header>
       {discard && (
         <Modal title="Discard this review?" close={() => setDiscard(false)}>
-          <p className="mb-4">The image and your edits will be removed. No bill has been saved.</p>
+          <p className="mb-4">
+            The file and your edits will be cleared from this review. No bill has been saved.
+          </p>
           <div className="bl-row">
             <Button variant="outline" onClick={() => setDiscard(false)}>
               Keep reviewing
@@ -75,13 +246,14 @@ export function PurchaseCapture(p: ScreenProps) {
           </div>
         </Modal>
       )}
-      {image && bill ? (
-        <Review p={p} image={image} initial={bill} />
+      {(sheet || image) && bill ? (
+        <Review p={p} images={images} sheet={sheet} initial={bill} />
       ) : (
-        <section className="bl-form bl-guide mx-auto grid max-w-xl gap-4">
+        <section className="bl-form bl-guide mx-auto grid max-w-xl grid-cols-1 gap-4">
           {image && sharing ? (
             <ImageApproval
               mode="capture"
+              additionalImages={images.slice(1)}
               {...{ image, choice, choose, generating, setGenerating }}
               apply={setBill}
               back={() => setSharing(false)}
@@ -92,7 +264,7 @@ export function PurchaseCapture(p: ScreenProps) {
                 <input
                   type="file"
                   className="sr-only"
-                  accept="image/png,image/jpeg"
+                  accept="application/pdf,.pdf,image/png,image/jpeg,.xlsx,.csv"
                   disabled={reading}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -100,34 +272,166 @@ export function PurchaseCapture(p: ScreenProps) {
                     if (file) void open(file);
                   }}
                 />
-                {image ? <img src={image.url} alt="Selected bill" /> : <ImagePlus size={26} />}
+                {image && !pdf ? <img src={image.url} alt="Selected bill" /> : <FileUp size={26} />}
                 <span>
-                  {reading ? "Preparing image…" : image ? "Replace image" : "Choose a bill image"}
+                  {reading
+                    ? "Reading file on this device…"
+                    : image || pdf || sheet
+                      ? "Replace file"
+                      : "Choose a bill"}
                 </span>
-                <span className="bl-hint">PNG or JPEG · Up to 12 MB</span>
+                <span className="bl-hint">PDF, PNG or JPEG · Up to 12 MB</span>
+                <span className="bl-hint">Excel (.xlsx) or CSV · Up to 2 MB</span>
               </label>
-              {image && (
-                <button type="button" className="bl-link" onClick={() => setImage(undefined)}>
-                  Remove image
-                </button>
+              {!image && !pdf && !reading && !sheet && (
+                <div className="grid gap-2">
+                  <p className="bl-hint">
+                    For spreadsheets, use one bill per sheet with Description, Qty and Rate columns.
+                    Paste values only. Store bill numbers and HSN/SAC as text to keep leading zeros.
+                  </p>
+                  <a
+                    className="bl-link w-fit"
+                    download="Raven-purchase-bill.csv"
+                    href={
+                      "data:text/csv;charset=utf-8," +
+                      encodeURIComponent("\uFEFF" + billSheetHeaders.join(",") + "\r\n")
+                    }
+                  >
+                    Download CSV template
+                  </a>
+                </div>
+              )}
+              {sheet && (
+                <>
+                  {sheets.length > 1 && (
+                    <label>
+                      Worksheet
+                      <ControlSelect
+                        value={sheetIndex}
+                        onChange={(e) => {
+                          selectSheet(Number(e.target.value));
+                          fail("");
+                        }}
+                      >
+                        {sheets.map((entry, i) => (
+                          <option key={entry.name} value={i}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </ControlSelect>
+                    </label>
+                  )}
+                  <SheetPreview sheet={sheet} />
+                </>
+              )}
+              {pdf && (
+                <fieldset className="grid min-w-0 gap-3" disabled={reading}>
+                  <legend className="mb-1 font-medium">Select pages from one bill</legend>
+                  <div className="bl-hint">
+                    Choose up to five pages in this PDF, including the printed total. Pages stay in
+                    document order.
+                  </div>
+                  <div className="capture-pages">
+                    {pdf.thumbnails.map((blob, i) => {
+                      const number = i + 1;
+                      const checked = pages.includes(number);
+                      return (
+                        <label key={number} data-selected={checked}>
+                          {blob ? (
+                            <LocalImage file={blob} alt="" />
+                          ) : (
+                            <span className="bl-hint">Unavailable</span>
+                          )}
+                          <span>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!blob || (!checked && pages.length >= 5)}
+                              onChange={() => {
+                                setImages([]);
+                                fail("");
+                                setPages(
+                                  checked
+                                    ? pages.filter((n) => n !== number)
+                                    : [...pages, number].sort((a, b) => a - b),
+                                );
+                              }}
+                            />{" "}
+                            Page {number}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {pdf.thumbnails.includes(null) && (
+                    <p role="alert">
+                      Some pages are blank or unreadable. If they belong to this bill, replace the
+                      file with a clearer copy. Keep each scanned image under 32 megapixels.
+                    </p>
+                  )}
+                  <p role="status" className="bl-hint">
+                    {pages.length ? "Selected pages · " + pages.join(", ") : "No pages selected"}
+                  </p>
+                </fieldset>
+              )}
+              {reading ? (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    job.current?.abort();
+                    job.current = null;
+                    setReading(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              ) : (
+                (image || pdf || sheet) && (
+                  <button type="button" className="bl-link" onClick={clear}>
+                    Remove file
+                  </button>
+                )
               )}
               {error && (
                 <p role="alert" className="text-destructive">
                   {error}
                 </p>
               )}
-              <p className="bl-hint">
-                Enter the details yourself to keep the image on this device. To use AI, review the
-                image and choose a provider before sharing.
-              </p>
-              <div className="bl-row">
-                <Button variant="outline" disabled={!image} onClick={() => setBill(blankBill)}>
-                  Enter manually
-                </Button>
-                <Button disabled={!image} onClick={() => setSharing(true)}>
-                  <Sparkles /> Review & choose model
-                </Button>
-              </div>
+              {sheet ? (
+                <>
+                  <p className="bl-hint">
+                    Raven reads this sheet on your device. Check every field and the printed total
+                    before saving a draft.
+                  </p>
+                  <Button
+                    onClick={() => void prepare(async () => setBill(captureFromSheet(sheet.rows)))}
+                  >
+                    Review bill
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <p className="bl-hint">
+                    Manual entry keeps the file on this device. For AI capture, review the JPEG
+                    previews and approve sharing with a model. Raven never sends the PDF itself.
+                  </p>
+                  <div className="bl-row">
+                    <Button
+                      variant="outline"
+                      disabled={reading || (!image && !pages.length)}
+                      onClick={() => void begin(false)}
+                    >
+                      Enter manually
+                    </Button>
+                    <Button
+                      disabled={reading || (!image && !pages.length)}
+                      onClick={() => void begin(true)}
+                    >
+                      <Sparkles /> Review & choose model
+                    </Button>
+                  </div>
+                </>
+              )}
             </>
           )}
         </section>
@@ -136,25 +440,27 @@ export function PurchaseCapture(p: ScreenProps) {
   );
 }
 
-function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initial: Capture }) {
+function Review({
+  p,
+  images,
+  initial,
+  sheet,
+}: {
+  p: ScreenProps;
+  images: BillImage[];
+  initial: Capture;
+  sheet: BillSheet | undefined;
+}) {
+  const [index, showPage] = useState(0);
+  const image = images[index];
   const [bill, setBill] = useState(() => ({
     ...initial,
     items: initial.items.map((item, key) => ({ ...item, key })),
   }));
   const [zoom, setZoom] = useState(false);
-  const [partyId, setParty] = useState("");
+  const [partyId, setParty] = useState(() => matchCaptureSupplier(p.books.parties, initial));
   const [mode, setMode] = useState<NonNullable<DocumentInput["taxMode"]> | "">("");
   const [error, fail] = useState("");
-  // The copy prepared for sharing may be too small to check fine print.
-  const showOriginal = useCallback(
-    (element: HTMLImageElement | null) => {
-      if (!element) return;
-      const url = URL.createObjectURL(image.file);
-      element.src = url;
-      return () => URL.revokeObjectURL(url);
-    },
-    [image.file],
-  );
   useEffect(() => {
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -166,6 +472,10 @@ function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initi
   const suppliers = p.books.parties.filter(
     (party) => party.role === "supplier" || party.role === "both",
   );
+  const supplier = suppliers.find((party) => party.id === partyId);
+  const printed = bill.supplierGstin?.trim().toUpperCase() ?? "";
+  const gstin = inspectGstin(printed);
+  const conflict = !!printed && supplier && supplier.taxId.trim().toUpperCase() !== printed;
   function update(patch: Partial<typeof bill>) {
     fail("");
     setBill({ ...bill, ...patch });
@@ -203,26 +513,40 @@ function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initi
   return (
     <div className="capture-review">
       <aside>
-        <button className="bl-reference w-full" type="button" onClick={() => setZoom(true)}>
-          <img src={image.url} alt="Supplier bill" />
-          <span>
-            <ZoomIn size={14} /> Inspect original bill
-          </span>
-        </button>
-        {zoom && (
+        {sheet && <SheetPreview sheet={sheet} />}
+        {images.length > 1 && (
+          <div role="group" aria-label="Bill pages" className="mb-2 flex flex-wrap gap-1">
+            {images.map((page, n) => (
+              <Button
+                type="button"
+                size="compact"
+                variant={n === index ? "default" : "outline"}
+                key={page.pageNumber}
+                aria-pressed={n === index}
+                onClick={() => showPage(n)}
+              >
+                Page {page.pageNumber}
+              </Button>
+            ))}
+          </div>
+        )}
+        {image && (
+          <button className="bl-reference w-full" type="button" onClick={() => setZoom(true)}>
+            <img src={image.url} alt="Supplier bill" />
+            <span>
+              <ZoomIn size={14} />{" "}
+              {image.pageNumber ? "Inspect page " + image.pageNumber : "Inspect original bill"}
+            </span>
+          </button>
+        )}
+        {image && zoom && (
           <Modal title="Supplier bill" wide close={() => setZoom(false)}>
             <div className="scrollbar-gutter-both max-h-[68dvh] overflow-auto">
-              <img
-                className="mx-auto max-w-none"
-                ref={showOriginal}
-                alt="Full-size supplier bill"
-              />
+              <LocalImage file={image.file} alt="Full-size supplier bill" />
             </div>
           </Modal>
         )}
-        <p className="bl-hint mt-3">
-          The image is for this review only. Leaving the page clears the image and unsaved edits.
-        </p>
+        <p className="bl-hint mt-3">Leaving this review clears the file and any unsaved edits.</p>
       </aside>
       <form
         autoComplete="off"
@@ -234,10 +558,24 @@ function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initi
         <fieldset className="bl-form grid gap-4" disabled={p.busy}>
           {bill.supplier && (
             <p className="bl-hint">
-              Supplier read from image · <strong dir="auto">{bill.supplier}</strong>
+              Supplier on bill · <strong dir="auto">{bill.supplier}</strong>
             </p>
           )}
           <div className="capture-fields">
+            <label>
+              Supplier GSTIN on bill
+              <Input
+                value={bill.supplierGstin ?? ""}
+                placeholder="If printed"
+                maxLength={64}
+                onChange={(e) => {
+                  const supplierGstin = e.target.value.toUpperCase();
+                  update({ supplierGstin });
+                  if (!partyId)
+                    setParty(matchCaptureSupplier(suppliers, { ...bill, supplierGstin }));
+                }}
+              />
+            </label>
             <div>
               <div className="bl-row">
                 <label htmlFor="capture-party">Supplier</label>
@@ -329,6 +667,20 @@ function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initi
               />
             </label>
           </div>
+          {printed && (
+            <p
+              role="status"
+              className={conflict || gstin.kind !== "standard" ? "text-destructive" : "bl-hint"}
+            >
+              {gstin.kind !== "standard"
+                ? gstin.message
+                : conflict
+                  ? "The printed GSTIN differs from this contact. Check the supplier and the bill."
+                  : supplier
+                    ? "GSTIN matches the selected supplier. Confirm the name and registration before saving."
+                    : "Select the supplier with this GSTIN or add a contact."}
+            </p>
+          )}
           <div {...lines.container}>
             <h2>Bill items</h2>
             <p className="bl-hint">
@@ -337,28 +689,43 @@ function Review({ p, image, initial }: { p: ScreenProps; image: BillImage; initi
             </p>
             {bill.items.map((item, i) => (
               <div key={item.key} className="capture-line">
-                {(["description", "quantity", "rate", "tax"] as const).map((key, j) => (
-                  <label key={key}>
-                    {["Description", "Qty", "Rate (₹)", "GST %"][j]}
-                    <Input
-                      required
-                      data-line-description={key === "description" || undefined}
-                      aria-label={"Line " + (i + 1) + " " + key}
-                      value={item[key]}
-                      maxLength={key === "description" ? 1000 : 20}
-                      inputMode={
-                        key === "description" ? "text" : key === "quantity" ? "numeric" : "decimal"
-                      }
-                      onChange={(e) =>
-                        update({
-                          items: bill.items.map((line, n) =>
-                            n === i ? { ...line, [key]: e.target.value } : line,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                ))}
+                {(["description", "hsn", "unit", "quantity", "rate", "tax"] as const).map(
+                  (key, j) => (
+                    <label key={key}>
+                      {["Description", "HSN/SAC", "Unit", "Qty", "Rate (₹)", "GST %"][j]}
+                      <Input
+                        required={key !== "hsn" && key !== "unit"}
+                        data-line-cell={key}
+                        data-line-description={key === "description" || undefined}
+                        aria-label={"Line " + (i + 1) + " " + key}
+                        value={item[key] ?? ""}
+                        maxLength={
+                          key === "description"
+                            ? 1000
+                            : key === "hsn"
+                              ? 64
+                              : key === "unit"
+                                ? 50
+                                : 20
+                        }
+                        inputMode={
+                          key === "description" || key === "unit"
+                            ? "text"
+                            : key === "quantity" || key === "hsn"
+                              ? "numeric"
+                              : "decimal"
+                        }
+                        onChange={(e) =>
+                          update({
+                            items: bill.items.map((line, n) =>
+                              n === i ? { ...line, [key]: e.target.value } : line,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  ),
+                )}
                 <Button
                   type="button"
                   variant="ghost-muted"

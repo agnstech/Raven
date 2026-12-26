@@ -189,7 +189,7 @@ function Find({
     commandLink("Record an advance", { page: "advances", create: true }),
     commandLink("Receive or pay across invoices", { page: "allocate" }),
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
-    commandLink("Capture bill from image", { page: "capture" }),
+    commandLink("Capture bill from file (PDF, image, Excel or CSV)", { page: "capture" }),
     commandLink("New voucher or expense", { page: "vouchers", create: true }),
     commandLink("Chart of accounts", { page: "ledger", chart: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
@@ -888,7 +888,7 @@ function Shell({
               action: () => go({ page: "compose", kind: "purchase" }),
             },
             {
-              label: "Capture bill from image",
+              label: "Capture bill from file",
               icon: FileInput,
               action: () => go({ page: "capture" }),
             },

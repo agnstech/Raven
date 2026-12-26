@@ -14,6 +14,7 @@ import {
 } from "./providers.ts";
 import { draftInstruction, instruction, type ChatRequest, type Provider } from "../chat.ts";
 import { ravenGuide, ravenInstruction } from "../ravenGuide.ts";
+import { captureInstruction } from "./capture.ts";
 import { styleInstruction } from "./style.ts";
 
 NodeTest.test("normal chat shares the offline workflows and keeps Raven's advisory limits", () => {
@@ -475,7 +476,9 @@ NodeTest.test("Codex isolates instructions by mode and cleans up temporary image
   ]);
   const signal = new AbortController().signal;
   let fail = false;
-  let expectImage = false;
+  let images: (typeof reference.image)[] = [];
+  let answer = JSON.stringify(style);
+  let terminalEvent = "";
   let directory = "";
   let input = "";
   const cli = t.mock.method(
@@ -489,22 +492,39 @@ NodeTest.test("Codex isolates instructions by mode and cleans up temporary image
     ) => {
       directory = options.cwd;
       NodeAssert.equal(options.env.RAVEN_AI_API_KEY, undefined);
-      const file = NodePath.join(directory, "reference.png");
-      NodeAssert.equal(args.includes("--image"), expectImage);
-      if (expectImage) {
-        NodeAssert.deepEqual(args.slice(-3), ["--image", file, "-"]);
-        NodeAssert.equal(NodeFS.readFileSync(file, "base64"), reference.image.base64);
-      }
+      const files = args.flatMap((arg, index) => (arg === "--image" ? [args[index + 1]!] : []));
+      NodeAssert.deepEqual(
+        NodeFS.readdirSync(directory).sort(),
+        files.map((file) => NodePath.basename(file)).sort(),
+      );
+      NodeAssert.deepEqual(
+        files.map((file) => NodeFS.readFileSync(file, "base64")),
+        images.map((image) => image.base64),
+      );
+      NodeAssert.deepEqual(args.slice(-(2 * files.length + 1)), [
+        ...files.flatMap((file) => ["--image", file]),
+        "-",
+      ]);
+      if (images.length === 1)
+        NodeAssert.equal(files[0], NodePath.join(directory, "reference.png"));
+      if (images.length === 2)
+        NodeAssert.deepEqual(files, [
+          NodePath.join(directory, "page-1.jpg"),
+          NodePath.join(directory, "page-2.png"),
+        ]);
       const event = {
         type: "item.completed",
-        item: { type: "agent_message", text: JSON.stringify(style) },
+        item: { type: "agent_message", text: answer },
       };
       return {
         stdin: {
           on() {},
           end(text: string) {
             input = text;
-            done(fail ? new Error("private") : null, JSON.stringify(event));
+            done(
+              fail ? new Error("private") : null,
+              [JSON.stringify(event), terminalEvent].join("\n"),
+            );
           },
         },
       };
@@ -519,7 +539,7 @@ NodeTest.test("Codex isolates instructions by mode and cleans up temporary image
   NodeAssert.equal(input, ravenInstruction + "\n\n" + message.prompt);
   await service.ask({ ...message, draft: true }, signal);
   NodeAssert.equal(input, draftInstruction + "\n\n" + message.prompt);
-  expectImage = true;
+  images = [reference.image];
   NodeAssert.deepEqual(await service.style(reference, signal), style);
   NodeAssert.ok(input.startsWith(styleInstruction + "\n\nVisual preferences"));
   NodeAssert.match(input, /"blue headings"/);
@@ -530,6 +550,27 @@ NodeTest.test("Codex isolates instructions by mode and cleans up temporary image
   await NodeAssert.rejects(service.style(reference, signal), /could not analyze/);
   NodeAssert.notEqual(directory, first);
   NodeAssert.ok(!NodeFS.existsSync(directory));
+
+  fail = false;
+  images = [jpeg, reference.image];
+  const capture = { provider: "first", model: "example", approved: true, images };
+  const bill = {
+    supplier: "Sample supplier",
+    reference: "A-1",
+    date: "2025-04-01",
+    dueDate: "",
+    total: "1",
+    items: [{ description: "Item", quantity: "1", rate: "1", tax: "0" }],
+  };
+  answer = JSON.stringify(bill);
+  for (terminalEvent of ["", '{"type":"turn.failed"}']) {
+    await NodeAssert.rejects(service.capture(capture, signal), /stopped before finishing/);
+    NodeAssert.ok(!NodeFS.existsSync(directory));
+  }
+  terminalEvent = '{"type":"turn.completed"}';
+  NodeAssert.deepEqual(await service.capture(capture, signal), bill);
+  NodeAssert.equal(input, captureInstruction + "\n\nTranscribe this invoice.");
+  NodeAssert.ok(!NodeFS.existsSync(directory));
 });
 
 NodeTest.test(
@@ -539,7 +580,7 @@ NodeTest.test(
     const service = providerService(
       async () => [{ provider }],
       async (_connection, request, signal) => {
-        if (request.image)
+        if (request.images)
           return new Promise<string>((_resolve, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           });

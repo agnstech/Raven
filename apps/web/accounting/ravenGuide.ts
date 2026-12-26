@@ -59,11 +59,12 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Purchase bills → New bill. Add supplier, dates, items, GST and Supplier bill number for FY duplicate checks. Review & issue → Issue purchase bill.",
   },
   {
-    title: "Capture a purchase bill from an image",
-    keywords: "AI OCR scan photo PNG JPEG bill capture supplier draft",
+    title: "Capture a purchase bill from a file",
+    keywords:
+      "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft",
     page: "capture",
     steps:
-      "Purchase bills → Capture bill from image (PNG/JPEG). Enter locally or Review & choose model and approve sharing. Verify supplier, reference, dates, tax and totals against the image. Save draft, then issue separately.",
+      "Purchase bills → Capture bill from file. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Save draft, then issue separately.",
   },
   {
     title: "Correct an invoice or bill",

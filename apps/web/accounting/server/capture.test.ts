@@ -17,6 +17,13 @@ const request = {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   },
 };
+const jpeg = {
+  mime: "image/jpeg",
+  base64:
+    "/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKpAB//Z",
+};
+const { image, ...approval } = request;
+const pages = [image, jpeg];
 const line = { description: "Materials", quantity: "2", rate: "1000.25", tax: "18" };
 const bill = {
   supplier: "Untrusted text",
@@ -29,7 +36,7 @@ const bill = {
 NodeTest.test(
   "only approved images reach the selected vision model, without book or chat context",
   async () => {
-    let calls = 0;
+    const calls: unknown[] = [];
     const service = providerService(
       async () => [
         {
@@ -42,14 +49,7 @@ NodeTest.test(
         },
       ],
       async (_connection, payload) => {
-        calls++;
-        NodeAssert.deepEqual(payload, {
-          system: captureInstruction,
-          model: "test",
-          effort: "",
-          prompt: "Transcribe this invoice.",
-          image: request.image,
-        });
+        calls.push(payload);
         return JSON.stringify(bill);
       },
     );
@@ -62,33 +62,93 @@ NodeTest.test(
       { model: "other" },
       { history: ["private"] },
       { preferences: "" },
+      { images: pages },
     ])
-      await NodeAssert.rejects(service.capture({ ...request, ...change }, signal));
-    NodeAssert.equal(calls, 0);
-    NodeAssert.deepEqual(await service.capture(request, signal), { ...bill, reference: "PO-100" });
-    NodeAssert.equal(calls, 1);
+      await NodeAssert.rejects(service.capture({ ...request, ...change }, signal), { status: 400 });
+    for (const invalid of [
+      approval,
+      { ...approval, images: null },
+      { ...approval, images: [] },
+      { ...approval, images: Array(6).fill(image) },
+      { ...approval, images: [image, undefined] },
+      { ...approval, images: [image, { ...jpeg, filename: "private.jpg" }] },
+      { ...approval, images: [image, { ...jpeg, base64: jpeg.base64 + "\n" }] },
+      { ...approval, images: pages, filename: "private.pdf" },
+    ])
+      await NodeAssert.rejects(service.capture(invalid, signal), { status: 400 });
+    NodeAssert.equal(calls.length, 0);
+    const fivePages = [image, jpeg, image, image, jpeg];
+    for (const valid of [
+      request,
+      { ...approval, images: [jpeg] },
+      { ...approval, images: fivePages },
+    ])
+      NodeAssert.deepEqual(await service.capture(valid, signal), { ...bill, reference: "PO-100" });
+    NodeAssert.deepEqual(
+      calls,
+      [[image], [jpeg], fivePages].map((images) => ({
+        system: captureInstruction,
+        model: "test",
+        effort: "",
+        prompt: "Transcribe this invoice.",
+        images,
+      })),
+    );
   },
 );
 
 NodeTest.test("capture rejects truncated invoices even when the final JSON is valid", async (t) => {
   t.mock.property(process, "env", { ANTHROPIC_API_KEY: "test-only" });
   const signal = new AbortController().signal;
-  let truncated = true;
-  const text = JSON.stringify({ ...bill, items: Array.from({ length: 50 }, () => ({ ...line })) });
+  let completion = "length";
+  const expected = {
+    ...bill,
+    reference: "PO-100",
+    supplierGstin: "27ABCDE1234F1Z5",
+    items: Array.from({ length: 50 }, () => ({ ...line, hsn: "001234", unit: "BOX" })),
+  };
+  const text = JSON.stringify(expected);
   const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
-    if (url.endsWith("/show")) return Response.json({ capabilities: ["vision"] });
+    if (url === "http://127.0.0.1:11434/api/show") {
+      NodeAssert.deepEqual(body, { model: "test" });
+      return Response.json({ capabilities: ["vision"] });
+    }
     calls.push(body.system ?? body.messages[0].content);
-    if (url.endsWith("/messages")) {
+    if (url === "https://api.anthropic.com/v1/messages") {
       NodeAssert.ok(body.max_tokens >= 4096);
+      NodeAssert.deepEqual(body.messages, [
+        {
+          role: "user",
+          content: [
+            ...pages.map(({ mime, base64 }) => ({
+              type: "image",
+              source: { type: "base64", media_type: mime, data: base64 },
+            })),
+            { type: "text", text: "Transcribe this invoice." },
+          ],
+        },
+      ]);
       return Response.json({
-        stop_reason: truncated ? "max_tokens" : "end_turn",
+        stop_reason: completion === "length" ? "max_tokens" : completion,
         content: [{ type: "text", text }],
       });
     }
+    NodeAssert.equal(url, "http://127.0.0.1:11434/api/chat");
+    NodeAssert.equal(body.stream, false);
+    NodeAssert.equal(body.format, "json");
+    NodeAssert.deepEqual(body.messages, [
+      { role: "system", content: captureInstruction },
+      {
+        role: "user",
+        content: "Transcribe this invoice.",
+        images: pages.map((page) => page.base64),
+      },
+    ]);
     return Response.json({
-      done_reason: truncated ? "length" : "stop",
+      done: completion !== "pause_turn",
+      done_reason: completion === "length" ? "length" : "stop",
       message: { content: text },
     });
   });
@@ -96,18 +156,23 @@ NodeTest.test("capture rejects truncated invoices even when the final JSON is va
     const service = providerService(async () => [
       { provider: { id: "vision", kind, name: "Fake", models: [{ id: "test", name: "Test" }] } },
     ]);
-    truncated = true;
-    await NodeAssert.rejects(service.capture(request, signal), /stopped before finishing/);
-    truncated = false;
-    NodeAssert.equal((await service.capture(request, signal)).items.length, 50);
+    for (completion of ["length", "pause_turn"]) {
+      await NodeAssert.rejects(
+        service.capture({ ...approval, images: pages }, signal),
+        /stopped before finishing/,
+      );
+    }
+    completion = "end_turn";
+    NodeAssert.deepEqual(await service.capture({ ...approval, images: pages }, signal), expected);
   }
-  NodeAssert.deepEqual(calls, Array(4).fill(captureInstruction));
+  NodeAssert.deepEqual(calls, Array(6).fill(captureInstruction));
 });
 
 NodeTest.test(
   "capture rejects extra commands, invalid formats and oversized responses without reflecting raw output",
   () => {
     const invalid = [
+      "{}",
       "private provider output",
       JSON.stringify({ ...bill, issue: true }),
       JSON.stringify({ ...bill, date: "2025-02-29" }),

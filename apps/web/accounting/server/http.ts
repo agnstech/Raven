@@ -24,6 +24,10 @@ const types = new Map(
   Object.entries({
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".bcmap": "application/octet-stream",
+    ".pfb": "application/octet-stream",
+    ".ttf": "font/ttf",
     ".css": "text/css",
     ".svg": "image/svg+xml",
     ".png": "image/png",
@@ -44,10 +48,10 @@ async function readBytes(req: NodeHttp.IncomingMessage, limit: number) {
   return Buffer.concat(chunks);
 }
 
-async function body(req: NodeHttp.IncomingMessage) {
+async function body(req: NodeHttp.IncomingMessage, limit = 1024 * 1024) {
   if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json")
     throw new Problem("Expected JSON.", 415);
-  const bytes = await readBytes(req, 1024 * 1024);
+  const bytes = await readBytes(req, limit);
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
   } catch {
@@ -327,7 +331,11 @@ function createWorkspaceApp(
         if (req.method === "POST" && url.pathname !== "/api/providers") {
           const ctrl = new AbortController();
           res.once("close", () => ctrl.abort());
-          const input = await body(req);
+          // Up to five 700 KiB JPEGs plus base64 and request framing.
+          const input = await body(
+            req,
+            url.pathname === "/api/capture" ? 5 * 1024 * 1024 : undefined,
+          );
           if (!access.allowed(req.headers.cookie))
             throw new Problem("Unlock Raven to continue.", 401);
           const generate =

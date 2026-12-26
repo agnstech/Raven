@@ -104,7 +104,7 @@ export function DocumentList(p: ScreenProps) {
         <div className="flex flex-wrap gap-2">
           {!sale && (
             <Button variant="outline" size="lg" onClick={() => p.go({ page: "capture" })}>
-              Capture bill from image
+              Capture bill from file
             </Button>
           )}
           {sale && (
