@@ -71,7 +71,7 @@ export function BrandingFields({
         />
       </label>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-red-300">
           {error}
         </p>
       )}
@@ -156,7 +156,7 @@ export function PaymentBlock({
           <QRCodeSVG
             value={
               sample
-                ? "Aara invoice design preview only"
+                ? "Raven invoice design preview only"
                 : "upi://pay?" + params.toString().replaceAll("+", "%20")
             }
             level="M"

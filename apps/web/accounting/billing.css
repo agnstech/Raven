@@ -19,7 +19,7 @@
 }
 .bl-head > .bl-link {
   margin-bottom: 12px;
-  color: #687084;
+  color: #b0b0ba;
 }
 .bl-link,
 .bl-row,
@@ -62,15 +62,15 @@
 }
 .bl-error,
 .bl-notice {
-  background: #fdf1ef;
-  color: #a5352a;
+  background: #341b1b;
+  color: #fb8989;
   border-radius: 8px;
   padding: 12px 16px;
   margin-bottom: 18px;
 }
 .bl-notice {
-  background: #f4f3ff;
-  color: #49438d;
+  background: #34221a;
+  color: #ffb59a;
   flex-wrap: nowrap;
 }
 .bl-notice svg {
@@ -79,9 +79,9 @@
 .bl-form,
 .bl-box,
 .bl-paper {
-  border: 1px solid #e3e5eb;
+  border: 1px solid #303033;
   border-radius: 12px;
-  background: white;
+  background: #19191b;
   box-shadow: 0 2px 5px #242e4906;
 }
 .bl-form {
@@ -106,7 +106,7 @@
 .bl-root label,
 .bl-studio fieldset {
   font-weight: 500;
-  color: #404557;
+  color: #d5d5db;
 }
 .bl-root :is(label > span, [data-slot="input-wrapper"], label > [data-slot], select, textarea) {
   display: block;
@@ -116,14 +116,14 @@
 }
 .bl-root :is(select, textarea),
 .bl-color {
-  background: white;
-  border: 1px solid #dadce5;
+  background: #19191b;
+  border: 1px solid #38383d;
   border-radius: 7px;
   width: 100%;
   padding: 6px 10px;
   box-shadow: 0 1px 2px #00000006;
   font: inherit;
-  color: #242637;
+  color: #eeeeef;
   font-weight: 400;
 }
 .bl-root select {
@@ -139,7 +139,7 @@
   font-weight: 400;
 }
 .bl-section {
-  border-block: 1px solid #e8e9ef;
+  border-block: 1px solid #343437;
   padding: 24px 0;
   margin: 26px 0;
 }
@@ -155,7 +155,7 @@
 }
 .bl-line span {
   font-size: 12px;
-  color: #697085;
+  color: #aaaab5;
   font-weight: 500;
 }
 .bl-line + .bl-line span:not([data-slot]) {
@@ -192,7 +192,7 @@
 }
 .bl-total {
   padding-top: 11px;
-  border-top: 1px solid #e1e4eb;
+  border-top: 1px solid #343437;
   font-size: 16px;
   font-weight: 630;
 }
@@ -217,19 +217,23 @@
 .bl-box p,
 .bl-studio fieldset > p {
   margin-top: 4px;
-  color: #6a7080;
+  color: #aaaab4;
   font-weight: 400;
 }
 .bl-payment {
   margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px solid #ebecf0;
+  border-top: 1px solid #303034;
 }
 .bl-danger {
-  color: #ae3535;
+  color: #ff8585;
 }
 .bl-paper {
   container: paper / inline-size;
+  background: white;
+  color-scheme: light;
+  --color-border: #dedee3;
+  --color-muted-foreground: #60616b;
   padding: clamp(14px, 4cqi, 46px);
   overflow-wrap: anywhere;
   font-size: 13px;
@@ -364,7 +368,7 @@
 .bl-options {
   display: flex;
   gap: 4px;
-  background: #f1f2f6;
+  background: #27272a;
   padding: 4px;
   border-radius: 8px;
   margin-top: 6px;
@@ -376,7 +380,7 @@
   border-radius: 5px;
 }
 .bl-options [aria-pressed="true"] {
-  background: white;
+  background: #19191b;
   box-shadow: 0 1px 3px #2025431a;
   color: var(--color-primary);
 }

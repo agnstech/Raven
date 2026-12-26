@@ -1,16 +1,12 @@
-import {
-  StrictMode,
-  useState,
-  useRef,
-  useEffect,
-  useLayoutEffect,
-  type CSSProperties,
-} from "react";
+import { StrictMode, useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeftRight,
+  MessageSquarePlus,
+  MessagesSquare,
   ArrowUpRight,
   BookOpen,
+  ChartNoAxesCombined,
   Check,
   ChevronsUpDown,
   FileText,
@@ -21,23 +17,23 @@ import {
   ReceiptText,
   Search,
   Settings2,
-  Sparkles,
+  ArrowLeft,
+  MessageCircle,
   Users,
   X,
   CircleHelp,
-  Laptop,
   ChevronRight,
   Building2,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { useResizableWidth } from "~/hooks/useResizableWidth";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Accounts } from "./Accounts";
+import { useConversations } from "./conversations";
 import { Assistant } from "./Assistant";
 import { Billing } from "./Billing";
-import { Brand, Initial, Modal, ErrorNote } from "./Common";
+import { Brand, status, Initial, Modal, ErrorNote } from "./Common";
 import {
   CompanyForm,
   ContactDialog,
@@ -46,7 +42,8 @@ import {
   Welcome,
   type ContactAction,
 } from "./Forms";
-import { Overview, DocumentList, invoiceMatches } from "./Overview";
+import { Overview } from "./Dashboard";
+import { DocumentList, invoiceMatches } from "./Overview";
 import {
   money,
   type Books,
@@ -56,6 +53,7 @@ import {
   type ScreenProps,
 } from "./books";
 import "./theme.css";
+import "./workspace.css";
 
 const navigation = [
   ["home", "Overview", LayoutDashboard],
@@ -64,6 +62,7 @@ const navigation = [
   ["contacts", "Contacts", Users],
   ["payments", "Payments", ArrowLeftRight],
   ["ledger", "General ledger", BookOpen],
+  ["reports", "Financial reports", ChartNoAxesCombined],
   ["template", "Invoice design", Palette],
   ["settings", "Settings", Settings2],
 ] as const;
@@ -166,17 +165,11 @@ function Shell({
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
   const [side, showSide] = useState(() => localStorage.getItem("aara.sidebar") !== "hidden");
+  const chats = useConversations(books.company.id);
   const [ask, showAsk] = useState(false);
-  const mobile = useMediaQuery({ max: 1024 });
-  const overlay = useMediaQuery({ max: 1170 });
+  const mobile = useMediaQuery({ max: 900 });
   const content = useRef<HTMLElement>(null);
-  const chat = useResizableWidth({
-    storageKey: "aara.assistant",
-    defaultWidth: 355,
-    minWidth: 318,
-    maxWidth: 475,
-    edge: "left",
-  });
+  const overdue = books.invoices.filter((d) => d.kind === "sale" && status(d) === "Overdue").length;
   const active =
     route.page === "party"
       ? "contacts"
@@ -198,12 +191,11 @@ function Shell({
     navigate(next);
     showDrawer(false);
     setModal(undefined);
-    if (overlay) showAsk(false);
+    showAsk(false);
   }
   function toggle() {
     if (mobile) {
       showDrawer(!drawer);
-      showAsk(false);
     } else {
       localStorage.setItem("aara.sidebar", side ? "hidden" : "open");
       showSide(!side);
@@ -229,7 +221,6 @@ function Shell({
     if (modal || busy || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       showDrawer(false);
-      showAsk(false);
     }
     if (e.altKey && e.key.toLowerCase() === "n") {
       e.preventDefault();
@@ -238,6 +229,12 @@ function Shell({
     }
     if (!e.ctrlKey && !e.metaKey) return;
     const k = e.key.toLowerCase();
+    if (k === "j") {
+      e.preventDefault();
+      showAsk(!ask);
+      showDrawer(false);
+      return;
+    }
     if (k === "k") {
       e.preventDefault();
       setModal("search");
@@ -253,79 +250,118 @@ function Shell({
   }, [shortcut]);
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
-    document.title = company.name + " · " + (label ?? route.page) + " · Aara";
-  }, [route, company.name, label]);
+    document.title = company.name + " · " + (ask ? "Chat" : (label ?? route.page)) + " · Raven";
+  }, [ask, route, company.name, label]);
   const sidebar = (
-    <aside
-      aria-label="Navigation"
-      className="flex h-full w-[223px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-[#f7f8fb] px-3 py-4"
-    >
-      <div className="mb-1 flex items-center justify-between px-2">
+    <aside className="rail" aria-label="Navigation">
+      <div className="rail-brand">
         <Brand />
-        <Button size="icon-sm" variant="ghost-muted" aria-label="Collapse sidebar" onClick={toggle}>
-          {mobile ? <X /> : <PanelLeft />}
-        </Button>
+        <button className="icon-btn" aria-label="Collapse sidebar" onClick={toggle}>
+          {mobile ? <X size={16} /> : <PanelLeft size={16} />}
+        </button>
       </div>
+      <div className="rail-scroll">
+        <h3>Workspace</h3>
+        <button
+          aria-current={!ask && active === "home" ? "page" : undefined}
+          onClick={() => go(home)}
+        >
+          <LayoutDashboard />
+          Overview
+        </button>
+        <button
+          aria-current={ask ? "page" : undefined}
+          onClick={() => {
+            showAsk(true);
+            showDrawer(false);
+          }}
+        >
+          <MessagesSquare />
+          Chat<kbd>Ctrl J</kbd>
+        </button>
+        {ask ? (
+          <>
+            <h3>Conversations</h3>
+            <button
+              className="new-thread"
+              onClick={() => {
+                chats.create();
+                showDrawer(false);
+              }}
+            >
+              <MessageSquarePlus />
+              New chat
+            </button>
+            {chats.threads
+              .filter((t) => t.turns.length > 0)
+              .map((t) => (
+                <button
+                  key={t.id}
+                  aria-current={t.id === chats.current.id ? "page" : undefined}
+                  onClick={() => {
+                    chats.select(t.id);
+                    showDrawer(false);
+                  }}
+                >
+                  <MessageCircle />
+                  <span>{t.title}</span>
+                </button>
+              ))}
+            <button
+              className="back"
+              onClick={() => {
+                showAsk(false);
+                showDrawer(false);
+              }}
+            >
+              <ArrowLeft />
+              Back to {label?.toLowerCase()}
+            </button>
+          </>
+        ) : (
+          <>
+            {navigation.slice(1).map(([page, title, Icon]) => (
+              <div key={page}>
+                {page === "sales" && <h3>Accounting</h3>}
+                {page === "ledger" && <h3>Reports</h3>}
+                {page === "template" && <h3>Preferences</h3>}
+                <button
+                  aria-current={active === page ? "page" : undefined}
+                  onClick={() => go({ page })}
+                >
+                  <Icon />
+                  {title}
+                  {page === "sales" && overdue > 0 && <b>{overdue}</b>}
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      <button className="rail-help" onClick={() => setModal("help")}>
+        <CircleHelp />
+        Help & shortcuts
+      </button>
       <button
+        className="rail-company"
+        aria-label={"Switch company, " + company.name}
         onClick={() => setModal("company")}
-        className="flex items-center gap-2.5 rounded-[11px] border border-[#e1e3ec] bg-white p-2 text-left shadow-xs/5 hover:border-[#b9b4e9]"
       >
         <Initial name={company.name} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold">{company.name}</span>
-          <span className="block text-[11px] text-muted-foreground">Switch company</span>
+        <span>
+          {company.name}
+          <small>On this PC</small>
         </span>
-        <ChevronsUpDown size={14} className="text-muted-foreground" />
+        <ChevronsUpDown />
       </button>
-      <nav className="space-y-1">
-        {navigation.map(([page, title, Icon]) => (
-          <div key={page}>
-            {(page === "home" || page === "template") && (
-              <div
-                className={
-                  "mb-2 px-3 text-xs font-medium text-[#747b8d] " +
-                  (page === "home" ? "mt-2" : "mt-7")
-                }
-              >
-                {page === "home" ? "Workspace" : "Preferences"}
-              </div>
-            )}
-            <button
-              className="flex h-10 w-full items-center gap-3 rounded-[9px] px-3 text-left text-[13px] font-medium text-[#545c6e] hover:bg-[#eeeff6] aria-[current=page]:bg-[#e9e7fc] aria-[current=page]:text-[#4839c9]"
-              onClick={() => go({ page })}
-              aria-current={active === page ? "page" : undefined}
-            >
-              <Icon size={17} />
-              {title}
-            </button>
-          </div>
-        ))}
-      </nav>
-      <div className="mt-auto space-y-2">
-        <button
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-muted-foreground hover:bg-accent"
-          onClick={() => setModal("help")}
-        >
-          <CircleHelp size={17} />
-          Help & shortcuts
-        </button>
-        <button
-          onClick={() => go({ page: "settings" })}
-          className="flex w-full items-center gap-3 border-t border-border px-3 pt-4 text-[13px] text-muted-foreground"
-        >
-          <Laptop size={16} />
-          On this PC
-          <span className="ml-auto size-2 rounded-full bg-emerald-500" />
-        </button>
-      </div>
     </aside>
   );
   return (
-    <div inert={busy} aria-busy={busy} className="flex h-dvh min-w-0 overflow-hidden bg-white">
+    <div className="workspace" inert={busy} aria-busy={busy}>
       {!mobile && side && sidebar}
       {mobile && drawer && (
         <div
-          className="fixed inset-0 z-40 bg-[#16172c44]"
+          className="rail-shade"
           onClick={(e) => {
             if (e.target === e.currentTarget) showDrawer(false);
           }}
@@ -333,52 +369,46 @@ function Shell({
           {sidebar}
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col" inert={(mobile && drawer) || (overlay && ask)}>
-        <header className="flex min-h-15 shrink-0 items-center gap-2 border-b border-border px-3 sm:px-6">
+      <div className="desk" inert={mobile && drawer}>
+        <header className="desk-top">
           {(mobile || !side) && (
-            <Button aria-label="Open navigation" variant="ghost-muted" size="icon" onClick={toggle}>
-              <PanelLeft />
-            </Button>
+            <button aria-label="Open navigation" onClick={toggle} className="icon-btn">
+              <PanelLeft size={17} />
+            </button>
           )}
-          <button
-            className="truncate text-[13px] font-medium text-muted-foreground hover:text-foreground"
-            onClick={() => setModal("company")}
-          >
-            {company.name}
-          </button>
-          <ChevronRight size={13} className="hidden text-muted-foreground sm:block" />
-          <span className="hidden shrink-0 text-[13px] font-medium sm:block">{label}</span>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
-            <button
-              onClick={() => setModal("search")}
-              aria-label="Search"
-              className="flex h-8 items-center gap-2 rounded-lg px-1 text-xs text-muted-foreground hover:bg-quiet sm:border sm:border-border sm:px-2.5"
-            >
-              <Search size={16} />
-              <span className="hidden lg:block">Search</span>
-              <kbd className="ml-6 hidden rounded border border-border px-1 text-[10px] sm:block">
-                Ctrl K
-              </kbd>
+          <div className="crumbs">
+            <button onClick={() => setModal("company")}>
+              <Building2 size={14} />
+              <span>{company.name}</span>
             </button>
-            <button
-              onClick={() => showAsk(!ask)}
-              aria-label="Ask Aara"
-              aria-pressed={ask}
-              className="flex h-8 items-center gap-2 rounded-lg bg-[#efedff] px-2 text-[13px] font-medium text-[#5046ce] hover:bg-[#e3dfff] aria-pressed:ring-1 aria-pressed:ring-primary sm:px-3"
-            >
-              <Sparkles size={15} />
-              <span className="hidden min-[470px]:block">Ask Aara</span>
-            </button>
-            <Button aria-label="Quick create" onClick={() => setModal("create")} size="icon">
-              <Plus />
-            </Button>
+            <ChevronRight />
+            <span className="crumb-section">
+              {ask || active === "home"
+                ? "Workspace"
+                : active === "ledger" || active === "reports"
+                  ? "Reports"
+                  : active === "settings" || active === "template"
+                    ? "Preferences"
+                    : "Accounting"}
+            </span>
+            <ChevronRight className="crumb-section" />
+            <strong>{ask ? "Chat" : label}</strong>
           </div>
+          <button className="desk-search" aria-label="Search" onClick={() => setModal("search")}>
+            <Search size={14} />
+            <span>Search</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            aria-label="Quick create"
+            className="icon-btn quick"
+            onClick={() => setModal("create")}
+          >
+            <Plus size={16} />
+          </button>
         </header>
-        <main
-          className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          ref={content}
-        >
-          <div className="mx-auto w-full max-w-[1430px] px-4 py-6 pb-12 @2xl:px-7 @4xl:px-10 @4xl:pt-8">
+        <main className="@container scrollbar-gutter-both book-pane" hidden={ask} ref={content}>
+          <div className="book-inner">
             {route.page === "home" ? (
               <Overview {...p} />
             ) : route.page === "sales" || route.page === "purchases" ? (
@@ -394,39 +424,10 @@ function Shell({
             )}
           </div>
         </main>
+        <div className="chat-pane" hidden={!ask}>
+          <Assistant p={p} chats={chats} visible={ask} follow={go} />
+        </div>
       </div>
-      {ask && overlay && (
-        <button
-          aria-label="Dismiss assistant"
-          className="fixed inset-0 z-30 bg-[#16172c44]"
-          onClick={() => showAsk(false)}
-        />
-      )}
-      <aside
-        aria-label="Assistant"
-        className={
-          "shrink-0 border-l border-border bg-white " +
-          (!ask ? "hidden " : "") +
-          (overlay
-            ? "fixed inset-y-0 right-0 z-40 w-[min(400px,100%)]"
-            : "relative w-(--resizable-width)")
-        }
-        style={{ "--resizable-width": chat.width + "px" } as CSSProperties}
-      >
-        <Assistant p={p} close={() => showAsk(false)} follow={go} />
-        {!overlay && (
-          <button
-            {...chat.handlers}
-            aria-label="Resize assistant"
-            className="absolute inset-y-1 -left-1 w-2 cursor-col-resize touch-none hover:bg-primary/10"
-            onDoubleClick={() => chat.setWidth(355)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-                chat.setWidth(chat.width + (e.key === "ArrowLeft" ? 15 : -15));
-            }}
-          />
-        )}
-      </aside>
       {modal === "search" && <Find books={books} go={go} close={close} />}
       {modal === "help" && (
         <Modal title="Getting around" close={close}>
@@ -440,8 +441,8 @@ function Shell({
               payments only after money changes hands.
             </p>
             <p>
-              Ask Aara uses built-in queries. Use a separate MCP client for AI tools. Download your
-              backup in Settings.
+              Ctrl J opens Chat. Select a provider, account and model in the composer. Preview what
+              goes to a cloud provider before sending. Download your backup in Settings.
             </p>
             <p>
               <b>Ctrl K</b> searches the company. <b>Ctrl B</b> toggles navigation. <b>Alt N</b>{" "}

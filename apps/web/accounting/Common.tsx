@@ -5,13 +5,16 @@ import { money, today, type Invoice } from "./books";
 
 export function Brand() {
   return (
-    <div className="flex items-center gap-2.5 text-[24px] leading-none font-bold tracking-[-.06em]">
-      <svg width="32" height="31" viewBox="0 0 44 38" aria-hidden="true">
-        <path fill="#4f44db" d="M0 34 15 4Q18-1 21 4L36 34H26L18 17 10 34Z" />
-        <path fill="#9a8aff" d="M15 34 26 11Q29 5 32 11L44 34H34L29 23 24 34Z" />
-        <path fill="#282099" d="m22.5 18 5-10 4.8 10-4.9 10z" />
+    <div className="brand">
+      <svg width="25" height="25" viewBox="0 0 28 28" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="7" fill="#e84c19" />
+        <path
+          fill="#fff"
+          d="M4 6.5 15 10l3-2.5h3.5L25 11l-4.5.4-1.5 5-6.5 5.5-1.1-4.4L7 14l6 1.3L6 11l7.5 1.3Z"
+        />
+        <circle cx="19.8" cy="9.4" r=".75" fill="#e84c19" />
       </svg>
-      Aara
+      Raven
     </div>
   );
 }
@@ -29,7 +32,7 @@ export function Modal({
   return (
     <dialog
       className={
-        "max-h-[90dvh] w-[94%] overflow-y-auto rounded-2xl border border-border bg-white p-5 text-foreground shadow-xl sm:p-6 " +
+        "max-h-[90dvh] w-[94%] overflow-y-auto rounded-2xl border border-border bg-popover p-5 text-foreground shadow-xl sm:p-6 " +
         (wide ? "max-w-[570px]" : "max-w-[465px]")
       }
       aria-label={title}
@@ -104,12 +107,12 @@ export function status(d: Invoice) {
   return d.paid ? "Partial" : "Unpaid";
 }
 const colors = {
-  Void: "bg-zinc-100 text-zinc-600",
-  Draft: "bg-slate-100 text-slate-600",
-  Paid: "bg-emerald-50 text-emerald-800",
-  Overdue: "bg-red-50 text-red-700",
-  Partial: "bg-blue-50 text-blue-700",
-  Unpaid: "bg-amber-50 text-amber-800",
+  Void: "bg-zinc-800 text-zinc-300",
+  Draft: "bg-zinc-800 text-zinc-300",
+  Paid: "bg-[#103025] text-[#67df9e]",
+  Overdue: "bg-[#381d20] text-[#ff8981]",
+  Partial: "bg-[#152a45] text-[#85b8ff]",
+  Unpaid: "bg-[#372b15] text-[#f5cc62]",
 };
 export function Badge({ doc }: { doc: Invoice }) {
   const label = status(doc);
@@ -127,10 +130,10 @@ export function Badge({ doc }: { doc: Invoice }) {
 }
 export function Initial({ name }: { name: string }) {
   const colors = [
-    "bg-[#e7eeff] text-[#4258a2]",
-    "bg-[#dff3ef] text-[#286c60]",
-    "bg-[#ffecd8] text-[#a65d25]",
-    "bg-[#f3e7ff] text-[#764a96]",
+    "bg-[#172849] text-[#94b2ff]",
+    "bg-[#153125] text-[#75d8a4]",
+    "bg-[#3e241d] text-[#ffa786]",
+    "bg-[#32223e] text-[#d8a0f8]",
   ];
   return (
     <span
@@ -152,8 +155,8 @@ export function Initial({ name }: { name: string }) {
 export function Amount({ value }: { value: number }) {
   return <span className="font-semibold tracking-[-.025em] tabular-nums">{money(value)}</span>;
 }
-export const labelClass = "grid min-w-0 gap-1.5 text-[13px] font-medium text-[#444854]";
+export const labelClass = "grid min-w-0 gap-1.5 text-[13px] font-medium text-foreground";
 export const textBox =
-  "w-full rounded-lg border border-input bg-white px-3 py-2 text-sm font-normal text-foreground shadow-xs/5 focus:border-primary";
+  "w-full rounded-lg border border-input bg-popover px-3 py-2 text-sm font-normal text-foreground shadow-xs/5 focus:border-primary";
 export const heading = "text-[26px] leading-tight font-semibold tracking-[-.045em]";
-export const panel = "rounded-2xl border border-[#e4e5ed] bg-white shadow-[0_2px_4px_#16143204]";
+export const panel = "rounded-2xl border border-border bg-popover shadow-[0_2px_4px_#16143204]";

@@ -21,7 +21,6 @@ import {
   type Company,
 } from "./books";
 import { Brand, Copy, Modal, ErrorNote, heading, labelClass, panel, textBox } from "./Common";
-import { Hills } from "./Hills";
 
 type SaveProps = Pick<ScreenProps, "save" | "busy">;
 export type ContactAction = {
@@ -157,7 +156,7 @@ export function ContactDialog({
           {(["customer", "supplier", "both"] as const).map((k) => (
             <button
               type="button"
-              className="rounded-lg px-1 py-2 text-[13px] font-medium text-muted-foreground capitalize hover:text-foreground aria-pressed:bg-white aria-pressed:text-primary aria-pressed:shadow-panel"
+              className="rounded-lg px-1 py-2 text-[13px] font-medium text-muted-foreground capitalize hover:text-foreground aria-pressed:bg-[#38383c] aria-pressed:text-primary aria-pressed:shadow-panel"
               aria-pressed={type === k}
               key={k}
               onClick={() => set(k)}
@@ -319,16 +318,11 @@ export function Welcome({ save, busy }: SaveProps) {
     await save({ type: "createCompany", details: fields(data), prefix: "INV" });
   });
   return (
-    <main className="grid min-h-dvh bg-white lg:grid-cols-2">
-      <section className="mx-auto flex w-full max-w-[640px] flex-col justify-between gap-8 px-6 py-8 sm:px-14 sm:py-12">
+    <main className="welcome">
+      <section>
         <Brand />
-        <div className="mx-auto w-full max-w-[410px] py-4">
-          <div className="relative mb-8 h-40 overflow-hidden rounded-2xl lg:hidden">
-            <Hills />
-          </div>
-          <h1 className="text-[clamp(30px,3vw,40px)] leading-[1.15] font-semibold tracking-[-.057em]">
-            Create your company
-          </h1>
+        <div>
+          <h1>Create your company</h1>
           <p className="mt-3 mb-8 text-[15px] leading-6 text-muted-foreground">
             Each company gets its own books, contacts and invoices. You can add more companies
             anytime.
@@ -382,9 +376,6 @@ export function Welcome({ save, busy }: SaveProps) {
           Books and daily backups stay on this PC
         </p>
       </section>
-      <div className="relative m-4 ml-0 hidden min-h-[620px] overflow-hidden rounded-[26px] bg-[#b5aff8] lg:block">
-        <Hills />
-      </div>
     </main>
   );
 }
@@ -431,7 +422,7 @@ export function Settings(p: ScreenProps) {
               Local backups
             </h2>
             <p className="my-3 text-[13px] leading-5 text-muted-foreground">
-              Aara backs up all companies daily while running. Keep an additional copy on a
+              Raven backs up all companies daily while running. Keep an additional copy on a
               separate, protected drive. The database is unencrypted.
             </p>
             <a
@@ -446,7 +437,7 @@ export function Settings(p: ScreenProps) {
           <div className={panel + " p-5"}>
             <h2 className="font-semibold">Connect an assistant</h2>
             <p className="my-3 text-[13px] leading-5 text-muted-foreground">
-              Use this company ID with the read-only Aara MCP adapter. A connected AI provider may
+              Use this company ID with the read-only Raven MCP adapter. A connected AI provider may
               see financial totals. Connect only a service you trust.
             </p>
             <div className="flex flex-wrap items-center gap-2">

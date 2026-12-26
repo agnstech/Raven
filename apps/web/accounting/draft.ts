@@ -3,7 +3,7 @@ import { totals, type Item } from "./books.ts";
 interface Session {
   prompt: (
     text: string,
-    options: { responseConstraint: object; signal: AbortSignal },
+    options: { responseConstraint?: object; signal: AbortSignal },
   ) => Promise<string>;
   destroy: () => void;
 }
@@ -23,7 +23,7 @@ export async function browserModel() {
     if (["available", "downloadable", "downloading"].includes(state))
       return { model, ready: state === "available" };
   } catch {
-    // A blocked or unavailable on-device model leaves the offline command usable.
+    // Other providers remain available when this browser has no local model.
   }
   return undefined;
 }
@@ -46,7 +46,7 @@ function hundredths(x: unknown) {
   return Number(whole + part.padEnd(2, "0"));
 }
 
-function validate(input: unknown) {
+export function validateDraft(input: unknown) {
   if (!input || typeof input !== "object") throw new Error("Invalid suggestion.");
   const { customer, description, quantity, rate, gst } = input as Record<string, unknown>;
   if (
@@ -78,11 +78,20 @@ export function parseInvoice(text: string) {
     );
   if (!match) return;
   const [, customer, quantity, description, rate, gst] = match;
-  return validate({ customer, quantity: Number(quantity), description, rate, gst: gst ?? "0" });
+  return validateDraft({
+    customer,
+    quantity: Number(quantity),
+    description,
+    rate,
+    gst: gst ?? "0",
+  });
 }
 
-export async function suggestInvoice(model: BrowserModel, text: string) {
-  const signal = AbortSignal.timeout(30000);
+export async function suggestInvoice(
+  model: BrowserModel,
+  text: string,
+  signal = AbortSignal.timeout(30000),
+) {
   const session = await model.create({ signal });
   try {
     const result = await session.prompt(
@@ -90,7 +99,7 @@ export async function suggestInvoice(model: BrowserModel, text: string) {
         text,
       { responseConstraint: schema, signal },
     );
-    return validate(JSON.parse(result));
+    return validateDraft(JSON.parse(result));
   } finally {
     session.destroy();
   }

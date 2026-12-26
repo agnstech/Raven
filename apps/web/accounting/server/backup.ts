@@ -17,7 +17,7 @@ function validate(file: string) {
       db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
       db.prepare("PRAGMA foreign_key_check").get()
     )
-      throw new Error("Invalid Aara backup or damaged database");
+      throw new Error("Invalid Raven backup or damaged database");
     db.prepare(
       "SELECT request,digest,company,revision,action,target,created FROM audit LIMIT 0",
     ).get();
@@ -31,7 +31,7 @@ function validate(file: string) {
         .prepare("SELECT id,revision,sales,purchases FROM companies WHERE NOT json_valid(profile)")
         .get()
     )
-      throw new Error("Invalid Aara records");
+      throw new Error("Invalid Raven records");
   } finally {
     db.close();
   }
@@ -84,7 +84,7 @@ export function dailyBackups(directory: string, ledger: Ledger) {
   }
   function run(now = new Date()) {
     return (pending ??= check(now)
-      .catch((error) => console.error("Aara daily backup failed", folder, error))
+      .catch((error) => console.error("Raven daily backup failed", folder, error))
       .finally(() => {
         pending = undefined;
       }));
@@ -115,5 +115,5 @@ if (import.meta.main) {
   if (command !== "restore" || !source || !directory || process.argv.length !== 5)
     throw new Error("Usage: node backup.ts restore <backup.sqlite> <new-directory>");
   await restore(NodePath.resolve(source), NodePath.resolve(directory));
-  console.log("Restored Aara books to", NodePath.resolve(directory));
+  console.log("Restored Raven books to", NodePath.resolve(directory));
 }

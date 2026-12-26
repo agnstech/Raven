@@ -136,7 +136,7 @@ function Grid({
     </div>
   );
 }
-function usePeriod(month?: string) {
+function usePeriod(month?: string, closingOnly = false) {
   const [from, start] = useState(month ? month + "-01" : ""),
     [to, end] = useState(() => {
       if (!month) return "";
@@ -148,7 +148,7 @@ function usePeriod(month?: string) {
     start("");
     end("");
   };
-  const invalid = !!(from && to && from > to);
+  const invalid = !closingOnly && !!(from && to && from > to);
   return {
     from,
     to,
@@ -157,13 +157,21 @@ function usePeriod(month?: string) {
     includes: ({ date }: { date: string }) => (!from || date >= from) && (!to || date <= to),
     controls: (
       <div className="ac-tools">
+        {!closingOnly && (
+          <label>
+            From <input type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
+          </label>
+        )}
         <label>
-          From <input type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
+          {closingOnly ? "As of" : "To"}{" "}
+          <input
+            type="date"
+            min={closingOnly ? "" : from}
+            value={to}
+            onChange={(e) => end(e.target.value)}
+          />
         </label>
-        <label>
-          To <input type="date" min={from} value={to} onChange={(e) => end(e.target.value)} />
-        </label>
-        {(from || to) && (
+        {((!closingOnly && from) || to) && (
           <button className="ac-link" onClick={reset}>
             All dates
           </button>
@@ -655,6 +663,104 @@ function Trial({
     </>
   );
 }
+function Reports({ books }: ScreenProps) {
+  const [tab, change] = useState("Profit & loss");
+  const balance = tab === "Balance sheet";
+  const period = usePeriod(undefined, balance);
+  const gst = tab === "GST summary";
+  // A balance sheet includes earlier postings even when the other tabs have a start date.
+  const totals = new Map<Posting["account"], number>();
+  for (const line of books.postings) {
+    if (balance ? period.to && line.date > period.to : !period.includes(line)) continue;
+    totals.set(line.account, (totals.get(line.account) ?? 0) + net(line));
+  }
+  const amount = (account: Posting["account"]) => totals.get(account) ?? 0;
+  const sales = -amount("Sales"),
+    purchases = amount("Purchases"),
+    result = sales - purchases;
+  const input = amount("Input tax"),
+    output = -amount("Output tax");
+  const assets = amount("Bank") + amount("Cash") + amount("Receivables") + input;
+  const liabilities = -amount("Payables") + output;
+  const rows: [string, number, boolean?][] = balance
+    ? [
+        ["Cash movement", amount("Cash")],
+        ["Bank movement", amount("Bank")],
+        ["Receivables", amount("Receivables")],
+        ["Input tax", input],
+        ["Total assets", assets, true],
+        ["Payables", -amount("Payables")],
+        ["Output tax", output],
+        ["Cumulative sales less purchases", result],
+        ["Total liabilities and recorded result", liabilities + result, true],
+      ]
+    : gst
+      ? [
+          ["Output tax on sales", output],
+          ["Input tax on purchases", input],
+          ["Difference", output - input, true],
+        ]
+      : [
+          ["Sales excluding tax", sales],
+          ["Purchases excluding tax", purchases],
+          ["Sales less purchases", result, true],
+        ];
+  const note = balance
+    ? "Includes all postings through the end date. Cash and bank show movement from zero. Opening balances, capital and stock are excluded."
+    : gst
+      ? "Shows recorded tax only. Credit eligibility, tax payable and return filing require separate review."
+      : "Includes issued sales and treats all recorded purchases as costs. Stock, opening balances and other expenses are excluded.";
+  const range = balance
+    ? "Through " + (period.to || "latest entry")
+    : (period.from || "First entry") + " to " + (period.to || "latest entry");
+  return (
+    <>
+      <Heading title="Financial reports">{period.controls}</Heading>
+      <div className="ac-row">
+        <Tabs
+          options={["Profit & loss", "Balance sheet", "GST summary"]}
+          value={tab}
+          onChange={change}
+        />
+        {!period.invalid && totals.size > 0 && (
+          <Export
+            name={balance ? "balance-sheet" : gst ? "gst-summary" : "profit-loss"}
+            rows={[
+              [books.company.name, tab],
+              [range, note],
+              ["Account", "INR"],
+              ...rows.map(([label, value]) => [label, value]),
+            ]}
+          />
+        )}
+      </div>
+      {!period.invalid &&
+        (totals.size ? (
+          <>
+            <div className="surface ac-statement">
+              <h2>
+                {tab} <span>· {range}</span>
+              </h2>
+              <p>{note}</p>
+              <Grid headers={["Account", "Amount (INR)"]} numeric={["Amount (INR)"]}>
+                {rows.map(([label, value, total]) => (
+                  <tr key={label} className={total ? "ac-total" : undefined}>
+                    <td>{label}</td>
+                    <td className="ac-num">{money(value)}</td>
+                  </tr>
+                ))}
+              </Grid>
+            </div>
+          </>
+        ) : (
+          <Empty
+            title="No entries in this period"
+            detail="Issue an invoice or a bill, or change the date range."
+          />
+        ))}
+    </>
+  );
+}
 function Ledger(p: ScreenProps) {
   const [tab, change] = useState("Journal"),
     [account, set] = useState("");
@@ -865,6 +971,8 @@ export function Accounts(p: ScreenProps) {
             </button>
           </Empty>
         )
+      ) : route.page === "reports" ? (
+        <Reports {...p} />
       ) : route.page === "ledger" ? (
         <Ledger {...p} />
       ) : route.page === "payments" ? (

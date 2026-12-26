@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeHttp from "node:http";
+import { providerService } from "./providers.ts";
 import { Problem, type Ledger } from "./ledger.ts";
 
 const dist = NodeURL.fileURLToPath(new URL("../../dist/accounting/", import.meta.url));
@@ -40,7 +41,7 @@ async function body(req: NodeHttp.IncomingMessage) {
   }
 }
 
-export function createApp(ledger: Ledger, root = dist) {
+export function createApp(ledger: Ledger, root = dist, providers = providerService()) {
   return NodeHttp.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -70,6 +71,20 @@ export function createApp(ledger: Ledger, root = dist) {
         throw new Problem("Forbidden origin.", 403);
       if (!req.url?.startsWith("/") || req.url.startsWith("//")) throw new Problem("Invalid URL.");
       const url = new URL(req.url, "http://" + host);
+      if (url.pathname === "/api/providers" || url.pathname === "/api/chat") {
+        if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
+        if (req.method === "GET" && url.pathname === "/api/providers") {
+          res.end(JSON.stringify(await providers.list()));
+          return;
+        }
+        if (req.method === "POST" && url.pathname === "/api/chat") {
+          const ctrl = new AbortController();
+          res.once("close", () => ctrl.abort());
+          res.end(JSON.stringify(await providers.ask(await body(req), ctrl.signal)));
+          return;
+        }
+        throw new Problem("Method not allowed.", 405);
+      }
       if (req.method === "POST" && url.pathname === "/api/command") {
         if (req.headers["x-aara"] !== "1") throw new Problem("Missing application header.", 403);
         res.end(JSON.stringify(ledger.execute(await body(req))));
@@ -77,7 +92,7 @@ export function createApp(ledger: Ledger, root = dist) {
       }
       if (req.method !== "GET") throw new Problem("Method not allowed.", 405);
       if (url.pathname === "/api/health") {
-        res.end(JSON.stringify("aara-local"));
+        res.end(JSON.stringify("raven-local"));
         return;
       }
       if (url.pathname === "/api/books") {
@@ -90,7 +105,7 @@ export function createApp(ledger: Ledger, root = dist) {
           const file = NodePath.join(directory, "books.sqlite");
           await ledger.backup(file);
           res.setHeader("Content-Type", "application/octet-stream");
-          res.setHeader("Content-Disposition", `attachment; filename="Aara-${Date.now()}.sqlite"`);
+          res.setHeader("Content-Disposition", `attachment; filename="Raven-${Date.now()}.sqlite"`);
           await NodeStreamPromises.pipeline(NodeFS.createReadStream(file), res);
         } finally {
           await NodeFSP.rm(directory, { recursive: true, force: true });
@@ -102,7 +117,7 @@ export function createApp(ledger: Ledger, root = dist) {
       if (!type || (path !== "/index.html" && !/^\/assets\/[\w.-]+$/.test(path)))
         throw new Problem("Not found.", 404);
       const data = await NodeFSP.readFile(NodePath.join(root, path)).catch(() => {
-        throw new Problem("File not found. Build Aara first.", 404);
+        throw new Problem("File not found. Build Raven first.", 404);
       });
       res.setHeader("Content-Type", type);
       res.end(data);

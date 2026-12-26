@@ -201,14 +201,14 @@ NodeTest.test(
     const { ledger, directory } = setup(t);
     const a = create(ledger);
     const b = create(ledger, "Second");
-    NodeFS.writeFileSync(NodePath.join(directory, "index.html"), "Aara");
+    NodeFS.writeFileSync(NodePath.join(directory, "index.html"), "Raven");
     const server = createApp(ledger, directory);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
       const address = server.address();
       NodeAssert.ok(address && typeof address !== "string");
       const base = "http://127.0.0.1:" + address.port;
-      NodeAssert.equal(await (await fetch(base)).text(), "Aara");
+      NodeAssert.equal(await (await fetch(base)).text(), "Raven");
       const url = base + "/api/command";
       const body = JSON.stringify(
         request(b, { type: "saveInvoice", invoice: document(b), issue: true }),

@@ -1,10 +1,10 @@
-# Aara read-only MCP adapter
+# Raven read-only MCP adapter
 
-Requires Node 24+ (tested on 24.22.3) and the trusted local Aara production server. No package installation, registration or settings changes are included. This is a small newline-delimited JSON-RPC stdio implementation supporting initialization, ping, tools/list and tools/call. It processes requests serially and has no batch, cancellation, resource or prompt support.
+Requires Node 24+ (tested on 24.22.3) and the trusted local Raven production server. No package installation, registration or settings changes are included. This is a small newline-delimited JSON-RPC stdio implementation supporting initialization, ping, tools/list and tools/call. It processes requests serially and has no batch, cancellation, resource or prompt support.
 
 ## Setup
 
-1. Start Aara separately and select the intended company. Check the company name in the sidebar, then copy its ID under **Settings → Connect an assistant**.
+1. Start Raven separately and select the intended company. Check the company name in the sidebar, then copy its ID under **Settings → Connect an assistant**.
 2. For a stdio client, use the absolute Node executable as the command and the absolute path to adapter.mjs as its only argument. Set AARA_COMPANY_ID in that child process's environment to the lowercase company UUID. Use a separate process per company. Missing or malformed IDs stop startup. The adapter verifies the returned company on every tool call. Changing the UI selection does not switch an existing process.
 3. Make SKILL.md available to the intended assistant through its skill loader separately. The adapter does not install a skill or start a model.
 

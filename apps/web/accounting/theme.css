@@ -15,31 +15,31 @@
 }
 @theme {
   --font-sans: "Inter", system-ui, sans-serif;
-  --color-foreground: #191b2a;
-  --color-muted-foreground: #686f82;
-  --color-placeholder: #858c9d;
-  --color-primary: #5046d6;
-  --color-destructive: #bc3636;
-  --color-destructive-foreground: #ac3030;
-  --color-ring: #7461fd;
-  --color-primary-foreground: white;
-  --color-background: white;
-  --color-popover: white;
-  --color-border: #e6e7ed;
-  --color-input: #dedfe7;
-  --color-accent: #f3f3f9;
-  --color-secondary: #efedff;
-  --color-secondary-foreground: #5141da;
-  --color-gain: #07855f;
-  --color-loss: #c26627;
-  --color-quiet: #f7f8fb;
+  --color-foreground: #f4f4f5;
+  --color-muted-foreground: #a2a2ab;
+  --color-placeholder: #84848c;
+  --color-primary: #f1f1f1;
+  --color-destructive: #ff716b;
+  --color-destructive-foreground: #ff958a;
+  --color-ring: #ff8156;
+  --color-primary-foreground: #111112;
+  --color-background: #101011;
+  --color-popover: #1b1b1d;
+  --color-border: #29292c;
+  --color-input: #353539;
+  --color-accent: #27272a;
+  --color-secondary: #2b2b2e;
+  --color-secondary-foreground: #fafafa;
+  --color-gain: #5cdaa2;
+  --color-loss: #ff9b64;
+  --color-quiet: #202023;
   --shadow-panel: 0 1px 3px #1f1e4110, 0 0 0 1px #22234d0a;
 }
 @layer base {
   :root {
     --control-radius: 8px;
-    --contrast-muted-foreground: #646b7e;
-    color-scheme: light;
+    --contrast-muted-foreground: #a1a1a8;
+    color-scheme: dark;
   }
   body {
     @apply m-0 text-foreground bg-background font-sans text-sm antialiased;
@@ -69,7 +69,7 @@
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: #dfe1ea transparent;
+    scrollbar-color: #38383d transparent;
   }
   dialog {
     margin: auto;
@@ -79,7 +79,7 @@
     backdrop-filter: blur(3px);
   }
   ::selection {
-    background: #dcd7ff;
+    background: #834021;
   }
   @media (prefers-reduced-motion: reduce) {
     *,

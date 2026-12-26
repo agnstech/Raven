@@ -168,7 +168,7 @@ export function displayDate(value: string) {
 }
 export type Route =
   | {
-      page: "home" | "contacts" | "ledger" | "settings" | "template";
+      page: "home" | "contacts" | "ledger" | "reports" | "settings" | "template";
     }
   | { page: "sales" | "purchases"; filter?: "Open" | "Overdue" }
   | { page: "payments"; month?: string }

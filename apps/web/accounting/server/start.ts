@@ -7,8 +7,8 @@ import { dailyBackups } from "./backup.ts";
 import { createApp } from "./http.ts";
 import { Ledger } from "./ledger.ts";
 
-const port = Number(process.env.AARA_PORT ?? 43771);
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid AARA_PORT");
+const port = Number(process.env.RAVEN_PORT ?? process.env.AARA_PORT ?? 43771);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid Raven port");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone Node launcher selects the user data directory before opening SQLite.
 const platform = NodeOS.platform();
 const appData =
@@ -27,21 +27,22 @@ if (launch) {
     redirect: "error",
     signal: AbortSignal.timeout(1000),
   })
-    .then(async (r) => r.ok && (await r.text()) === '"aara-local"')
+    .then(async (r) => r.ok && (await r.text()) === '"raven-local"')
     .catch(() => false);
   if (running) {
     openBrowser();
     process.exit(0);
   }
 }
-const directory = process.env.AARA_DATA_DIR || NodePath.join(appData, "Aara");
+const directory =
+  process.env.RAVEN_DATA_DIR || process.env.AARA_DATA_DIR || NodePath.join(appData, "Aara");
 NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
 const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
 const backups = dailyBackups(directory, ledger);
 await backups.run();
 const server = createApp(ledger);
 server.listen(port, "127.0.0.1", () => {
-  console.log("Aara running at " + url + "\nKeep this window open. Press Ctrl+C to stop Aara.");
+  console.log("Raven running at " + url + "\nKeep this window open. Press Ctrl+C to stop Raven.");
   if (launch) openBrowser();
 });
 server.once("close", () => void backups.stop().finally(() => ledger.close()));
