@@ -57,6 +57,8 @@ import { SettingsDialog, readPreferences, type DevicePreferences } from "./Setti
 import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useWorkspaceSync } from "./workspaceSync";
+import { draftConflicts, type DraftConflict } from "./draftStore";
+import { DraftReview } from "./DraftReview";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { stockMatches } from "./inventory.ts";
 import { mergeVoucher } from "./voucherResult";
@@ -373,11 +375,17 @@ function Shell({
   busy,
   save,
   switchTo,
+  refreshed,
+  loadError,
+  dismiss,
 }: {
   books: OpenBooks;
   busy: boolean;
   save: ScreenProps["save"];
   switchTo: (id: string) => void;
+  refreshed: number;
+  loadError: string;
+  dismiss: () => void;
 }) {
   const [settings, setSettings] = useState<Extract<Route, { page: "settings" }>>();
   const [prefs, setPrefs] = useState(readPreferences);
@@ -723,13 +731,21 @@ function Shell({
             </Button>
           </div>
         )}
+        {loadError && (
+          <div role="alert" className="rv-sync">
+            <span>{loadError} Your open books haven’t changed.</span>
+            <Button variant="outline" onClick={dismiss}>
+              Dismiss
+            </Button>
+          </div>
+        )}
         {stale && (
           <div role="status" className="rv-sync">
             <span>
-              Another window updated these books. Refresh to review the latest entries before
-              saving. Unsaved changes will be lost.
+              These books changed. Refresh to review the latest entries. Unfinished drafts stay in
+              this tab.
             </span>
-            <Button variant="outline" onClick={() => location.reload()}>
+            <Button variant="outline" disabled={busy} onClick={() => switchTo(company.id)}>
               Refresh books
             </Button>
           </div>
@@ -746,23 +762,35 @@ function Shell({
               ) : route.page === "advances" ? (
                 <AdvancesPage key={JSON.stringify(route)} {...p} />
               ) : route.page === "allocate" ? (
-                <PaymentAllocation key={(route.partyId ?? "") + route.kind} {...p} />
+                <PaymentAllocation
+                  key={refreshed + ":" + (route.partyId ?? "") + route.kind}
+                  {...p}
+                />
               ) : route.page === "orders" ? (
-                <PurchaseOrdersPage key={route.id ?? (route.create ? "create" : "browse")} {...p} />
+                <PurchaseOrdersPage
+                  key={refreshed + ":" + (route.id ?? (route.create ? "create" : "browse"))}
+                  {...p}
+                />
               ) : route.page === "capture" ? (
                 <PurchaseCapture key={books.company.id} {...p} />
               ) : route.page === "gst" ? (
                 <GstPage {...p} />
               ) : route.page === "notes" ? (
                 <NotesPage
-                  key={route.id ?? route.invoiceId ?? (route.create ? "create" : "browse")}
+                  key={
+                    refreshed +
+                    ":" +
+                    (route.id ?? route.invoiceId ?? (route.create ? "create" : "browse"))
+                  }
                   {...p}
                 />
               ) : route.page === "quotations" ? (
                 <QuotationsPage
                   key={
-                    route.id ??
-                    (route.create ? JSON.stringify(route.suggestion ?? "create") : "browse")
+                    refreshed +
+                    ":" +
+                    (route.id ??
+                      (route.create ? JSON.stringify(route.suggestion ?? "create") : "browse"))
                   }
                   {...p}
                 />
@@ -798,7 +826,7 @@ function Shell({
               ) : route.page === "template" ||
                 route.page === "compose" ||
                 route.page === "invoice" ? (
-                <Billing {...p} />
+                <Billing key={refreshed} {...p} />
               ) : (
                 <Accounts {...p} />
               )}
@@ -987,7 +1015,12 @@ function Shell({
   );
 }
 
-async function request(path: string, user: string, body?: string, base?: Books): Promise<Books> {
+async function request(
+  path: string,
+  user: string,
+  { body, base, cancel }: { body?: string; base?: Books; cancel?: AbortSignal },
+): Promise<Books> {
+  const deadline = AbortSignal.timeout(25000);
   const res = await fetch(path, {
     headers: {
       "X-Aara": "1",
@@ -996,7 +1029,7 @@ async function request(path: string, user: string, body?: string, base?: Books):
       "X-Raven-User": user,
     },
     ...(body ? { method: "POST", body } : {}),
-    signal: AbortSignal.timeout(25000),
+    signal: cancel ? AbortSignal.any([cancel, deadline]) : deadline,
   });
   const paged = res.ok && res.headers.get("content-type")?.startsWith("application/x-ndjson");
   const value = await (paged ? readBookPages(res) : res.json()).catch(() => {
@@ -1005,6 +1038,7 @@ async function request(path: string, user: string, body?: string, base?: Books):
     );
   });
   if (res.status === 401 || res.status === 409) window.dispatchEvent(new Event("raven-access"));
+  if (res.status === 409) window.dispatchEvent(new Event("raven-revision-check"));
   if (!res.ok) throw new Error(value.error || "Unable to open your books.");
   if (base && value.kind === "voucher-v1") return mergeVoucher(base, value);
   const books: Books = base && value.kind === "changes-v1" ? mergeChanges(base, value) : value;
@@ -1033,6 +1067,9 @@ function App() {
   const [data, setData] = useState<Books>();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshed, setRefreshed] = useState(0);
+  const [loading, setLoading] = useState<AbortController>();
+  const [review, setReview] = useState<{ next: Books; conflicts: DraftConflict[] }>();
   const active = useRef(false);
   const retry = useRef({ key: "", id: "" });
   function accept(next: Books) {
@@ -1047,18 +1084,34 @@ function App() {
     if (active.current) return;
     active.current = true;
     setBusy(true);
+    const controller = new AbortController();
+    setLoading(controller);
     fail("");
     try {
       const next = await request(
         "/api/books" + (companyId ? "?companyId=" + encodeURIComponent(companyId) : ""),
         user,
+        { cancel: controller.signal },
       );
+      if (controller.signal.aborted) return;
+      if (companyId && next.company?.id !== companyId)
+        throw new Error("The requested company was unavailable.");
+      if (data?.company && data.company.id === companyId && next.revision < data.revision)
+        throw new Error("Received an older version of these books.");
+      const conflicts = draftConflicts(next);
+      if (conflicts.length) {
+        setReview({ next, conflicts });
+        return;
+      }
+      if (data) setRefreshed((value) => value + 1);
       accept(next);
     } catch (err) {
-      fail(err instanceof Error ? err.message : "Cannot load company.");
+      if (!controller.signal.aborted)
+        fail(err instanceof Error ? err.message : "Cannot load company.");
     } finally {
       active.current = false;
       setBusy(false);
+      setLoading(undefined);
     }
   }
   const initialLoad = useStableCallback(() =>
@@ -1071,6 +1124,7 @@ function App() {
     };
   }, [initialLoad]);
   const save: ScreenProps["save"] = async (command) => {
+    if (review) throw new Error("Resolve the draft changes before saving.");
     if (member && !canSave(member, command))
       throw new Error(
         "This action is unavailable for your " +
@@ -1090,12 +1144,16 @@ function App() {
     // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Browser idempotency keys are generated independently of the T3 runtime.
     if (retry.current.key !== key) retry.current = { key, id: crypto.randomUUID() };
     try {
-      const next = await request(
-        "/api/command",
-        user,
-        JSON.stringify({ ...payload, requestId: retry.current.id }),
-        create ? undefined : data,
-      );
+      const next = await request("/api/command", user, {
+        body: JSON.stringify({ ...payload, requestId: retry.current.id }),
+        ...(!create && { base: data }),
+      });
+      if (!create && next.revision > data.revision + 1) {
+        window.dispatchEvent(new Event("raven-revision-check"));
+        throw new Error(
+          "This entry was already saved. More changes followed. Refresh and check the audit history before entering anything again.",
+        );
+      }
       retry.current = { key: "", id: "" };
       accept(next);
       return next;
@@ -1104,7 +1162,7 @@ function App() {
       setBusy(false);
     }
   };
-  if (error)
+  if (error && !data)
     return (
       <div className="mx-auto max-w-md space-y-4 p-8">
         <Brand />
@@ -1120,13 +1178,40 @@ function App() {
     );
   if (!data.company) return <Welcome save={save} busy={busy} />;
   return (
-    <Shell
-      key={data.company.id}
-      books={{ ...data, company: data.company }}
-      busy={busy}
-      save={save}
-      switchTo={(id) => void load(id)}
-    />
+    <>
+      <Shell
+        key={data.company.id}
+        books={{ ...data, company: data.company }}
+        busy={busy || !!review}
+        refreshed={refreshed}
+        loadError={error}
+        dismiss={() => fail("")}
+        save={save}
+        switchTo={(id) => void load(id)}
+      />
+      {loading && (
+        <Modal title="Refreshing books…" close={() => loading.abort()}>
+          <p role="status">Checking for changes to your drafts.</p>
+        </Modal>
+      )}
+      {review && (
+        <DraftReview
+          books={review.next}
+          conflicts={review.conflicts}
+          cancel={() => setReview(undefined)}
+          apply={(choices) => {
+            setReview(undefined);
+            if (!review.conflicts.every((conflict) => conflict.current())) {
+              fail("A draft changed during review. Refresh again.");
+              return;
+            }
+            review.conflicts.forEach((conflict, index) => conflict.resolve(choices[index]!));
+            setRefreshed((value) => value + 1);
+            accept(review.next);
+          }}
+        />
+      )}
+    </>
   );
 }
 // Text fields can match :focus-visible even on a mouse click.

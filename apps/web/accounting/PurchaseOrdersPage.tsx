@@ -298,7 +298,7 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
   function update(change: Partial<typeof form>) {
     const next = { ...form, ...change };
     setForm(next);
-    pending.set(key, next);
+    pending.set(key, next, undefined, source && { collection: "orders", record: source });
     fail("");
   }
   function changeLine(key: number, change: Partial<Line>) {

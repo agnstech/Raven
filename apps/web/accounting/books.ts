@@ -268,6 +268,7 @@ export type Route =
       page: "quotations";
       id?: string;
       create?: boolean;
+      copy?: boolean;
       suggestion?: { customer: string; item: Item };
       partyId?: string;
     }

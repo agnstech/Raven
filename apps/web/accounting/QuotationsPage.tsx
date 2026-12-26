@@ -318,6 +318,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
             .filter(Boolean)
             .join(" · ") || "Quotation",
       },
+      edit && { collection: "quotations", record: edit },
     );
     fail("");
   }
@@ -838,7 +839,7 @@ function Review({ p, q }: { p: ScreenProps; q: Quotation }) {
           <Button
             variant="outline"
             disabled={busy}
-            onClick={() => go({ ...list, id, create: true })}
+            onClick={() => go({ ...list, id, create: true, copy: q.status !== "draft" })}
           >
             {q.status === "draft" ? (
               <>
@@ -931,7 +932,8 @@ export function QuotationsPage(p: ScreenProps) {
         <Button onClick={() => p.go(list)}>All quotations</Button>
       </div>
     );
-  if (route.create) return <Editor p={p} source={quote} />;
+  if (route.create && (!quote || quote.status === "draft" || route.copy))
+    return <Editor p={p} source={quote} />;
   if (quote) return <Review p={p} q={quote} />;
   return <Register {...p} />;
 }

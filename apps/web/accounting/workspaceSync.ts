@@ -42,12 +42,14 @@ export function useWorkspaceSync(companyId: string, revision: number) {
     const timer = window.setInterval(check, 30000);
     void check();
     window.addEventListener("raven-backup-check", check);
+    window.addEventListener("raven-revision-check", check);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
       controller.abort();
       window.clearInterval(timer);
       window.removeEventListener("raven-backup-check", check);
+      window.removeEventListener("raven-revision-check", check);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };

@@ -67,6 +67,13 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Purchase bills → Capture bill from file. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
   },
   {
+    title: "Refresh shared books without losing draft edits",
+    keywords: "team another window changed stale refresh conflict discard keep concurrent staff",
+    page: "audit",
+    steps:
+      "Choose Refresh books in the update banner. If someone edited the same draft, compare both versions. Keep my edits retains your full version for review. Discard my edits uses the saved one. Nothing posts during refresh. Check Audit & locks before retrying an interrupted save.",
+  },
+  {
     title: "Correct an invoice or bill",
     keywords: "sales purchase edit mistake cancel delete void locked draft date",
     page: "sales",

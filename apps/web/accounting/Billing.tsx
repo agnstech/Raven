@@ -60,7 +60,7 @@ type ComposeRoute = Extract<Route, { page: "compose" }>;
 const list = (sale: boolean): Route => ({ page: sale ? "sales" : "purchases" });
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Could not save changes. Please try again.";
-function useEditor<T>(key: string, initial: T) {
+function useEditor<T>(key: string, initial: T, source?: Parameters<typeof retained.set>[3]) {
   const { request, dialog } = useConfirmation();
   const [value, set] = useState<T>(() => (retained.get(key) as T | undefined) ?? initial);
   const [dirty, mark] = useState(retained.has(key));
@@ -71,7 +71,7 @@ function useEditor<T>(key: string, initial: T) {
   function change(next: T, resume?: Parameters<typeof retained.set>[2]) {
     set(next);
     mark(true);
-    retained.set(key, next, resume);
+    retained.set(key, next, resume, source);
   }
   return {
     value,
@@ -422,17 +422,21 @@ function Compose({
   const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
   const source = quote ?? linkedOrder(books, d);
   const partyLocked = !!(d?.quotationId || d?.purchaseOrderId);
-  const editor = useEditor(cacheKey, {
-    taxMode: d?.taxMode ?? "local",
-    placeOfSupply: d?.placeOfSupply ?? "",
-    shipTo: d?.shipTo ?? "",
-    partyId: d?.partyId ?? r.partyId ?? "",
-    date: d?.date ?? today(),
-    dueDate: d?.dueDate ?? d?.date ?? today(),
-    reference: d?.reference ?? "",
-    notes: d?.notes ?? "",
-    items: d?.items.map(line) ?? [line(r.suggestion?.item)],
-  });
+  const editor = useEditor(
+    cacheKey,
+    {
+      taxMode: d?.taxMode ?? "local",
+      placeOfSupply: d?.placeOfSupply ?? "",
+      shipTo: d?.shipTo ?? "",
+      partyId: d?.partyId ?? r.partyId ?? "",
+      date: d?.date ?? today(),
+      dueDate: d?.dueDate ?? d?.date ?? today(),
+      reference: d?.reference ?? "",
+      notes: d?.notes ?? "",
+      items: d?.items.map(line) ?? [line(r.suggestion?.item)],
+    },
+    d && { collection: "invoices", record: d },
+  );
   const f = editor.value;
   const [paste, setPaste] = useState<{
     index: number;
@@ -1230,7 +1234,11 @@ function Studio({ p }: { p: ScreenProps }) {
     go,
     save,
   } = p;
-  const editor = useEditor(company.id + ":template", company.template);
+  const editor = useEditor(company.id + ":template", company.template, {
+    collection: "template",
+    companyId: company.id,
+    record: company.template,
+  });
   const t = editor.value,
     patch = useStableCallback((v: Partial<Template>) => editor.change({ ...t, ...v }));
   const sales = useMemo(
