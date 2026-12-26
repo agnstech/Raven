@@ -83,6 +83,7 @@ export interface Invoice extends DocumentInput {
   company: Company; // frozen when issued
   party: Party;
 }
+export type PaymentSuggestion = Pick<Payment, "amount" | "method" | "date"> & { revision: number };
 export interface Payment {
   batchId?: string;
   reversed?: boolean;
@@ -285,7 +286,7 @@ export type Route =
   | { page: "sales" | "purchases"; filter?: "Open" | "Overdue" }
   | { page: "payments"; month?: string }
   | { page: "party"; id: string }
-  | { page: "invoice"; id: string }
+  | { page: "invoice"; id: string; payment?: PaymentSuggestion }
   | {
       page: "compose";
       kind: "sale" | "purchase";
@@ -300,5 +301,5 @@ export interface ScreenProps {
   save: (command: Command) => Promise<Books>; // updates parent, throws Error on failure, new records appended
   busy: boolean;
   editParty: (party?: Party, onSaved?: (party: Party) => void, role?: Party["role"]) => void;
-  pay: (invoice: Invoice) => void;
+  pay: (invoice: Invoice, suggestion?: PaymentSuggestion) => void;
 }

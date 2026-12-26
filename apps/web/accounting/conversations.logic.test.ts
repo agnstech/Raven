@@ -215,6 +215,21 @@ it("limits follow-ups to the same account, revision and invoice, including legac
     {
       answer: {
         text: "Private",
+        links: [
+          {
+            label: "Review",
+            route: {
+              page: "invoice",
+              id: "invoice-1",
+              payment: { method: "bank", amount: 1000, date: "2026-01-01", revision: 10 },
+            },
+          },
+        ],
+      },
+    },
+    {
+      answer: {
+        text: "Private",
         links: [{ label: "Edit", route: { page: "compose", kind: "sale" } }],
       },
     },

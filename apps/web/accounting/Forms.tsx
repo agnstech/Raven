@@ -4,15 +4,18 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
   emptyDetails,
-  money,
   today,
   type Invoice,
   type Party,
+  type Payment,
+  type PaymentSuggestion,
   type ScreenProps,
   type Details,
 } from "./books";
 import { Modal, ErrorNote, labelClass, textBox } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { expensePaise } from "./expenseDraft";
+import { formatPaise } from "./financialStatements";
 import { checkGstinField, GstinField } from "./Onboarding";
 
 export { CompanyForm, Welcome } from "./Onboarding";
@@ -171,26 +174,50 @@ export function ContactDialog({
     </Modal>
   );
 }
-export function PaymentDialog({
-  invoice: d,
-  save,
-  busy,
-  close,
-}: { invoice: Invoice; close: () => void } & SaveProps) {
-  const open = d.total - d.paid - (d.credited ?? 0),
-    sale = d.kind === "sale";
-  const [value, set] = useState((open / 100).toFixed(2));
-  const amount = Math.round(Number(value) * 100);
+type PaymentDialogProps = {
+  invoice: Invoice;
+  close: () => void;
+  suggestion?: PaymentSuggestion | undefined;
+  payments?: readonly Payment[] | undefined;
+} & SaveProps;
+
+export function PaymentDialog(props: PaymentDialogProps) {
+  return (
+    <PaymentForm key={`${props.invoice.id}:${props.suggestion?.revision ?? "manual"}`} {...props} />
+  );
+}
+
+function PaymentForm({ invoice: d, suggestion, payments, save, busy, close }: PaymentDialogProps) {
+  const open = d.total - d.paid - (d.credited ?? 0);
+  const sale = d.kind === "sale";
+  const [value, setValue] = useState(() => formatPaise(suggestion?.amount ?? open, "csv"));
+  const [date, setDate] = useState(() => suggestion?.date ?? today());
+  const [dateValid, setDateValid] = useState(true);
+  const [method, setMethod] = useState<Payment["method"]>(suggestion?.method ?? "bank");
+  const amount = expensePaise(value);
+  const amountValid = Number.isFinite(amount) && amount <= open;
+  const duplicate =
+    dateValid &&
+    payments?.find(
+      (payment) =>
+        !payment.reversed &&
+        payment.invoiceId === d.id &&
+        payment.date === date &&
+        payment.amount === amount &&
+        payment.method === method,
+    );
   const { error, submit } = useSave(async (data) => {
-    if (!/^\d+(?:\.\d{1,2})?$/.test(value) || amount <= 0 || amount > open)
-      throw new Error("Enter a valid amount up to " + money(open));
+    if (busy) return;
+    if (!amountValid) throw new Error("Enter a valid amount up to " + formatPaise(open));
+    if (duplicate && !data.has("acknowledgeDuplicate"))
+      throw new Error("Acknowledge the possible duplicate before confirming.");
     await save({
       type: "pay",
       payment: {
         amount,
         invoiceId: d.id,
         date: String(data.get("date")),
-        method: data.get("method") === "cash" ? "cash" : "bank",
+        method,
         reference: String(data.get("reference")),
       },
     });
@@ -202,7 +229,7 @@ export function PaymentDialog({
         <div className="rounded-xl bg-quiet p-4">
           <div className="mb-1 break-words font-semibold">{d.party.name}</div>
           <p className="text-[13px] text-muted-foreground">
-            {d.number} · {money(open)} outstanding
+            {d.number} · {formatPaise(open)} outstanding
           </p>
         </div>
         <label className={labelClass}>
@@ -213,7 +240,7 @@ export function PaymentDialog({
             inputMode="decimal"
             required
             value={value}
-            onChange={(e) => set(e.target.value)}
+            onChange={(e) => setValue(e.target.value)}
           />
         </label>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -225,14 +252,21 @@ export function PaymentDialog({
               type="date"
               min={d.date}
               max={today()}
-              defaultValue={today()}
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              onValidityChange={setDateValid}
               name="date"
               size="lg"
             />
           </label>
           <label className={labelClass}>
             Method
-            <ControlSelect name="method" className={textBox}>
+            <ControlSelect
+              name="method"
+              className={textBox}
+              value={method}
+              onChange={(e) => setMethod(e.target.value === "cash" ? "cash" : "bank")}
+            >
               <option value="bank">Bank / UPI</option>
               <option value="cash">Cash</option>
             </ControlSelect>
@@ -250,11 +284,23 @@ export function PaymentDialog({
         </label>
         <p className="text-xs leading-5 text-muted-foreground">
           Record only a completed payment. This posts to the ledger immediately.{" "}
-          {amount > 0 && amount <= open ? "Remaining balance " + money(open - amount) + "." : ""}
+          {amountValid ? "Remaining balance " + formatPaise(open - amount) + "." : ""}
         </p>
+        {duplicate && (
+          <div key={duplicate.id} className="grid gap-2 rounded-xl bg-quiet p-3 text-[13px]">
+            <p role="status">
+              <strong>Possible duplicate.</strong> This document already has a posted{" "}
+              {sale ? "receipt" : "payment"} with the same date, amount and method.
+            </p>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" name="acknowledgeDuplicate" required />
+              Record this {sale ? "receipt" : "payment"} anyway
+            </label>
+          </div>
+        )}
         <ErrorNote text={error} />
         <footer className="flex justify-end gap-2">
-          <Button variant="outline" onClick={close}>
+          <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>
           <Button disabled={busy} type="submit">

@@ -20,7 +20,7 @@ export function validExpenseDate(date: string, today: string) {
   );
 }
 
-function expenseDate(value: string, today: string) {
+export function expenseDate(value: string, today: string) {
   if (!value || value === "today") return today;
   if (value === "yesterday") {
     const previous = new Date(today);

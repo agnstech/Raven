@@ -88,6 +88,13 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Purchase orders → New purchase order → Save and review → Confirm order → Convert to bill. Only issuing the bill affects stock and balances.",
   },
   {
+    title: "Draft a receipt or payment in Chat",
+    keywords: "Chat /receipt /payment paid received UPI cash local bank",
+    page: "payments",
+    steps:
+      "Chat → Draft a receipt or Draft a supplier payment. Try /receipt 500 for INV-00001 by UPI today or /payment 250 for INV-PUR-00001 by cash yesterday. Use the exact Raven number. Review the contact, amount, date, method and any duplicate warning. Confirm only completed transfers. Raven records money that already moved.",
+  },
+  {
     title: "Record a receipt or payment",
     keywords: "payments UPI bank cash UTR received paid allocate split partial settlement",
     page: "payments",

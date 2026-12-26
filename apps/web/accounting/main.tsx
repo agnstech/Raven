@@ -62,6 +62,7 @@ import { DocumentList, invoiceMatches } from "./Overview";
 import {
   money,
   type Books,
+  type PaymentSuggestion,
   type Company,
   type Invoice,
   type Route,
@@ -160,7 +161,7 @@ type Dialog =
   | "search"
   | "help"
   | "create"
-  | { payment: Invoice }
+  | { payment: Invoice; suggestion?: PaymentSuggestion }
   | { contact: ContactAction };
 type OpenBooks = Books & { company: Company };
 function commandLink(label: string, route: Route, key?: string) {
@@ -472,7 +473,7 @@ function Shell({
           ...(onSaved ? { onSaved } : {}),
         },
       }),
-    pay: (payment) => setModal({ payment }),
+    pay: (payment, suggestion) => setModal({ payment, ...(suggestion ? { suggestion } : {}) }),
   };
   const shortcut = useStableCallback((e: KeyboardEvent) => {
     if (modal || settings || busy || document.querySelector("dialog[open]")) return;
@@ -928,6 +929,8 @@ function Shell({
         ) : (
           <PaymentDialog
             invoice={modal.payment}
+            suggestion={modal.suggestion}
+            payments={books.payments}
             close={() => setModal(undefined)}
             save={save}
             busy={busy}

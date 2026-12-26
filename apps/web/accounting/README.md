@@ -69,6 +69,8 @@ For a one-line suggestion with no file or records attached, try `Quote Acme for 
 
 Choose **Draft an expense** or type `/expense ₹1,250 for office supplies by UPI yesterday` without attachments or selected records. Look for **Expense · On this PC**. Raven prepares one expense locally without a model. Specify cash, bank or UPI (recorded as Bank). The date defaults to today. Check any possible duplicate, then choose **Review in vouchers**. Finish or discard an unfinished voucher first. Choose **Review voucher**, verify the date, memo, accounts and amount, then choose **Post voucher**.
 
+For a completed transfer against one document, choose **Draft a receipt** or **Draft a supplier payment**. Try `/receipt ₹1,250.50 for INV-00001 by UPI today` or `/payment 750 for INV-PUR-00001 by bank yesterday`. Replace the example with the exact Raven document number. These commands run locally without attachments or a model. Check the contact, date, amount and method, add a reference and check any duplicate warning before confirming. If the books change, prepare a new suggestion. Confirmation records the transfer in your books. Raven never sends money.
+
 Use **Settings → MCP connections → Connect an assistant** for the active company’s configuration. The eight read-only tools cover summary totals, outstanding documents, party ledgers, stock, vouchers, quotations, advances and the Day book. For a trusted external assistant, see [read-only MCP setup](assistant/README.md) and the [companion skill](assistant/SKILL.md). The legacy tool identifiers and data folder remain compatible with earlier installations.
 
 ## Data and backups

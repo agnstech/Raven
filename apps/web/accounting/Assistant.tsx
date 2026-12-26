@@ -31,6 +31,7 @@ import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
 import { Modal, useConfirmation } from "./Common";
 import { parseInvoice, suggestInvoice, validateDraft } from "./draft";
 import { expenseExample, expenseReply, isExpenseCommand } from "./expenseDraft";
+import { isPaymentCommand, paymentReply, reviewPayment } from "./paymentDraft";
 import { prepareExpense } from "./voucherDraftStore";
 import type { Selection, ChatRequest } from "./chat";
 import { ravenInstruction } from "./ravenGuide";
@@ -158,7 +159,16 @@ function Chat({
   const notice = warning || (failed ? "Couldn’t refresh providers. Retry in AI settings." : "");
   const [text, set] = useState(chats.draft);
   const expense = isExpenseCommand(text);
-  const composerWarning = chats.warning || (expense ? "" : notice);
+  const payment = isPaymentCommand(text);
+  const localEntry = expense || payment;
+  const entryName = expense
+    ? "Expense"
+    : /^\/receipt/i.test(text.trimStart())
+      ? "Receipt"
+      : "Payment";
+  const exampleNumber =
+    p.books.company.prefix + (entryName === "Receipt" ? "-00001" : "-PUR-00001");
+  const composerWarning = chats.warning || (localEntry ? "" : notice);
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
   const [draft, mode] = useState(chats.invoiceMode);
@@ -274,7 +284,7 @@ function Chat({
     };
   }, [input, menu]);
   useEffect(() => {
-    if (!visible || expense) return;
+    if (!visible || localEntry) return;
     function hotkey(e: KeyboardEvent) {
       if (
         document.querySelector("dialog[open]") ||
@@ -291,7 +301,7 @@ function Chat({
     }
     document.addEventListener("keydown", hotkey);
     return () => document.removeEventListener("keydown", hotkey);
-  }, [visible, working, expense]);
+  }, [visible, working, localEntry]);
   function startDraft() {
     setPick(undefined);
     mode(true);
@@ -306,7 +316,28 @@ function Chat({
     if (!expense) set("/expense " + text);
     input.current?.focus();
   }
+  function startPayment(receipt: boolean) {
+    show(undefined);
+    mode(false);
+    setScope("none");
+    report("");
+    set((receipt ? "/receipt " : "/payment ") + text.replace(/^\s*\/(receipt|payment)\s*/i, ""));
+    input.current?.focus();
+  }
   function review(route: Route) {
+    if (route.page === "invoice" && route.payment) {
+      if (p.busy) {
+        report("Finish saving before reviewing this payment.");
+        return;
+      }
+      try {
+        const invoice = reviewPayment(p.books, route.id, route.payment, today());
+        p.pay(invoice, route.payment);
+      } catch (error) {
+        report(error instanceof Error ? error.message : "Prepare this payment again.");
+      }
+      return;
+    }
     if (route.page === "vouchers" && route.expense) {
       if (p.busy) {
         report("Finish saving before opening this expense.");
@@ -341,19 +372,23 @@ function Chat({
     if (outdated) return;
     if (!q || controller.current || (approved && (!confirming || reviewChanged))) return;
     const localExpense = isExpenseCommand(q);
-    if (localExpense && (pick || file || activeScope !== "none")) {
-      report("Remove attachments and records to prepare this expense on this PC.");
+    const localPayment = isPaymentCommand(q);
+    const offline = localExpense || localPayment;
+    if (offline && (pick || file || activeScope !== "none")) {
+      report("Remove attachments and records to prepare this entry on this PC.");
       return;
     }
-    if (localExpense || (!pick && !file && activeScope === "none" && !approved)) {
+    if (offline || (!pick && !file && activeScope === "none" && !approved)) {
       try {
         const normalized = q.replace(/^(?:create (?:a )?)?(?:quote|quotation)\s+/i, "Invoice ");
-        const local = localExpense ? undefined : parseInvoice(normalized);
-        const answer = localExpense
-          ? expenseReply(q, today(), p.books.vouchers)
-          : local && draftReply(p, local, false, normalized !== q);
+        const local = offline ? undefined : parseInvoice(normalized);
+        const answer = localPayment
+          ? paymentReply(q, today(), p.books)
+          : localExpense
+            ? expenseReply(q, today(), p.books.vouchers)
+            : local && draftReply(p, local, false, normalized !== q);
         if (answer) {
-          if (!localExpense && !turns.length) chats.change((t) => ({ ...t, choice }));
+          if (!offline && !turns.length) chats.change((t) => ({ ...t, choice }));
           chats.append({
             // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local message identity.
             id: crypto.randomUUID(),
@@ -363,11 +398,11 @@ function Chat({
             scope: "none",
             provider: "offline",
             via: "On this PC",
-            ...(localExpense ? {} : { invoiceMode: true }),
+            ...(offline ? {} : { invoiceMode: true }),
             answer,
           });
           set("");
-          if (localExpense) mode(false);
+          if (offline) mode(false);
           report("");
           show(undefined);
           return;
@@ -376,13 +411,13 @@ function Chat({
         report(
           e instanceof Error
             ? e.message
-            : localExpense
-              ? "Check the expense details."
+            : offline
+              ? "Check the entry details."
               : "Check the invoice details.",
         );
         return;
       }
-      if (localExpense) return;
+      if (offline) return;
     }
     if (loading) return;
     if (!provider || !model) {
@@ -599,6 +634,12 @@ function Chat({
             <button onClick={startExpense}>
               <ScrollText /> Draft an expense <ArrowUpRight />
             </button>
+            <button onClick={() => startPayment(true)}>
+              <ReceiptText /> Draft a receipt <ArrowUpRight />
+            </button>
+            <button onClick={() => startPayment(false)}>
+              <Wallet /> Draft a supplier payment <ArrowUpRight />
+            </button>
             <button onClick={() => follow({ page: "quotations", create: true })}>
               <FileCheck2 /> Create a quotation <ArrowUpRight />
             </button>
@@ -713,6 +754,16 @@ function Chat({
                         <span>Draft an expense</span>
                         <ArrowUpRight size={14} />
                       </button>
+                      <button onClick={() => startPayment(true)}>
+                        <ReceiptText size={16} />
+                        <span>Draft a receipt</span>
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <button onClick={() => startPayment(false)}>
+                        <Wallet size={16} />
+                        <span>Draft a supplier payment</span>
+                        <ArrowUpRight size={14} />
+                      </button>
                     </div>
                   </div>
                 )}
@@ -785,7 +836,7 @@ function Chat({
                     Books changed. Remove this selection or pick the figure again before sending.
                   </p>
                 )}
-                {(!draft || expense) && file && (
+                {(!draft || localEntry) && file && (
                   <button
                     className="aa-file"
                     disabled={working}
@@ -801,6 +852,12 @@ function Chat({
                 {text.trim().toLowerCase() === "/expense" && !fileError && (
                   <p className="aa-expense-hint">Try “/expense {expenseExample}”</p>
                 )}
+                {/^\/(receipt|payment)$/i.test(text.trim()) && !fileError && (
+                  <p className="aa-expense-hint">
+                    Try “{text.trim()} ₹1,250 for {exampleNumber} by UPI today”. Use the Raven
+                    document number.
+                  </p>
+                )}
                 <input
                   type="file"
                   hidden
@@ -815,7 +872,9 @@ function Chat({
                 <textarea
                   ref={input}
                   disabled={working}
-                  aria-label={expense ? "Describe the expense" : "Ask about your books"}
+                  aria-label={
+                    localEntry ? "Describe the " + entryName.toLowerCase() : "Ask about your books"
+                  }
                   placeholder={
                     expense
                       ? expenseExample
@@ -842,14 +901,14 @@ function Chat({
                   <ComposerControl
                     title="Attach a file or choose records"
                     className="rt-plus"
-                    disabled={working || expense}
+                    disabled={working || localEntry}
                     aria-expanded={menu === "add"}
                     aria-label="Add to chat"
                     onClick={() => show(menu === "add" ? undefined : "add")}
                   >
                     <Plus size={18} />
                   </ComposerControl>
-                  {visible && !draft && !working && !confirming && !expense && (
+                  {visible && !draft && !working && !confirming && !localEntry && (
                     <PickContext
                       key={p.route.page}
                       page={p.route.page}
@@ -863,14 +922,14 @@ function Chat({
                       }}
                     />
                   )}
-                  {expense && (
+                  {localEntry && (
                     <span className="aa-expense-local" role="status">
-                      <ScrollText size={15} /> Expense · On this PC
+                      <ScrollText size={15} /> {entryName} · On this PC
                     </span>
                   )}
                   <div
                     className="rt-actions"
-                    hidden={expense}
+                    hidden={localEntry}
                     data-chat-composer-footer-controls="true"
                   >
                     <ActionMenu
@@ -897,6 +956,14 @@ function Chat({
                         <MenuItem onClick={startDraft}>
                           <FilePlus2 />
                           Invoice draft{draft && <Check className="ml-auto" />}
+                        </MenuItem>
+                        <MenuItem onClick={() => startPayment(true)}>
+                          <ReceiptText />
+                          Receipt draft
+                        </MenuItem>
+                        <MenuItem onClick={() => startPayment(false)}>
+                          <Wallet />
+                          Payment draft
                         </MenuItem>
                       </MenuPopup>
                     </ActionMenu>
@@ -930,9 +997,11 @@ function Chat({
                     <button
                       type="button"
                       className="aa-send"
-                      disabled={!text.trim() || (!expense && loading) || !!outdated}
+                      disabled={!text.trim() || (!localEntry && loading) || !!outdated}
                       onClick={() => void ask(text)}
-                      aria-label={expense ? "Prepare expense" : "Ask question"}
+                      aria-label={
+                        localEntry ? "Prepare " + entryName.toLowerCase() : "Ask question"
+                      }
                     >
                       <ArrowUp size={17} />
                     </button>

@@ -338,7 +338,10 @@ export function promptFor(
         !t.invoiceMode &&
         // Older suggestions can still have links even without draft metadata.
         !t.answer.links.some(
-          ({ route }) => route.page === "compose" || (route.page === "vouchers" && !!route.expense),
+          ({ route }) =>
+            route.page === "compose" ||
+            (route.page === "vouchers" && !!route.expense) ||
+            (route.page === "invoice" && !!route.payment),
         ) &&
         (scope !== "document" || (!!documentId && t.documentId === documentId)) &&
         t.provider === thread.choice.provider &&
