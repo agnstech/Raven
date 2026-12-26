@@ -1,5 +1,6 @@
 import { DateField } from "./DateField";
-import { useState, type FormEvent } from "react";
+import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
+import { PagedRegister } from "./PagedRegister";
 import {
   ArrowUpRight,
   Download,
@@ -82,6 +83,7 @@ function recordLinks(books: ScreenProps["books"]) {
   const advances = new Map((books.advances ?? []).map((advance) => [advance.id, advance]));
   const stock = new Map(books.stockItems.map((item) => [item.id, item.name]));
   const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
+  const accounts = new Map(books.customAccounts?.map((account) => [account.id, account.name]));
   function singleLink({ action, target: id }: AuditEvent): RecordLink | undefined {
     switch (action) {
       case "issueNote":
@@ -142,7 +144,7 @@ function recordLinks(books: ScreenProps["books"]) {
       case "setAccountArchived":
         return {
           route: { page: "ledger", chart: true },
-          label: books.customAccounts?.find((x) => x.id === id)?.name ?? "Chart of accounts",
+          label: accounts.get(id) ?? "Chart of accounts",
         };
       case "saveStockItem":
         return { route: { page: "inventory", id }, label: stock.get(id) || "Stock item" };
@@ -329,7 +331,6 @@ function DateLock(p: ScreenProps) {
 
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 const time = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
-const pageSize = 50;
 
 function EventTable({
   events,
@@ -340,69 +341,60 @@ function EventTable({
   go: ScreenProps["go"];
   lookup: ReturnType<typeof recordLinks>;
 }) {
-  const [limit, setLimit] = useState(pageSize);
   return (
-    <>
-      <div className="ac-grid audit-grid" tabIndex={0}>
-        <table aria-label="Audit history">
-          <thead>
-            <tr>
-              <th scope="col">Recorded (local)</th>
-              <th scope="col">Action</th>
-              <th scope="col">Record and details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.slice(0, limit).map((event) => {
-              const date = new Date(event.created);
-              const links = lookup(event);
-              return (
-                <tr key={event.revision}>
-                  <td>
-                    <time dateTime={event.created}>
-                      {day.format(date)}
-                      <small>{time.format(date)}</small>
-                    </time>
-                  </td>
-                  <td>
-                    <span className="font-medium">{actionLabel(event.action)}</span>
-                    <small>Revision {event.revision}</small>
-                  </td>
-                  <td className="audit-detail">
-                    {links.length > 0 && (
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        {links.map(({ route, label }) => (
-                          <button
-                            key={"id" in route ? route.id : route.page}
-                            className="ac-link"
-                            onClick={() => go(route)}
-                          >
-                            <bdi>{label}</bdi>
-                            <ArrowUpRight size={14} />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {event.detail && <p dir="auto">{event.detail}</p>}
-                    {event.target && <small className="audit-id">{event.target}</small>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {events.length > limit && (
-        <div className="ac-row">
-          <small>
-            Showing {limit} of {events.length}
-          </small>
-          <button className="ac-btn" onClick={() => setLimit(limit + pageSize)}>
-            Show older events
-          </button>
+    <PagedRegister rows={events} label="Audit history pages">
+      {(visible) => (
+        <div className="ac-grid audit-grid" tabIndex={0}>
+          <table aria-label="Audit history">
+            <thead>
+              <tr>
+                <th scope="col">Recorded (local)</th>
+                <th scope="col">Action</th>
+                <th scope="col">Record and details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((event) => {
+                const date = new Date(event.created);
+                const links = lookup(event);
+                return (
+                  <tr key={event.revision}>
+                    <td>
+                      <time dateTime={event.created}>
+                        {day.format(date)}
+                        <small>{time.format(date)}</small>
+                      </time>
+                    </td>
+                    <td>
+                      <span className="font-medium">{actionLabel(event.action)}</span>
+                      <small>Revision {event.revision}</small>
+                    </td>
+                    <td className="audit-detail">
+                      {links.length > 0 && (
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          {links.map(({ route, label }) => (
+                            <button
+                              key={"id" in route ? route.id : route.page}
+                              className="ac-link"
+                              onClick={() => go(route)}
+                            >
+                              <bdi>{label}</bdi>
+                              <ArrowUpRight size={14} />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {event.detail && <p dir="auto">{event.detail}</p>}
+                      {event.target && <small className="audit-id">{event.target}</small>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
-    </>
+    </PagedRegister>
   );
 }
 
@@ -410,38 +402,55 @@ const initialFilters = { query: "", action: "", from: "", to: "" };
 
 function HistoryView(p: ScreenProps) {
   const { company, audit } = p.books;
-  const lookup = recordLinks(p.books);
+  const lookup = useMemo(() => recordLinks(p.books), [p.books]);
   const [filters, setFilters] = useState(initialFilters);
   const { query, action, from, to } = filters;
-  const search = query.trim().toLowerCase();
+  const normalized = query.trim().toLowerCase();
+  const search = useDeferredValue(normalized);
   const invalid = !!(from && to && from > to);
-  const start = Date.parse(from + "T00:00:00");
-  const end = Date.parse(to + "T23:59:59.999");
-  const events = audit
-    .filter((event) => {
-      if (action && event.action !== action) return false;
-      if (from || to) {
-        const recorded = Date.parse(event.created);
-        if (recorded < start || recorded > end) return false;
-      }
-      return (
-        !search ||
-        [
-          event.revision,
-          event.action,
-          actionLabel(event.action),
-          event.target,
-          event.detail,
-          ...lookup(event).map((link) => link.label),
-        ]
-          .join(" ")
-          .toLowerCase()
-          .includes(search)
-      );
-    })
-    .reverse();
-  const options = [...new Set(audit.map((event) => event.action))].sort((a, b) =>
-    actionLabel(a).localeCompare(actionLabel(b)),
+  const options = useMemo(() => {
+    const names = new Set<string>();
+    for (const event of audit) names.add(event.action);
+    return [...names].sort((a, b) => actionLabel(a).localeCompare(actionLabel(b)));
+  }, [audit]);
+  const candidates = useMemo(() => {
+    if (invalid) return [];
+    if (!action && !from && !to) return audit.toReversed();
+    const start = Date.parse(from + "T00:00:00");
+    const end = Date.parse(to + "T23:59:59.999");
+    return audit
+      .filter((event) => {
+        if (action && event.action !== action) return false;
+        if (from || to) {
+          const recorded = Date.parse(event.created);
+          if (recorded < start || recorded > end) return false;
+        }
+        return true;
+      })
+      .reverse();
+  }, [audit, action, from, to, invalid]);
+  const searching = !!search;
+  const searchText = useMemo(() => {
+    if (!searching) return null;
+    return candidates.map((event) =>
+      [
+        event.revision,
+        event.action,
+        actionLabel(event.action),
+        event.target,
+        event.detail,
+        ...lookup(event).map((link) => link.label),
+      ]
+        .join(" ")
+        .toLowerCase(),
+    );
+  }, [candidates, lookup, searching]);
+  const events = useMemo(
+    () =>
+      searchText
+        ? candidates.filter((_, index) => searchText[index]!.includes(search))
+        : candidates,
+    [candidates, searchText, search],
   );
   return (
     <section className="ac">
@@ -449,7 +458,7 @@ function HistoryView(p: ScreenProps) {
         <h1>Audit history</h1>
         <button
           className="ac-btn"
-          disabled={!events.length || invalid}
+          disabled={!events.length || invalid || search !== normalized}
           onClick={() => exportHistory(events, company.name)}
         >
           <Download size={15} />
@@ -512,7 +521,12 @@ function HistoryView(p: ScreenProps) {
       {invalid ? (
         <p role="alert">End date must be on or after the start date.</p>
       ) : events.length ? (
-        <EventTable key={JSON.stringify(filters)} events={events} go={p.go} lookup={lookup} />
+        <EventTable
+          key={JSON.stringify([search, action, from, to])}
+          events={events}
+          go={p.go}
+          lookup={lookup}
+        />
       ) : (
         <div className="ac-empty">
           <History size={24} />

@@ -198,9 +198,9 @@ export class Ledger {
   read(companyId: string | null) {
     return this.transaction(false, () => this.snapshot(companyId));
   }
-  readJson(companyId: string | null) {
+  readJson(companyId: string | null, paged = false) {
     const header = this.transaction(false, () => this.snapshot(companyId, true));
-    return booksJson(this.db, header);
+    return booksJson(this.db, header, paged);
   }
   revision(companyId: string) {
     const row = this.db.prepare("SELECT revision FROM companies WHERE id=?").get(companyId);

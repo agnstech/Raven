@@ -42,7 +42,7 @@ $runtime = @(
     'server/openingImport.test.ts', 'gstin.ts', 'portal.ts', 'server/portal.test.ts', 'yearEnd.ts', 'server/yearEnd.test.ts', 'financialStatements.ts', 'gst.ts', 'inventory.ts', 'notes.ts', 'quotations.ts',
     'reconciliation.ts', 'vouchers.ts', 'purchaseOrders.ts', 'allocation.ts', 'ravenGuide.ts',
     'server/advances.ts', 'advances.ts', 'server/advances.test.ts',
-    'server/workspace.ts', 'server/booksJson.ts', 'ownerSessions.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',
+    'server/workspace.ts', 'server/booksJson.ts', 'bookPages.ts', 'ownerSessions.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',
     'inventoryReconciliation.ts', 'server/inventoryReconciliation.test.ts', 'server/changes.test.ts',
     'server/workspace.test.ts', 'server/allocation.test.ts',
     'assistant/adapter.mjs', 'assistant/adapter.test.mjs', 'assistant/README.md', 'assistant/SKILL.md',

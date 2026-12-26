@@ -20,10 +20,17 @@ import { InlineButton } from "~/components/ui/button";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
 import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
 import { formatPaise, invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
-import { Badge, Initial, status } from "./Common";
+import { Badge, Initial } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { cashData } from "./Overview";
 import { PagedRegister } from "./PagedRegister";
+import {
+  filterRecentTransactions,
+  orderRecentTransactions,
+  recentFilters,
+  type RecentFilter,
+  type RecentTransaction,
+} from "./recentTransactions";
 import type { Voucher } from "./vouchers";
 import "./dashboard.css";
 import "./expenseReview.css";
@@ -277,24 +284,26 @@ function Receivables({ p, docs }: { p: ScreenProps; docs: Invoice[] }) {
     </section>
   );
 }
+const recentPreviewSize = 7;
+
 function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () => void }) {
-  const [filter, choose] = useState("All"),
-    [all, show] = useState(false);
-  const order = new Map(p.books.audit.map((e) => [e.target, e.revision]));
-  const invoices = new Map(p.books.invoices.map((d) => [d.id, d]));
-  const rows = [...p.books.invoices, ...p.books.vouchers, ...p.books.notes]
-    .reverse()
-    .filter((d) => {
-      if (month) return d.kind === "sale" && d.status === "issued" && d.date.startsWith(month);
-      if (filter === "All") return true;
-      if (filter === "Sales") return d.kind === "sale" || d.kind === "credit";
-      if (filter === "Purchases") return d.kind === "purchase" || d.kind === "debit";
-      if (filter === "Vouchers") return "memo" in d;
-      return "status" in d && status(d) === "Overdue";
-    })
-    .sort(
-      (a, b) => b.date.localeCompare(a.date) || (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0),
-    );
+  const [filter, choose] = useState<RecentFilter>("All");
+  const [all, show] = useState(false);
+  const { audit, invoices, notes, vouchers } = p.books;
+  // Include one extra match so the preview knows when to offer View all.
+  const preview = !all && !month && filter === "All" ? recentPreviewSize + 1 : undefined;
+  const ordered = useMemo(
+    () => orderRecentTransactions(invoices, vouchers, notes, audit, preview),
+    [invoices, vouchers, notes, audit, preview],
+  );
+  const invoiceById = useMemo(() => new Map(invoices.map((d) => [d.id, d])), [invoices]);
+  const asOf = filter === "Overdue" && !month ? today() : "";
+  const rows = useMemo(
+    () => filterRecentTransactions(ordered, filter, month, asOf),
+    [ordered, filter, month, asOf],
+  );
+  const canExpand = rows.length > recentPreviewSize;
+  const expanded = canExpand && all;
   return (
     <section className="surface transactions" id="recent-docs">
       <header>
@@ -316,8 +325,8 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
           {month ? (
             <button onClick={clear}>Clear month</button>
           ) : (
-            <div>
-              {["All", "Sales", "Purchases", "Vouchers", "Overdue"].map((k) => (
+            <div role="group" aria-label="Recent transaction filter">
+              {recentFilters.map((k) => (
                 <button
                   key={k}
                   aria-pressed={k === filter}
@@ -331,11 +340,56 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
               ))}
             </div>
           )}
-          {rows.length > 7 && (
-            <button onClick={() => show(!all)}>{all ? "Show less" : "View all"}</button>
+          {canExpand && (
+            <button
+              aria-controls="recent-transaction-rows"
+              aria-expanded={expanded}
+              onClick={() => show(!all)}
+            >
+              {expanded ? "Show less" : "View all"}
+            </button>
           )}
         </div>
       </header>
+      <div id="recent-transaction-rows">
+        {expanded ? (
+          <PagedRegister key={month} rows={rows} label="Recent transaction pages">
+            {(visible) => (
+              <RecentRows rows={visible} invoices={invoiceById} month={month} go={p.go} />
+            )}
+          </PagedRegister>
+        ) : (
+          <RecentRows
+            rows={rows.slice(0, recentPreviewSize)}
+            invoices={invoiceById}
+            month={month}
+            go={p.go}
+          />
+        )}
+        {!rows.length && (
+          <p className="empty-list">
+            {invoices.length || vouchers.length
+              ? "No matching transactions."
+              : "Your invoices, bills and vouchers will appear here."}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+function RecentRows({
+  rows,
+  invoices,
+  month,
+  go,
+}: {
+  rows: RecentTransaction[];
+  invoices: ReadonlyMap<string, Invoice>;
+  month: string;
+  go: ScreenProps["go"];
+}) {
+  return (
+    <>
       <div className="tx-row tx-head">
         {[
           "Document",
@@ -349,9 +403,9 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
           <span key={k}>{k}</span>
         ))}
       </div>
-      {rows.slice(0, all ? undefined : 7).map((d) =>
+      {rows.map((d) =>
         "invoiceId" in d ? (
-          <button key={d.id} className="tx-row" onClick={() => p.go({ page: "notes", id: d.id })}>
+          <button key={d.id} className="tx-row" onClick={() => go({ page: "notes", id: d.id })}>
             <span>{d.number}</span>
             <span>
               <b>{invoices.get(d.invoiceId)?.party.name}</b>
@@ -367,11 +421,7 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
             <span>{displayDate(d.date)}</span>
           </button>
         ) : "lines" in d ? (
-          <button
-            key={d.id}
-            className="tx-row"
-            onClick={() => p.go({ page: "vouchers", id: d.id })}
-          >
+          <button key={d.id} className="tx-row" onClick={() => go({ page: "vouchers", id: d.id })}>
             <span>
               <b>{d.reference || "Voucher"}</b>
             </span>
@@ -393,7 +443,7 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
             <span>{displayDate(d.date)}</span>
           </button>
         ) : (
-          <button key={d.id} className="tx-row" onClick={() => p.go({ page: "invoice", id: d.id })}>
+          <button key={d.id} className="tx-row" onClick={() => go({ page: "invoice", id: d.id })}>
             <span>{d.number || "Draft"}</span>
             <span>
               <Initial name={d.party.name} />
@@ -412,16 +462,10 @@ function Recent({ p, month, clear }: { p: ScreenProps; month: string; clear: () 
           </button>
         ),
       )}
-      {!rows.length && (
-        <p className="empty-list">
-          {p.books.invoices.length || p.books.vouchers.length
-            ? "No matching transactions."
-            : "Your invoices, bills and vouchers will appear here."}
-        </p>
-      )}
-    </section>
+    </>
   );
 }
+
 function ExpenseRow({ finding, go }: { finding: ExpenseFinding; go: ScreenProps["go"] }) {
   const { vouchers, amount, account, paidFrom, highAgainstMedian } = finding;
   const first = vouchers[0]!;
@@ -780,7 +824,7 @@ export function Overview(p: ScreenProps) {
         <Receivables docs={sales} p={p} />
       </div>
       <ExpenseReview key={books.company.id} vouchers={books.vouchers} go={go} />
-      <Recent p={p} month={month} clear={() => setMonth("")} />
+      <Recent key={books.company.id} p={p} month={month} clear={() => setMonth("")} />
     </div>
   );
 }

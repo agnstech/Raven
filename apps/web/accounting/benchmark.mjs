@@ -10,6 +10,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeWorkerThreads from "node:worker_threads";
 import { mergeVoucher } from "./voucherResult.ts";
 import { emptyDetails } from "./books.ts";
+import { readBookPages } from "./bookPages.ts";
 import { dayBookReport, entryTotals, filterDayBook } from "./dayBook.ts";
 import { ledgerEntries, statementRows, trialBalance } from "./financialStatements.ts";
 import { createApp } from "./server/http.ts";
@@ -73,7 +74,7 @@ function measure(label, operation) {
   return result;
 }
 
-async function measureLoad(url, expected) {
+async function measureLegacyLoad(url) {
   const start = performance.now();
   const response = await new Promise((resolve, reject) => {
     NodeHttp.get(
@@ -97,9 +98,31 @@ async function measureLoad(url, expected) {
     compressed,
     "compressed bytes",
   );
-  const loaded = measure("Parse streamed books", () =>
-    JSON.parse(Buffer.concat(chunks).toString("utf8")),
+  return measure("Parse streamed books", () => JSON.parse(Buffer.concat(chunks).toString("utf8")));
+}
+
+async function measurePageLoad(url) {
+  const start = performance.now();
+  const response = await fetch(url, {
+    headers: { "X-Aara": "1", "X-Raven-Result": "pages-v1" },
+    signal: AbortSignal.timeout(25000),
+  });
+  NodeAssert.equal(response.status, 200);
+  NodeAssert.match(response.headers.get("content-type"), /^application\/x-ndjson/);
+  const loaded = await readBookPages(response);
+  console.log(
+    "Browser batches over loopback HTTP including parsing",
+    (performance.now() - start).toFixed(1),
+    "ms",
   );
+  return loaded;
+}
+
+async function measureLoad(url, expected) {
+  const loaded = process.argv.includes("--gzip")
+    ? await measureLegacyLoad(url)
+    : await measurePageLoad(url);
+  NodeAssert.deepEqual(Object.keys(loaded).sort(), Object.keys(expected).sort());
   for (const key of Object.keys(expected)) {
     if (!Array.isArray(expected[key])) {
       NodeAssert.deepEqual(loaded[key], JSON.parse(JSON.stringify(expected[key])));
@@ -145,6 +168,12 @@ function reports(books) {
     filterDayBook(day.rows, "bench-100000", "", ""),
   );
   NodeAssert.equal(matches.length, 1);
+  const cache = new WeakMap();
+  measure("First cached day book search", () => filterDayBook(day.rows, "bench-1", "", "", cache));
+  const repeated = measure("Follow-up day book search", () =>
+    filterDayBook(day.rows, "bench-100000", "", "", cache),
+  );
+  NodeAssert.deepEqual(repeated, matches);
   console.log(
     count,
     "balanced vouchers,",
@@ -268,6 +297,7 @@ if (NodeWorkerThreads.isMainThread) {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-benchmark-"));
   // Supervise synchronous SQLite and report work from a separate event loop.
   const worker = new NodeWorkerThreads.Worker(new URL(import.meta.url), {
+    argv: process.argv.slice(2),
     workerData: NodePath.join(directory, "synthetic.sqlite"),
     resourceLimits: { maxOldGenerationSizeMb: 768 },
   });

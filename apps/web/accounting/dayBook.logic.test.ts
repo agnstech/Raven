@@ -6,6 +6,7 @@ import {
   dayBookReport,
   entryTotals,
   filterDayBook,
+  type DayBookEntry,
 } from "./dayBook.ts";
 import { trialBalance } from "./financialStatements";
 import { reviewStatement } from "./reconciliation";
@@ -217,6 +218,21 @@ it("keeps voids, payment and return reversals distinct and routes reversal group
     { page: "invoice", id: "i" },
     { page: "vouchers", id: "v" },
   ]);
+  const searchTextCache = new WeakMap<DayBookEntry, string>();
+  expect(filterDayBook(rows, " ", "Reversals", "Sales", searchTextCache)).toEqual([
+    rows[4],
+    rows[5],
+  ]);
+  expect(searchTextCache.has(rows[4]!)).toBe(false);
+  expect(filterDayBook(rows, "  RETURN  ", "Reversals", "Sales", searchTextCache)).toEqual([
+    rows[4],
+  ]);
+  expect(searchTextCache.has(rows[4]!)).toBe(true);
+  expect(searchTextCache.has(rows[2]!)).toBe(false);
+  expect(searchTextCache.has(rows[3]!)).toBe(false);
+  expect(
+    filterDayBook(rows, "11.80 SALES OUTPUT TAX", "Reversals", "Sales", searchTextCache),
+  ).toEqual([rows[4]]);
   expect(balances.Cash).toMatchObject({ inflow: 3000n, outflow: 3000n, closing: 0n });
   expect(balances.Bank).toMatchObject({ inflow: 450n, outflow: 450n, closing: 0n });
 });

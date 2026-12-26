@@ -189,7 +189,30 @@ export function entryTotals(rows: DayBookEntry[]) {
   return { debit, credit, imbalances };
 }
 
-export function filterDayBook(rows: DayBookEntry[], query: string, type: string, account: string) {
+function dayBookSearchText(row: DayBookEntry) {
+  return [
+    row.party,
+    row.memo,
+    row.reason,
+    row.reference,
+    row.type,
+    row.status,
+    row.date,
+    row.id,
+    formatPaise(row.debit, "csv"),
+    ...row.lines.map((l) => l.account),
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+export function filterDayBook(
+  rows: DayBookEntry[],
+  query: string,
+  type: string,
+  account: string,
+  searchTextCache?: WeakMap<DayBookEntry, string>,
+) {
   const term = query.trim().toLowerCase();
   return rows.filter((row) => {
     if (
@@ -200,21 +223,12 @@ export function filterDayBook(rows: DayBookEntry[], query: string, type: string,
       return false;
     if (account && !row.lines.some((l) => l.account === account)) return false;
     if (!term) return true;
-    return [
-      row.party,
-      row.memo,
-      row.reason,
-      row.reference,
-      row.type,
-      row.status,
-      row.date,
-      row.id,
-      formatPaise(row.debit, "csv"),
-      ...row.lines.map((l) => l.account),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(term);
+    let text = searchTextCache?.get(row);
+    if (text === undefined) {
+      text = dayBookSearchText(row);
+      searchTextCache?.set(row, text);
+    }
+    return text.includes(term);
   });
 }
 

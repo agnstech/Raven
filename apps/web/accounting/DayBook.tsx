@@ -256,16 +256,19 @@ export function DayBook(p: ScreenProps) {
     () =>
       invalid
         ? null
-        : dayBookReport(
-            { postings, invoices, payments, notes, vouchers, parties, advances: advances ?? [] },
-            { from, to },
-          ),
+        : {
+            ...dayBookReport(
+              { postings, invoices, payments, notes, vouchers, parties, advances: advances ?? [] },
+              { from, to },
+            ),
+            searchTextCache: new WeakMap<DayBookEntry, string>(),
+          },
     [postings, invoices, payments, notes, vouchers, parties, advances, from, to, invalid],
   );
   const rows = useMemo(() => {
     if (!report) return [];
     return search || type || account
-      ? filterDayBook(report.rows, search, type, account)
+      ? filterDayBook(report.rows, search, type, account, report.searchTextCache)
       : report.rows;
   }, [report, search, type, account]);
   const totals = useMemo(() => entryTotals(rows), [rows]);

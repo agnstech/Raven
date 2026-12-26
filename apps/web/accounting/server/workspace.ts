@@ -7,7 +7,7 @@ import type { VoucherResult } from "../voucherResult.ts";
 
 export interface Workspace {
   read(companyId: string | null): Books;
-  readJson(companyId: string | null): Iterable<string>;
+  readJson(companyId: string | null, paged?: boolean): Iterable<string>;
   revision(companyId: string): number | undefined;
   execute(command: unknown, compact: boolean | "changes-v1"): Books | VoucherResult | Changes;
   backup(path: string): Promise<void>;

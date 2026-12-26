@@ -16,6 +16,7 @@ import {
 import { Ledger, Problem } from "./ledger.ts";
 import { createApp } from "./http.ts";
 import { restore } from "./backup.ts";
+import { readBookPages } from "../bookPages.ts";
 
 function setup(t: NodeTest.TestContext) {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aara-test-"));
@@ -466,10 +467,21 @@ NodeTest.test(
       NodeAssert.equal((await api(report, undefined, auth)).status, 403);
       await api("access", { action: "lock" }, owner);
       NodeAssert.equal((await api("books", undefined, owner)).status, 401);
+      const paged = { "X-Raven-Result": "pages-v1" };
+      NodeAssert.equal((await api("books", undefined, { ...owner, ...paged })).status, 401);
       const unlocked = await api("access", { action: "unlock", password });
       NodeAssert.equal(unlocked.status, 200);
       const again = { cookie: unlocked.headers.get("set-cookie")!.split(";")[0]! };
       NodeAssert.equal((await api("books", undefined, again)).status, 200);
+      const batches = await api("books?companyId=" + b.company!.id, undefined, {
+        ...again,
+        ...paged,
+      });
+      NodeAssert.match(batches.headers.get("content-type") ?? "", /^application\/x-ndjson/);
+      NodeAssert.deepEqual(
+        await readBookPages(batches),
+        JSON.parse(JSON.stringify(ledger.read(b.company!.id))),
+      );
       NodeAssert.equal((await api("access", { action: "disable", password }, again)).status, 200);
       NodeAssert.equal((await api("books")).status, 200);
     } finally {

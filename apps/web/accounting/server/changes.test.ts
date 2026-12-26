@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 import { defaultTemplate, emptyDetails, today, type Books, type Command } from "../books.ts";
 import { mergeChanges } from "../changes.ts";
+import { readBookPages } from "../bookPages.ts";
 import { Ledger } from "./ledger.ts";
 
 function wire<T>(value: T): T {
@@ -163,8 +164,80 @@ NodeTest.test(
 NodeTest.test("a streamed read stops when a write would mix revisions", (t) => {
   const { ledger, save, initial } = setup(t);
   const pages = ledger.readJson(initial.company!.id);
+  const batches = ledger.readJson(initial.company!.id, true);
+  NodeAssert.equal(batches.next().done, false);
   NodeAssert.equal(pages.next().done, false);
   const { books } = save({ type: "saveParty", party });
   NodeAssert.throws(() => pages.next(), /changed during loading/);
+  NodeAssert.throws(() => batches.next(), /changed during loading/);
   NodeAssert.deepEqual(JSON.parse([...ledger.readJson(initial.company!.id)].join("")), books);
 });
+
+NodeTest.test(
+  "book batches preserve split UTF-8, frozen logos, document order and exact journal entries",
+  async (t) => {
+    const { ledger, save, initial } = setup(t);
+    const logo =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    save({ type: "saveTemplate", template: { ...defaultTemplate, logo } });
+    const contact = save({
+      type: "saveParty",
+      party: { ...party, name: "कपड़ा दुकान", address: "First line\nSecond line" },
+    });
+    const fields = documentFields(contact.books.parties[0]!.id);
+    for (let i = 0; i < 33; i++) {
+      save({
+        type: "saveInvoice",
+        invoice: { ...fields, kind: "sale", dueDate: fields.date, reference: "बिल " + i },
+        issue: true,
+      });
+    }
+    const id = initial.company!.id;
+    const lines = [...ledger.readJson(id, true)];
+    NodeAssert.equal(lines.filter((line) => line.includes(',"invoices",[')).length, 2);
+    const bytes = new TextEncoder().encode(lines.join(""));
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += 137)
+            controller.enqueue(bytes.subarray(i, i + 137));
+          controller.close();
+        },
+      }),
+    );
+    NodeAssert.deepEqual(await readBookPages(response), wire(ledger.read(id)));
+  },
+);
+
+NodeTest.test(
+  "incomplete, reordered, duplicated or mixed book pages never open partial books",
+  async (t) => {
+    const { ledger, initial, save } = setup(t);
+    save({ type: "saveParty", party });
+    const lines = [...ledger.readJson(initial.company!.id, true)];
+    const [header, first, second, end] = lines;
+    NodeAssert.equal(lines.length, 4);
+    for (const parts of [
+      [],
+      [header],
+      [header, first, end],
+      [header, second, first, end],
+      [header, first, first, end],
+      [...lines, end],
+      [header, first, second, '[2,"end",99]\n'],
+      [header, '[0,"__proto__",[]]\n', second, end],
+      [header, first, second],
+      [...lines, "garbage"],
+    ])
+      await NodeAssert.rejects(readBookPages(new Response(parts.join(""))));
+    const empty = new Ledger(":memory:");
+    try {
+      NodeAssert.deepEqual(
+        await readBookPages(new Response([...empty.readJson(null, true)].join(""))),
+        wire(empty.read(null)),
+      );
+    } finally {
+      empty.close();
+    }
+  },
+);

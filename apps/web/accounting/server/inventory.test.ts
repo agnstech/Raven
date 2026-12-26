@@ -3,6 +3,7 @@ import * as NodeTest from "node:test";
 import * as NodeCrypto from "node:crypto";
 import { emptyDetails, type Books, type Command, type DocumentInput } from "../books.ts";
 import { stockBalances, stockHistory } from "../inventory.ts";
+import { readBookPages } from "../bookPages.ts";
 import { Ledger, Problem } from "./ledger.ts";
 
 const item = {
@@ -38,7 +39,7 @@ function setup(t: NodeTest.TestContext) {
     });
     return save(withParty, { type: "saveStockItem", item });
   }
-  return { save, create };
+  return { save, create, ledger };
 }
 
 function sale(books: Books): DocumentInput {
@@ -199,6 +200,34 @@ NodeTest.test(
     books = save(books, { type: "voidInvoice", id: books.invoices[1]!.id });
     NodeAssert.equal(balance().onHand, 6n);
     NodeAssert.equal(balance().movements.length, 0);
+  },
+);
+
+NodeTest.test(
+  "loading batches keeps same-day purchases ahead of a draft issued later",
+  async (t) => {
+    const { ledger, create, save } = setup(t);
+    let books = create("Batch order");
+    const invoice = sale(books);
+    books = save(books, { type: "saveInvoice", issue: false, invoice });
+    const id = books.invoices[0]!.id;
+    books = save(books, {
+      type: "saveInvoice",
+      issue: true,
+      invoice: { ...invoice, kind: "purchase", items: [invoice.items[0]!] },
+    });
+    books = save(books, { type: "saveInvoice", id, issue: true, invoice });
+    const loaded = await readBookPages(
+      new Response([...ledger.readJson(books.company!.id, true)].join("")),
+    );
+    const balance = stockBalances(loaded).get(books.stockItems[0]!.id)!;
+    NodeAssert.deepEqual(
+      stockHistory(balance).map((m) => [m.invoice.kind, m.onHand]),
+      [
+        ["purchase", 10n],
+        ["sale", 3n],
+      ],
+    );
   },
 );
 

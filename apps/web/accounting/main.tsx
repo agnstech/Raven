@@ -52,6 +52,7 @@ import { WorkspaceTabs } from "./WorkspaceTabs";
 import { stockMatches } from "./inventory.ts";
 import { mergeVoucher } from "./voucherResult";
 import { mergeChanges } from "./changes";
+import { readBookPages } from "./bookPages";
 
 import { Billing } from "./Billing";
 import { Brand, status, Initial, Modal, ErrorNote } from "./Common";
@@ -941,12 +942,13 @@ async function request(path: string, body?: string, base?: Books): Promise<Books
     headers: {
       "X-Aara": "1",
       "Content-Type": "application/json",
-      ...(base ? { "X-Raven-Result": "changes-v1" } : {}),
+      "X-Raven-Result": body ? "changes-v1" : "pages-v1",
     },
     ...(body ? { method: "POST", body } : {}),
     signal: AbortSignal.timeout(25000),
   });
-  const value = await res.json().catch(() => {
+  const paged = res.ok && res.headers.get("content-type")?.startsWith("application/x-ndjson");
+  const value = await (paged ? readBookPages(res) : res.json()).catch(() => {
     throw new Error(
       "The transfer was interrupted. Refresh your books and check recent entries before retrying.",
     );

@@ -68,7 +68,7 @@ export function createApp(
   return createWorkspaceApp(
     {
       read: (companyId) => ledger.read(companyId),
-      readJson: (companyId) => ledger.readJson(companyId),
+      readJson: (companyId, paged) => ledger.readJson(companyId, paged),
       revision: (companyId) => ledger.revision(companyId),
       execute: (command, compact) => ledger.execute(command, compact),
       async backup(path) {
@@ -365,7 +365,9 @@ function createWorkspaceApp(
         return;
       }
       if (url.pathname === "/api/books") {
-        const pages = ledger.readJson(url.searchParams.get("companyId"));
+        const paged = req.headers["x-raven-result"] === "pages-v1";
+        const pages = ledger.readJson(url.searchParams.get("companyId"), paged);
+        if (paged) res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
         function* authorisedPages() {
           for (const page of pages) {
             if (!access.allowed(req.headers.cookie))
@@ -373,9 +375,12 @@ function createWorkspaceApp(
             yield page;
           }
         }
-        res.setHeader("Vary", "Accept-Encoding");
+        res.setHeader("Vary", "Accept-Encoding, X-Raven-Result");
         const encodings = req.headers["accept-encoding"];
+        // The browser consumes batches immediately on loopback. Compressing the
+        // whole stream slows local loads. Keep gzip for ordinary JSON clients.
         if (
+          !paged &&
           typeof encodings === "string" &&
           encodings.split(",").some((item) => item.trim().toLowerCase() === "gzip")
         ) {
