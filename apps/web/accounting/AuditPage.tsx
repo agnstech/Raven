@@ -1,3 +1,4 @@
+import { DateField } from "./DateField";
 import { useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
@@ -8,7 +9,6 @@ import {
   Search,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { Modal, labelClass, textBox } from "./Common";
 import { displayDate, today, type AuditEvent, type Route, type ScreenProps } from "./books";
 import { ControlSelect } from "./ControlSelect";
@@ -27,10 +27,15 @@ const actions = new Map([
   ["setQuotationStatus", "Quotation status updated"],
   ["convertQuotation", "Quotation converted"],
   ["deleteQuotation", "Quotation deleted"],
+  ["saveOrder", "Purchase order saved"],
+  ["confirmOrder", "Purchase order confirmed"],
+  ["cancelOrder", "Purchase order cancelled"],
+  ["convertOrder", "Purchase order converted"],
   ["saveInvoice", "Document saved"],
   ["voidInvoice", "Document voided"],
   ["deleteDraft", "Draft deleted"],
   ["pay", "Payment recorded"],
+  ["allocatePayment", "Payment allocated"],
   ["reversePayment", "Payment reversed"],
   ["postVoucher", "Voucher posted"],
   ["reverseVoucher", "Voucher reversed"],
@@ -44,15 +49,28 @@ function actionLabel(action: string) {
   return actions.get(action) ?? action;
 }
 
+type RecordLink = { route: Route; label: string };
+
 function recordLinks(books: ScreenProps["books"]) {
   const notes = new Map(books.notes.map((n) => [n.id, n.number]));
   const quotations = new Map(books.quotations.map((q) => [q.id, q.number]));
+  const orders = new Map(books.orders.map((order) => [order.id, order.number]));
   const invoices = new Map(books.invoices.map((item) => [item.id, item]));
-  const payments = new Map(books.payments.map((item) => [item.id, item.invoiceId]));
+  const payments = new Map<string, string>();
+  const batches = new Map<string, RecordLink[]>();
+  for (const payment of books.payments) {
+    payments.set(payment.id, payment.invoiceId);
+    if (!payment.batchId) continue;
+    const invoice = invoices.get(payment.invoiceId);
+    if (!invoice) continue;
+    const links = batches.get(payment.batchId) ?? [];
+    links.push({ route: { page: "invoice", id: invoice.id }, label: invoice.number });
+    batches.set(payment.batchId, links);
+  }
   const contacts = new Map(books.parties.map((item) => [item.id, item.name]));
   const stock = new Map(books.stockItems.map((item) => [item.id, item.name]));
   const vouchers = new Map(books.vouchers.map((item) => [item.id, item.reference || item.memo]));
-  return ({ action, target: id }: AuditEvent): { route: Route; label: string } | undefined => {
+  function singleLink({ action, target: id }: AuditEvent): RecordLink | undefined {
     switch (action) {
       case "issueNote":
       case "reverseNote":
@@ -62,6 +80,13 @@ function recordLinks(books: ScreenProps["books"]) {
       case "convertQuotation": {
         const number = quotations.get(id);
         return number ? { route: { page: "quotations", id }, label: number } : undefined;
+      }
+      case "saveOrder":
+      case "confirmOrder":
+      case "cancelOrder":
+      case "convertOrder": {
+        const number = orders.get(id);
+        return number ? { route: { page: "orders", id }, label: number } : undefined;
       }
       case "pay":
       case "reversePayment":
@@ -93,6 +118,12 @@ function recordLinks(books: ScreenProps["books"]) {
       case "updateCompany":
         return { route: { page: "settings" }, label: "Company" };
     }
+  }
+  return (event: AuditEvent): RecordLink[] => {
+    if (event.action === "allocatePayment")
+      return batches.get(event.target) ?? [{ route: { page: "payments" }, label: "Payments" }];
+    const link = singleLink(event);
+    return link ? [link] : [];
   };
 }
 
@@ -150,7 +181,7 @@ function LockDialog({ p, unlock, close }: { p: ScreenProps; unlock: boolean; clo
         {!unlock && (
           <label className={labelClass}>
             Lock through (inclusive)
-            <Input
+            <DateField
               nativeInput
               type="date"
               max={today()}
@@ -287,7 +318,7 @@ function EventTable({
           <tbody>
             {events.slice(0, limit).map((event) => {
               const date = new Date(event.created);
-              const link = lookup(event);
+              const links = lookup(event);
               return (
                 <tr key={event.revision}>
                   <td>
@@ -301,11 +332,19 @@ function EventTable({
                     <small>Revision {event.revision}</small>
                   </td>
                   <td className="audit-detail">
-                    {link && (
-                      <button className="ac-link" onClick={() => go(link.route)}>
-                        <bdi>{link.label}</bdi>
-                        <ArrowUpRight size={14} />
-                      </button>
+                    {links.length > 0 && (
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        {links.map(({ route, label }) => (
+                          <button
+                            key={"id" in route ? route.id : route.page}
+                            className="ac-link"
+                            onClick={() => go(route)}
+                          >
+                            <bdi>{label}</bdi>
+                            <ArrowUpRight size={14} />
+                          </button>
+                        ))}
+                      </div>
                     )}
                     {event.detail && <p dir="auto">{event.detail}</p>}
                     {event.target && <small className="audit-id">{event.target}</small>}
@@ -356,7 +395,7 @@ function HistoryView(p: ScreenProps) {
           actionLabel(event.action),
           event.target,
           event.detail,
-          lookup(event)?.label,
+          ...lookup(event).map((link) => link.label),
         ]
           .join(" ")
           .toLowerCase()
@@ -407,7 +446,7 @@ function HistoryView(p: ScreenProps) {
           </ControlSelect>
           <label>
             From
-            <input
+            <DateField
               type="date"
               value={from}
               max={to}
@@ -416,7 +455,7 @@ function HistoryView(p: ScreenProps) {
           </label>
           <label>
             To
-            <input
+            <DateField
               type="date"
               value={to}
               min={from}

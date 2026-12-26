@@ -49,6 +49,7 @@ it("keeps active returns separate from money moved and limits note details to th
     vouchers: [],
     reconciliations: [],
     quotations: [],
+    orders: [],
     invoices: [
       sale,
       { ...sale, id: "bill", number: "BILL-1", kind: "purchase", paid: 0 },

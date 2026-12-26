@@ -4,7 +4,7 @@ Use this read-only [stdio MCP adapter](https://modelcontextprotocol.io/specifica
 
 ## Set up one company
 
-1. Start Raven and verify the company name in the sidebar. Copy its lowercase UUID from **Settings → AI providers & MCP → Connect an assistant**.
+1. Start Raven and verify the company name in the sidebar. Copy its lowercase UUID from **Settings → MCP connections → Connect an assistant**.
 2. Choose a configuration below. Replace the sample UUID and both absolute paths. In PowerShell, run `(Get-Command node.exe).Source` and `(Resolve-Path .\adapter.mjs).Path` from this folder to find them. JSON accepts forward slashes in Windows paths.
 3. Use Raven's production port. Omit `RAVEN_PORT` for the default 43771. Only decimal ports from 1 to 65535 are accepted. Keep a separate entry and process for each company. Changing companies in the Raven window leaves the adapter on its configured company.
 4. If local access control is enabled, pass the **raw** key through the client's protected environment or secret input as `RAVEN_ACCESS_KEY`. The adapter adds the Bearer prefix. Leave the variable unset otherwise. Keep keys out of chat, command arguments, shared config and version control.

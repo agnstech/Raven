@@ -1,3 +1,4 @@
+import { DateField } from "./DateField";
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft, Download, Package, Pencil, Plus, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -237,7 +238,7 @@ function Valuation({
         <div className="ac-tools">
           <label>
             As of
-            <Input
+            <DateField
               type="date"
               unstyled
               required
@@ -379,7 +380,14 @@ export function InventoryPage(p: ScreenProps) {
     </button>
   );
   const editor = editing && (
-    <ItemEditor p={p} item={current?.item} close={() => setEditing(false)} />
+    <ItemEditor
+      p={p}
+      item={current?.item}
+      close={() => {
+        setEditing(false);
+        if (p.route.page === "inventory" && p.route.create) p.go({ page: "inventory" });
+      }}
+    />
   );
   if (id && !current)
     return (

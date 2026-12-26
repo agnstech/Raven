@@ -10,16 +10,24 @@ export function createDraftStore<T>() {
     event.preventDefault();
     event.returnValue = true;
   }
+  function clear() {
+    drafts.clear();
+    window.removeEventListener("beforeunload", warn);
+    window.removeEventListener("raven-clear-drafts", clear);
+  }
   return {
     get: (key: string) => drafts.get(key)?.value,
     has: (key: string) => drafts.has(key),
     set(key: string, value: T, resume?: Resume) {
-      if (!drafts.size) window.addEventListener("beforeunload", warn);
+      if (!drafts.size) {
+        window.addEventListener("beforeunload", warn);
+        window.addEventListener("raven-clear-drafts", clear);
+      }
       drafts.set(key, resume ? { value, resume } : { value });
     },
     delete(key: string) {
       drafts.delete(key);
-      if (!drafts.size) window.removeEventListener("beforeunload", warn);
+      if (!drafts.size) clear();
     },
     unfinished(companyId: string, kind: "sale" | "purchase" | "quotation") {
       return Array.from(drafts).flatMap(([key, { resume }]) => {

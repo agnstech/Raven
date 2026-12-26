@@ -204,6 +204,7 @@ export function AccessPanel({ id, connections }: { id: string; connections: bool
     };
   }, [url]);
   function close() {
+    if (pending) return;
     open(undefined);
     setKey("");
   }

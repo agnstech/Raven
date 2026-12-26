@@ -1,0 +1,438 @@
+import type { Invoice } from "./books.ts";
+import { formatPaise } from "./financialStatements.ts";
+
+export const template2B =
+  "GSTIN of supplier,Trade/Legal name,Invoice number,Invoice date,Invoice value,Taxable value,Integrated tax,Central tax,State/UT tax,Cess";
+export const maxBytes2B = 8 * 1024 * 1024;
+const gstinPattern = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+const referencePattern = /^(?=.*[a-zA-Z0-9])[a-zA-Z0-9/-]{1,16}$/;
+
+export const fields2B = {
+  date: "Invoice date",
+  total: "Invoice value",
+  taxable: "Taxable value",
+  igst: "IGST",
+  cgst: "CGST",
+  sgst: "SGST / UTGST",
+  cess: "Cess",
+};
+type Field = keyof typeof fields2B;
+export const columns2B = Object.keys(fields2B) as Field[];
+type Document = {
+  supplier: string;
+  gstin: string;
+  reference: string;
+  date: string;
+  total: bigint;
+  taxable: bigint;
+  igst: bigint;
+  cgst: bigint;
+  sgst: bigint;
+  cess: bigint | null;
+};
+export type StatementRow = Document & { line: number };
+type PurchaseRow = Document & { id: string; bill: string; unallocated: bigint; recipient: string };
+export const buckets2B = [
+  "Mismatch",
+  "Only in books",
+  "Only in 2B",
+  "Duplicate",
+  "Check bill",
+  "Matched",
+] as const;
+type Bucket = (typeof buckets2B)[number];
+type Group = { key: string; fy: string; books: PurchaseRow[]; statement: StatementRow[] };
+export type MatchGroup = Group & { status: Bucket; reason: string; differences: Field[] };
+
+// Worksheet exports may have title rows, two header levels and quoted line breaks.
+function worksheet(source: string) {
+  if (source.length > maxBytes2B || source.includes("\0"))
+    throw new Error("Use a UTF-8 CSV up to 8 MB.");
+  const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const directive = /^sep=([,;\t])\n/i.exec(text);
+  const separator = directive?.[1] ?? ",";
+  const rows: { line: number; cells: string[] }[] = [];
+  let cells: string[] = [];
+  let line = directive ? 2 : 1;
+  let start = line;
+  let value = "";
+  let quoted = false;
+  let closed = false;
+  for (let i = directive?.[0].length ?? 0; i <= text.length; i++) {
+    const c = text[i] ?? "\n";
+    if (value.length > 4096) throw new Error("Check the long field on line " + start + ".");
+    if (quoted) {
+      if (c !== '"') {
+        if (c === "\n") line++;
+        value += c;
+      } else if (text[i + 1] === '"') {
+        value += '"';
+        i++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (c === separator || c === "\n") {
+      cells.push(value.trim());
+      value = "";
+      closed = false;
+      if (cells.length > 100) throw new Error("Keep at most 100 columns.");
+      if (c === "\n") {
+        if (cells.some(Boolean)) rows.push({ line: start, cells });
+        if (rows.length > 20012) throw new Error("Use up to 20,000 invoices.");
+        cells = [];
+        start = ++line;
+      }
+    } else if (c === '"' && !value && !closed) quoted = true;
+    else if (c === '"' || (closed && c.trim()))
+      throw new Error("Check CSV quotes on line " + line + ".");
+    else value += c;
+  }
+  if (quoted) throw new Error("Close the quote starting on line " + start + ".");
+  return rows;
+}
+
+function heading(s: string) {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/(?:inr|rs)$/, "");
+}
+
+export function parse2B(source: string, recipient?: string): StatementRow[] {
+  const rows = worksheet(source);
+  const ids = ["gstinofsupplier", "suppliergstin", "gstin", "gstinuinofsupplier"];
+  const numbers = ["invoicenumber", "invoiceno", "documentnumber", "documentno"];
+  const invoiceHeaders = [...numbers, "invoicedetails", "taxablevalue", "taxableamount"];
+  const first = rows
+    .slice(0, 11)
+    .findIndex(
+      ({ cells }) =>
+        cells.some((s) => ids.includes(heading(s))) &&
+        cells.some((s) => invoiceHeaders.includes(heading(s))),
+    );
+  if (first < 0)
+    throw new Error("Cannot find GSTIN of supplier. Use the B2B worksheet or the template.");
+  const recipientLabels = ["gstinofrecipient", "recipientgstin", "gstinuinofrecipient"];
+  function checkRecipient(value: string, line: number) {
+    if (recipient === undefined) return;
+    const id = value.toUpperCase();
+    if (!gstinPattern.test(id)) throw new Error("Line " + line + " · Check the recipient GSTIN.");
+    if (!recipient)
+      throw new Error("Set the company GSTIN in Settings before loading this statement.");
+    if (id !== recipient.trim().toUpperCase())
+      throw new Error(
+        "Line " +
+          line +
+          " · Recipient GSTIN differs from this company. Check the file and company.",
+      );
+  }
+  // A worksheet may name the recipient above the supplier table or on each invoice.
+  for (const { line, cells } of rows.slice(0, first)) {
+    const parts = cells.filter(Boolean);
+    const label = parts[0]?.split(/[:：]/, 2);
+    if (label && ["gstin", ...recipientLabels].includes(heading(label[0]!)))
+      checkRecipient(label[1]?.trim() || parts[1] || "", line);
+  }
+  const headers = rows[first]!.cells.map(heading);
+  let offset = first + 1;
+  if (
+    !headers.some((h) => numbers.includes(h)) &&
+    rows[offset]?.cells.some((s) => numbers.includes(heading(s)))
+  ) {
+    rows[offset++]!.cells.forEach((s, i) => {
+      if (s.trim()) headers[i] = heading(s);
+    });
+  }
+  function column(names: string[], label?: string) {
+    const matches = headers.flatMap((h, i) => (names.includes(h) ? [i] : []));
+    if (matches.length > 1) throw new Error("Duplicate column for " + (label ?? names[0]) + ".");
+    if (!matches.length && label)
+      throw new Error("Missing column for " + label + ". Check the template.");
+    return matches[0] ?? -1;
+  }
+  const gstin = column(ids, "supplier GSTIN");
+  const recipientIndex = column(recipientLabels);
+  const supplier = column(["tradelegalname", "tradename", "suppliername", "legalname", "supplier"]);
+  const reference = column(numbers, "invoice number");
+  const date = column(["invoicedate", "documentdate"], "invoice date");
+  const total = column(
+    ["invoicevalue", "invoicetotal", "invoiceamount", "totalinvoicevalue"],
+    "invoice value",
+  );
+  const taxable = column(["taxablevalue", "taxableamount"], "taxable value");
+  const igst = column(["integratedtax", "igst", "igstamount"], "IGST");
+  const cgst = column(["centraltax", "cgst", "cgstamount"], "CGST");
+  const sgst = column(
+    ["stateuttax", "statetax", "sgst", "sgstutgst", "utgst", "sgstamount"],
+    "SGST / UTGST",
+  );
+  const cess = column(["cess", "cessamount"]);
+  const type = column(["invoicetype", "documenttype"]);
+  const reverse = column(
+    ["supplyattractreversecharge", "supplyattractsreversecharge", "reversecharge", "rcm"].flatMap(
+      (name) => [name, name + "yn", name + "yesno"],
+    ),
+  );
+  const ordinals = rows[offset]?.cells;
+  if (ordinals?.length === headers.length && ordinals.every((s, i) => s === String(i + 1)))
+    offset++;
+  if (rows.length <= offset || rows.length - offset > 20000)
+    throw new Error("Include 1 to 20,000 invoices below the headers.");
+  return rows.slice(offset).map(({ cells, line }) => {
+    function fail(message: string): never {
+      throw new Error("Line " + line + " · " + message);
+    }
+    function amount(index: number, label: string) {
+      const raw = cells[index]!.replace(/^₹\s*/, "");
+      if (
+        raw.length > 25 ||
+        !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d{1,2})?$/.test(raw)
+      )
+        fail(
+          "Check " + label + ". Use non-negative INR with up to two decimals and explicit zeros.",
+        );
+      const [whole, fraction = ""] = raw.replaceAll(",", "").split(".");
+      const paise = BigInt(whole + fraction.padEnd(2, "0"));
+      if (paise > BigInt(Number.MAX_SAFE_INTEGER)) fail(label + " is too large.");
+      return paise;
+    }
+    if (cells.length !== headers.length)
+      fail("Expected " + headers.length + " columns. Check quotes and separators.");
+    if (recipientIndex >= 0) checkRecipient(cells[recipientIndex]!, line);
+    const id = cells[gstin]!.toUpperCase();
+    const ref = cells[reference]!;
+    if (!gstinPattern.test(id)) fail("Check the supplier GSTIN format.");
+    if (!referencePattern.test(ref))
+      fail(
+        "Use 1–16 characters with at least one letter or digit. Only / and - are allowed as separators.",
+      );
+    if (type >= 0 && !/^(?:regular(?: invoice)?|r|invoice|b2b)$/i.test(cells[type]!))
+      fail("Include regular B2B invoices only.");
+    if (reverse >= 0 && !/^(?:no|n|0)$/i.test(cells[reverse]!))
+      fail("Exclude reverse-charge invoices and mark regular supplies as No.");
+    const raw = cells[date]!;
+    const parts = /^(\d{1,2})([-/])(\d{1,2})\2(\d{4})$/.exec(raw);
+    const iso = parts
+      ? parts[4] + "-" + parts[3]!.padStart(2, "0") + "-" + parts[1]!.padStart(2, "0")
+      : raw;
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(iso) ||
+      !Number.isFinite(Date.parse(iso)) ||
+      new Date(iso).toISOString().slice(0, 10) !== iso
+    )
+      fail("Use a valid invoice date in DD-MM-YYYY, DD/MM/YYYY or YYYY-MM-DD.");
+    return {
+      line,
+      gstin: id,
+      supplier: cells[supplier] ?? "",
+      reference: ref,
+      date: iso,
+      total: amount(total, "invoice value"),
+      taxable: amount(taxable, "taxable value"),
+      igst: amount(igst, "IGST"),
+      cgst: amount(cgst, "CGST"),
+      sgst: amount(sgst, "SGST / UTGST"),
+      cess: cess < 0 ? null : amount(cess, "cess"),
+    };
+  });
+}
+
+function assess(group: Group, month: string, recipient: string): MatchGroup {
+  const { books, statement } = group;
+  const result = (status: Bucket, reason: string, differences: Field[] = []): MatchGroup => ({
+    ...group,
+    status,
+    reason,
+    differences,
+  });
+  if (books.length > 1 || statement.length > 1)
+    return result(
+      "Duplicate",
+      books.length +
+        " in books · " +
+        statement.length +
+        " in 2B. Check repeated references or split rows.",
+    );
+  const book = books[0];
+  const row = statement[0];
+  if (!book)
+    return result(
+      "Only in 2B",
+      "No issued purchase with this key. Check the supplier and reference.",
+    );
+  if (!gstinPattern.test(book.gstin) || !referencePattern.test(book.reference))
+    return result("Check bill", "Check the supplier GSTIN and invoice reference before matching.");
+  if (recipient && book.recipient && book.recipient !== recipient)
+    return result("Check bill", "The recipient GSTIN saved on the bill differs from this company.");
+  if (!row)
+    return result(
+      "Only in books",
+      "Absent from this file. Check other statements and supplier details.",
+    );
+  const differences = columns2B.filter((field) =>
+    field === "cess" ? !!row.cess : book[field] !== row[field],
+  );
+  const reasons = differences.map((field) =>
+    field === "cess" ? "Cess not recorded separately" : fields2B[field],
+  );
+  if (book.unallocated) reasons.push("Unallocated book tax");
+  if (row.date.slice(0, 7) > month) reasons.push("Invoice dated after the statement month");
+  return reasons.length
+    ? result("Mismatch", reasons.join(" · "), differences)
+    : result("Matched", "Date and compared amounts agree.");
+}
+
+type Bill = Pick<
+  Invoice,
+  | "kind"
+  | "status"
+  | "date"
+  | "reference"
+  | "number"
+  | "id"
+  | "taxMode"
+  | "tax"
+  | "total"
+  | "subtotal"
+> & {
+  party: Pick<Invoice["party"], "name" | "taxId">;
+  company?: Pick<Invoice["company"], "taxId">;
+};
+
+export function match2B(
+  invoices: readonly Bill[],
+  statement: readonly StatementRow[],
+  month: string,
+  recipient = "",
+) {
+  const groups = new Map<string, Group>();
+  function groupFor(doc: Document, fallback = "") {
+    const year = Number(doc.date.slice(0, 4)) - (doc.date.slice(5, 7) < "04" ? 1 : 0);
+    const fy = year + "–" + String(year + 1).slice(-2);
+    const key =
+      gstinPattern.test(doc.gstin) && referencePattern.test(doc.reference)
+        ? [fy, doc.gstin, doc.reference.toUpperCase()].join("|")
+        : "bill|" + fallback;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, fy, books: [], statement: [] };
+      groups.set(key, group);
+    }
+    return group;
+  }
+  for (const row of statement) groupFor(row).statement.push(row);
+  for (const invoice of invoices) {
+    if (invoice.kind !== "purchase" || invoice.status !== "issued") continue;
+    const tax = BigInt(invoice.tax);
+    const cgst = invoice.taxMode === "local" ? tax / 2n : 0n;
+    const sgst = invoice.taxMode === "local" ? tax - cgst : 0n;
+    const igst = invoice.taxMode === "interstate" ? tax : 0n;
+    const book = {
+      id: invoice.id,
+      bill: invoice.number,
+      supplier: invoice.party.name,
+      recipient: invoice.company?.taxId.trim().toUpperCase() ?? "",
+      gstin: invoice.party.taxId.trim().toUpperCase(),
+      reference: invoice.reference.trim(),
+      date: invoice.date,
+      taxable: BigInt(invoice.subtotal),
+      total: BigInt(invoice.total),
+      igst,
+      cgst,
+      sgst,
+      cess: null,
+      unallocated: tax - igst - cgst - sgst,
+    };
+    groupFor(book, book.id).books.push(book);
+  }
+  // Late reporting can put older invoices in this statement. Keep all their candidates.
+  return [...groups.values()]
+    .filter((g) => g.statement.length || g.books.some((b) => b.date.slice(0, 7) === month))
+    .map((group) => assess(group, month, recipient.trim().toUpperCase()))
+    .sort((a, b) => buckets2B.indexOf(a.status) - buckets2B.indexOf(b.status));
+}
+
+export function example2B(month: string) {
+  const vendors = [
+    { name: "Demo Paper Co", taxId: "27ABCDE1234F1Z5" },
+    { name: "Example Tools", taxId: "29ABCDE5678G1Z2" },
+  ];
+  const invoices: Bill[] = ["A/01", "A/02", "B/03", "B/04", ""].map((reference, i) => ({
+    kind: "purchase",
+    status: "issued",
+    date: month + "-0" + (i + 1),
+    reference,
+    id: String(i),
+    number: "DEMO-" + (i + 1),
+    party: vendors[i < 2 ? 0 : 1]!,
+    taxMode: i < 2 ? "local" : "interstate",
+    tax: 18000,
+    subtotal: 100000,
+    total: 118000,
+  }));
+  const statement = parse2B(
+    [
+      template2B,
+      "27ABCDE1234F1Z5,Demo Paper Co,A/01," + month + "-01,1180,1000,0,90,90,0",
+      "27ABCDE1234F1Z5,Demo Paper Co,A/02," + month + "-03,1180,1000,180,0,0,0",
+      "29ABCDE5678G1Z2,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
+      "29ABCDE5678G1Z2,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
+      "29ABCDE5678G1Z2,Example Tools,B/05," + month + "-05,2360,2000,360,0,0,0",
+    ].join("\n"),
+  );
+  return match2B(invoices, statement, month);
+}
+
+function csvLine(values: (string | bigint | null)[]) {
+  return values
+    .map((value) => {
+      if (typeof value === "bigint") return formatPaise(value, "csv");
+      const raw = value ?? "";
+      const safe = /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(raw) ? "'" + raw : raw;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    })
+    .join(",");
+}
+
+export function export2B(groups: MatchGroup[], month: string, company: string) {
+  const lines = [
+    csvLine([
+      "Company",
+      "Statement month",
+      "Group",
+      "Status",
+      "Review",
+      "FY",
+      "Source",
+      "Bill / CSV line",
+      "Supplier GSTIN",
+      "Supplier",
+      "Invoice number",
+      ...columns2B.map((k) => fields2B[k]),
+      "Unallocated book tax",
+    ]),
+  ];
+  groups.forEach((group, i) => {
+    for (const doc of [...group.books, ...group.statement]) {
+      lines.push(
+        csvLine([
+          company,
+          month,
+          String(i + 1),
+          group.status,
+          group.reason,
+          group.fy,
+          "bill" in doc ? "Books" : "GSTR-2B",
+          "bill" in doc ? doc.bill : String(doc.line),
+          doc.gstin,
+          doc.supplier,
+          doc.reference,
+          ...columns2B.map((k) => doc[k]),
+          "unallocated" in doc ? doc.unallocated : null,
+        ]),
+      );
+    }
+  });
+  return "\uFEFF" + lines.join("\r\n");
+}

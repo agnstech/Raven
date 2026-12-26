@@ -1,0 +1,19 @@
+.book-pane[data-picking],
+.book-pane[data-picking] * {
+  cursor: crosshair;
+  user-select: none;
+}
+.book-pane[data-picking] svg,
+.book-pane[data-picking] svg * {
+  pointer-events: none;
+}
+.book-pane[data-picking] [data-pick-target] {
+  outline: 1px solid #a3bdfa;
+  outline-offset: -1px;
+  background-color: #8babff14;
+}
+@media (max-width: 1020px) {
+  .workspace:has(.book-pane[data-picking]) .chat-pane {
+    visibility: hidden;
+  }
+}

@@ -4,6 +4,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import type { Template } from "./books";
 import type { Provider } from "./chat";
+import { modelsForStyle, refreshProviders, useAiProviders } from "./aiPreferences";
 import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 
@@ -70,7 +71,6 @@ function Approval({
   choose,
   generating,
   setGenerating,
-  refresh,
   apply,
   back,
 }: {
@@ -80,47 +80,30 @@ function Approval({
   choose: (value: Choice) => void;
   generating: boolean;
   setGenerating: (value: boolean) => void;
-  refresh: () => void;
   apply: (style: Style) => void;
   back: () => void;
 }) {
-  const [providers, setProviders] = useState<Provider[]>();
-  const [approved, approve] = useState(false);
+  const { providers, prefs, loading, failed, warning } = useAiProviders();
+  const { available, provider, model } = modelsForStyle(providers, prefs, choice);
+  const [permission, approve] = useState<{ provider: Provider; modelId: string }>();
+  const approved =
+    !!permission &&
+    !loading &&
+    permission.provider === provider &&
+    permission.modelId === model?.id;
+  if (permission && !approved) approve(undefined);
   const [visible, setVisible] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [error, fail] = useState("");
   const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch("/api/providers", {
-      headers,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const items: Provider[] = await response.json();
-        if (!controller.signal.aborted)
-          setProviders(items.filter((item) => item.kind !== "browser"));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setProviders([]);
-          fail("Couldn’t load providers. Check the Raven server and refresh.");
-        }
-      });
-    return () => controller.abort();
-  }, []);
   useEffect(() => () => request.current?.abort(), []);
-  const available = providers?.filter((item) => item.kind !== "compatible" && item.models.length);
-  const provider = available?.find((item) => item.id === choice.provider) ?? available?.[0];
-  const model = provider?.models.find((item) => item.id === choice.model) ?? provider?.models[0];
 
   async function generate() {
     if (!provider || !model || !visible || !approved || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setGenerating(true);
-    approve(false);
+    approve(undefined);
     fail("");
     try {
       const selected = { provider: provider.id, model: model.id };
@@ -128,6 +111,7 @@ function Approval({
       const response = await fetch("/api/style", {
         method: "POST",
         headers,
+        redirect: "error",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(150000)]),
         body: JSON.stringify({
           ...selected,
@@ -176,27 +160,38 @@ function Approval({
           size="icon-xs"
           variant="ghost-muted"
           aria-label="Refresh providers"
-          disabled={generating || !providers}
-          onClick={refresh}
+          disabled={generating || loading}
+          onClick={() => {
+            fail("");
+            void refreshProviders();
+          }}
         >
           <RefreshCw />
         </Button>
       </div>
-      {!providers ? (
+      {warning && <p role="status">{warning}</p>}
+      {loading ? (
         <p role="status">Checking available models…</p>
-      ) : provider && model ? (
+      ) : failed ? (
+        <p role="alert">Couldn’t load providers. Check the Raven server and refresh.</p>
+      ) : available.length ? (
         <>
           <ControlSelect
             aria-label="Provider and account"
-            value={provider.id}
+            value={provider?.id ?? ""}
             disabled={generating}
             onChange={(e) => {
-              approve(false);
+              approve(undefined);
               fail("");
               choose({ provider: e.target.value, model: "" });
             }}
           >
-            {available?.map((item) => (
+            {!provider && (
+              <option disabled value="">
+                Choose provider
+              </option>
+            )}
+            {available.map((item) => (
               <option key={item.id} value={item.id}>
                 {accountLabel(item)}
               </option>
@@ -205,15 +200,21 @@ function Approval({
           <label>
             Model
             <ControlSelect
-              value={model.id}
-              disabled={generating}
+              value={model?.id ?? ""}
+              disabled={generating || !provider}
               onChange={(e) => {
-                approve(false);
+                if (!provider) return;
+                approve(undefined);
                 fail("");
                 choose({ provider: provider.id, model: e.target.value });
               }}
             >
-              {provider.models.map((m) => (
+              {!model && (
+                <option disabled value="">
+                  Choose model
+                </option>
+              )}
+              {provider?.models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -224,30 +225,33 @@ function Approval({
             Choose a model that accepts images. Visible text stays in the image. Raven won’t attach
             your books or invoice preview.
           </p>
-          <label className="bl-permission">
-            <input
-              type="checkbox"
-              checked={approved}
-              disabled={generating || !visible}
-              onChange={(e) => approve(e.target.checked)}
-            />
-            <span>
-              Allow Raven to send this JPEG and my answers to{" "}
-              <strong>
-                {accountLabel(provider)} · {model.name}
-              </strong>{" "}
-              once.
-            </span>
-          </label>
+          {provider && model && (
+            <label className="bl-permission">
+              <input
+                type="checkbox"
+                checked={approved}
+                disabled={generating || !visible}
+                onChange={(e) =>
+                  approve(e.target.checked ? { provider, modelId: model.id } : undefined)
+                }
+              />
+              <span>
+                Allow Raven to send this JPEG and my answers to{" "}
+                <strong>
+                  {accountLabel(provider)} · {model.name}
+                </strong>{" "}
+                once.
+              </span>
+            </label>
+          )}
         </>
       ) : (
         <div className="grid gap-2">
-          <strong>No models available</strong>
-          {providers.map((p) => (
-            <p className="bl-hint" key={p.id}>
-              {p.name} · {p.setup}
-            </p>
-          ))}
+          <strong>No image providers available</strong>
+          <p className="bl-hint">
+            In Settings → AI providers, enable Codex, Claude or Ollama and choose a profile with an
+            image-capable model. Then refresh here.
+          </p>
         </div>
       )}
       {error && (
@@ -301,7 +305,6 @@ export function InvoiceStyleGuide({
   const [preparing, setPreparing] = useState(false);
   const [error, fail] = useState("");
   const [choice, choose] = useState<Choice>({ provider: "", model: "" });
-  const [revision, refresh] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   const preferences = [
     feel.trim() && "Look and feel — " + feel.trim(),
@@ -409,8 +412,6 @@ export function InvoiceStyleGuide({
       )}
       {step === "review" && image && (
         <Approval
-          key={revision}
-          refresh={() => refresh(revision + 1)}
           {...{ image, preferences, choice, choose, generating, setGenerating }}
           back={() => move("brief")}
           apply={(style) => {

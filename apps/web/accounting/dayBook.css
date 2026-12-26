@@ -1,0 +1,99 @@
+.ac.day-book {
+  gap: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.day-book .ac-search {
+  flex: 1 1 215px;
+}
+.day-book .control-select {
+  width: 140px;
+}
+.day-panel {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #171719;
+  font-size: 13px;
+  overflow: hidden;
+}
+.day-panel.overflow-x-auto {
+  overflow-x: auto;
+}
+.day-table {
+  width: 100%;
+  text-align: right;
+  white-space: nowrap;
+}
+.day-table :is(td, th) {
+  padding: 9px 14px;
+}
+.day-table :is(td, th):first-child {
+  text-align: left;
+}
+.day-table th,
+.day-head {
+  color: var(--dim);
+  background: #131314;
+  font-size: 12px;
+  font-weight: 520;
+}
+.day-table td,
+.day-entry {
+  border-top: 1px solid var(--line);
+}
+.day-register {
+  min-width: 715px;
+}
+.day-columns {
+  display: grid;
+  grid-template-columns: 15px 91px 84px minmax(125px, 1fr) repeat(3, minmax(100px, 15%));
+  gap: 10px;
+  padding: 9px 14px;
+  align-items: center;
+  line-height: 1.55;
+}
+.day-columns > :nth-last-child(-n + 3) {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.day-entry > summary {
+  list-style: none;
+}
+.day-entry > summary::-webkit-details-marker {
+  display: none;
+}
+.day-entry > summary:hover,
+.day-entry[open] > summary {
+  background: #202023;
+}
+.day-entry[open] > summary > svg {
+  transform: rotate(90deg);
+  color: var(--violet);
+}
+.day-entry > summary:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: -2px;
+}
+.day-detail {
+  background: #141416;
+  border-left: 2px solid var(--violet);
+  padding: 12px 16px 10px 36px;
+}
+.day-detail .day-table :is(th, td) {
+  padding: 6px 0;
+}
+.day-detail .day-table tfoot {
+  font-weight: 600;
+}
+@container (max-width: 850px) {
+  .day-columns {
+    grid-template-columns: 15px 85px 76px minmax(120px, 1fr) repeat(3, 15%);
+    padding-inline: 10px;
+    gap: 7px;
+  }
+  .day-table :is(td, th) {
+    padding-inline: 10px;
+  }
+  .day-book .ac-tabs button {
+    padding-inline: 9px;
+  }
+}

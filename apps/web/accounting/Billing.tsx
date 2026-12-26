@@ -1,4 +1,6 @@
-﻿import { BrandingFields, Logo, PaymentBlock } from "./Branding.tsx";
+import { useLineEntry } from "./useLineEntry";
+import { DateField } from "./DateField";
+import { BrandingFields, Logo, PaymentBlock } from "./Branding.tsx";
 import { useState, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Printer, Trash2, Pencil, ArrowRight, LockKeyhole } from "lucide-react";
@@ -331,6 +333,12 @@ function calculate(items: Item[]) {
     return null;
   }
 }
+function linkedOrder(books: ScreenProps["books"], d?: Invoice) {
+  return d?.purchaseOrderId
+    ? books.orders.find((order) => order.id === d.purchaseOrderId)
+    : undefined;
+}
+
 function Compose({
   p,
   r,
@@ -347,6 +355,8 @@ function Compose({
     role = sale ? "customer" : "supplier",
     noun = sale ? "invoice" : "purchase bill";
   const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
+  const source = quote ?? linkedOrder(books, d);
+  const partyLocked = !!(d?.quotationId || d?.purchaseOrderId);
   const editor = useEditor(cacheKey, {
     taxMode: d?.taxMode ?? "local",
     placeOfSupply: d?.placeOfSupply ?? "",
@@ -359,6 +369,9 @@ function Compose({
     items: d?.items.map(line) ?? [line(r.suggestion?.item)],
   });
   const f = editor.value;
+  const entry = useLineEntry(f.items.length, () =>
+    update({ items: [...f.items, line(undefined, Number(f.items.at(-1)?.key ?? 0) + 1)] }),
+  );
   function update(patch: Partial<typeof f>) {
     const next = { ...f, ...patch };
     editor.change(next, {
@@ -401,6 +414,7 @@ function Compose({
     amount = calculate(input.items);
   const changes = review && amount ? stockQuantities(input.items) : undefined;
   function validate(issue: boolean) {
+    if (!party && partyLocked) return "Check the linked contact’s " + role + " role in Contacts.";
     if (!party) return "Select a " + role + " or add a contact.";
     if (!f.date || !f.dueDate || f.dueDate < f.date)
       return "Enter both dates. The due date must be on or after the document date.";
@@ -520,16 +534,18 @@ function Compose({
               treatment before issuing.
             </div>
           )}
-          {quote && (
+          {source && (
             <div className="bl-notice">
               <LockKeyhole size={16} />
               <div>
-                From {quote.number} ·{" "}
-                {quote.paymentDays === undefined
-                  ? "Check the due date against the agreed terms."
-                  : "Payment period of " + quote.paymentDays + " days from invoice."}
-                {quote.terms && (
-                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{quote.terms}</p>
+                From {quote ? quote.number : "purchase order " + source.number} ·{" "}
+                {!quote
+                  ? "Check the supplier bill number and due date."
+                  : quote.paymentDays === undefined
+                    ? "Check the due date against the agreed terms."
+                    : "Payment period of " + quote.paymentDays + " days from invoice."}
+                {source.terms && (
+                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{source.terms}</p>
                 )}
               </div>
             </div>
@@ -538,7 +554,7 @@ function Compose({
             <div>
               <div className="bl-row">
                 <label htmlFor="bl-party">{sale ? "Customer" : "Supplier"}</label>
-                {!quote && (
+                {!partyLocked && (
                   <button
                     className="bl-link"
                     onClick={() => p.editParty(undefined, (x) => update({ partyId: x.id }), role)}
@@ -550,13 +566,18 @@ function Compose({
               </div>
               <ControlSelect
                 id="bl-party"
-                disabled={!!quote || busy}
+                disabled={partyLocked || busy}
                 value={f.partyId}
                 onChange={(e) => update({ partyId: e.target.value })}
               >
                 <option value="">
                   {parties.length ? "Select a " + role : "No " + role + "s yet"}
                 </option>
+                {partyLocked && d && !party && (
+                  <option value={d.partyId} disabled>
+                    {d.party.name}
+                  </option>
+                )}
                 {parties.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name}
@@ -575,7 +596,8 @@ function Compose({
             </label>
             <label>
               {sale ? "Invoice" : "Bill"} date
-              <Input
+              <DateField
+                required
                 type="date"
                 value={f.date}
                 onChange={(e) =>
@@ -592,7 +614,8 @@ function Compose({
             </label>
             <label>
               Due date
-              <Input
+              <DateField
+                required
                 type="date"
                 readOnly={quote?.paymentDays !== undefined}
                 min={f.date}
@@ -624,17 +647,31 @@ function Compose({
                 onChange={(e) => update({ placeOfSupply: e.target.value })}
               />
             </label>
-            <label>
-              Ship to
-              <Input
+            <div>
+              <div className="bl-row">
+                <label htmlFor="bl-ship-to">Ship to</label>
+                {sale && party?.address.trim() && party.address !== f.shipTo && (
+                  <button
+                    type="button"
+                    className="bl-link"
+                    onClick={() => update({ shipTo: party.address })}
+                  >
+                    Use contact address
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="bl-ship-to"
+                dir="auto"
+                rows={2}
                 maxLength={2000}
                 value={f.shipTo}
                 placeholder="Optional delivery address"
                 onChange={(e) => update({ shipTo: e.target.value })}
               />
-            </label>
+            </div>
           </div>
-          <div className="bl-section">
+          <div {...entry.container} className="bl-section">
             <h2>Line items</h2>
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
@@ -684,6 +721,7 @@ function Compose({
                                   : undefined
                           }
                           aria-label={"Line " + (i + 1) + " " + key}
+                          data-line-description={key === "description" || undefined}
                           readOnly={key === "unit" && !!row.itemId}
                           disabled={key === "tax" && f.taxMode === "none"}
                           inputMode={
@@ -722,17 +760,8 @@ function Compose({
                 </div>
               );
             })}
-            <Button
-              variant="outline"
-              disabled={f.items.length >= 500}
-              onClick={() =>
-                update({
-                  items: [...f.items, line(undefined, Number(f.items.at(-1)?.key ?? 0) + 1)],
-                })
-              }
-            >
-              <Plus />
-              Add line
+            <Button variant="outline" {...entry.button}>
+              <Plus /> Add line <kbd className="text-xs text-muted-foreground">Ctrl Enter</kbd>
             </Button>
           </div>
           <div className="bl-bottom">
@@ -768,6 +797,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     open = d.status === "issued",
     balance = d.total - d.paid - (d.credited ?? 0);
   const returns = books.notes.filter((n) => n.invoiceId === d.id);
+  const order = linkedOrder(books, d);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
   const quantities = stockQuantities(d.items);
   const linked = (books.stockItems ?? []).filter((item) => quantities.has(item.id));
@@ -890,6 +920,14 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
               onClick={() => go({ page: "quotations", id: d.quotationId! })}
             >
               View quotation {books.quotations.find((q) => q.id === d.quotationId)?.number}
+            </button>
+          )}
+          {order && (
+            <button
+              className="bl-box text-left hover:underline"
+              onClick={() => go({ page: "orders", id: order.id })}
+            >
+              View purchase order {order.number}
             </button>
           )}
           {(returns.length > 0 || (open && balance > 0)) && (

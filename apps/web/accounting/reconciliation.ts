@@ -1,4 +1,4 @@
-import type { Books, Posting } from "./books.ts";
+import type { Books, Payment, Posting } from "./books.ts";
 
 export interface StatementRow {
   date: string;
@@ -8,6 +8,7 @@ export interface StatementRow {
 }
 export interface BankMatch extends StatementRow {
   postingId: string;
+  postingIds?: string[]; // Entire batch, including the first line identified by postingId.
 }
 export interface Reconciliation extends BankMatch {
   id: string;
@@ -161,14 +162,112 @@ export function parseStatement(text: string): StatementRow[] {
   });
 }
 
+export interface BankEntry extends Posting {
+  allocations?: Posting[];
+}
+
+export function matchTarget(entry: BankEntry) {
+  return entry.allocations
+    ? { postingId: entry.id, postingIds: entry.allocations.map((line) => line.id) }
+    : { postingId: entry.id };
+}
+
+export function matchedPostingIds(matches: Reconciliation[]) {
+  return new Set(matches.flatMap((match) => match.postingIds ?? [match.postingId]));
+}
+
+interface BankBatch {
+  payments: Map<string, Payment>;
+  lines: Posting[];
+}
+
+function combineBatch({ payments, lines }: BankBatch): BankEntry | undefined {
+  const first = lines[0]!;
+  const incoming = first.debit > 0;
+  const invoices = new Set<string>();
+  if (payments.size !== lines.length) return;
+  let total = 0;
+  for (const line of lines) {
+    const payment = payments.get(line.groupId);
+    if (
+      !payment ||
+      payment.method !== "bank" ||
+      payment.date !== first.date ||
+      line.date !== first.date ||
+      payment.partyId !== first.partyId ||
+      line.partyId !== first.partyId ||
+      payment.invoiceId !== line.invoiceId ||
+      invoices.has(line.invoiceId) ||
+      !Number.isSafeInteger(payment.amount) ||
+      payment.amount <= 0 ||
+      line.debit !== (incoming ? payment.amount : 0) ||
+      line.credit !== (incoming ? 0 : payment.amount)
+    )
+      return;
+    invoices.add(line.invoiceId);
+    total += payment.amount;
+  }
+  if (!Number.isSafeInteger(total)) return;
+  if (lines.length === 1) return first;
+  return {
+    ...first,
+    memo:
+      (incoming ? "Receipt" : "Payment") +
+      " · " +
+      lines.length +
+      (incoming ? " invoices" : " bills"),
+    debit: incoming ? total : 0,
+    credit: incoming ? 0 : total,
+    allocations: lines,
+  };
+}
+
+type BankSource = Pick<Books, "postings"> & Partial<Pick<Books, "payments">>;
+
+export function bankEntries(books: BankSource) {
+  const batches = new Map<string, BankBatch>();
+  const byPayment = new Map<string, BankBatch>();
+  // Corrections offset a mistake in the books, without moving money. Only
+  // suppress linked pairs. Older offsets cannot be identified from amount/date.
+  const bank = books.postings.filter((line) => line.account === "Bank");
+  const corrected = new Set<string>();
+  for (const line of bank) {
+    if (line.reversesPaymentId) corrected.add(line.reversesPaymentId);
+  }
+  for (const payment of books.payments ?? []) {
+    if (!payment.batchId || corrected.has(payment.id)) continue;
+    const batch = batches.get(payment.batchId) ?? {
+      payments: new Map<string, Payment>(),
+      lines: [],
+    };
+    batch.payments.set(payment.id, payment);
+    batches.set(payment.batchId, batch);
+    byPayment.set(payment.id, batch);
+  }
+  for (const line of bank) byPayment.get(line.groupId)?.lines.push(line);
+
+  const entries = new Map<string, BankEntry>();
+  for (const line of bank) {
+    if (line.reversesPaymentId || corrected.has(line.groupId)) continue;
+    const batch = byPayment.get(line.groupId);
+    if (batch && line !== batch.lines[0]) continue;
+    const entry = batch ? combineBatch(batch) : line;
+    if (entry) entries.set(entry.id, entry);
+  }
+  return entries;
+}
+
 export function reviewStatement(
-  books: Pick<Books, "postings" | "reconciliations">,
+  books: BankSource & Pick<Books, "reconciliations">,
   rows: StatementRow[],
 ) {
   const saved = new Map(books.reconciliations.map((r) => [statementKey(r), r]));
-  const used = new Set(books.reconciliations.map((r) => r.postingId));
-  const open = books.postings.filter((p) => p.account === "Bank" && !used.has(p.id));
-  const groups = new Map<string, Posting[]>();
+  const used = matchedPostingIds(books.reconciliations);
+  const byId = bankEntries(books);
+  const open = Array.from(byId.values()).filter(
+    (entry) => !used.has(entry.id) && !entry.allocations?.some((line) => used.has(line.id)),
+  );
+  const groups = new Map<string, BankEntry[]>();
   const counts = new Map<string, number>();
   for (const p of open) {
     const key = p.date + "/" + (p.debit - p.credit);
@@ -183,6 +282,7 @@ export function reviewStatement(
     return { row, match, key };
   });
   return {
+    byId,
     open,
     preview: preview.map(({ row, match, key }) => {
       const candidates = match ? [] : (groups.get(key) ?? []);

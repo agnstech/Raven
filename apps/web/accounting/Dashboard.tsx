@@ -148,7 +148,7 @@ function GettingStarted({ books, go, editParty }: ScreenProps) {
       detail: books.company.name,
       done: true,
       icon: Check,
-      open: () => go({ page: "settings" }),
+      open: () => go({ page: "settings", section: "company" }),
     },
     {
       label: count ? `${count} contact${count === 1 ? "" : "s"} added` : "Add a contact",

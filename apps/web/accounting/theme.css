@@ -101,3 +101,50 @@
     }
   }
 }
+
+/* Keep the surface flat on pointer focus. A keyboard cursor gets a separate indicator. */
+html [data-slot="input-control"]:has(:focus-visible) {
+  box-shadow: none;
+}
+html:not([data-keyboard])
+  [data-slot="input-control"]:has(:focus-visible):not(:has([aria-invalid="true"])) {
+  border-color: var(--color-input);
+}
+html:not([data-keyboard])
+  :is(
+    :is(input, textarea, [contenteditable]):focus,
+    .aa-composer:focus-within,
+    .ac-search:focus-within,
+    .rc-input:focus-within,
+    .year:focus-within,
+    .bl-upload:focus-within
+  ) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+html[data-keyboard]
+  :is(button, a, summary, [tabindex], input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 1px solid #babac1;
+  outline-offset: 2px;
+}
+/* Keep keyboard focus visible without drawing a box around the text. */
+html[data-keyboard]
+  :is(input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable]):focus-visible,
+html[data-keyboard]
+  :is([data-slot="input-control"]:not(.ac-search *), .rs-search, .ac-search, .rc-input):has(
+    :is(input, textarea):focus-visible
+  ),
+html[data-keyboard] .aa-composer:has(> textarea:focus-visible) {
+  outline: none;
+  box-shadow: none;
+  background-image: linear-gradient(#babac1, #babac1);
+  background-position: center bottom;
+  background-size: calc(100% - 16px) 2px;
+  background-repeat: no-repeat;
+}
+html[data-keyboard]
+  :is([data-slot="input-control"], .rs-search, .ac-search, .rc-input)
+  :is(input, textarea):focus-visible,
+html[data-keyboard] .aa-composer > textarea:focus-visible {
+  background-image: none;
+}

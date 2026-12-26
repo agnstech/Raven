@@ -7,34 +7,38 @@ import type { Ledger } from "./ledger.ts";
 function validate(file: string) {
   const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
   try {
-    db.exec("PRAGMA trusted_schema=OFF");
-    const tables = db
-      .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
-      .all();
-    if (
-      tables.map((row) => row.name).join() !== "audit,companies,entries" ||
-      db.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view')").get() ||
-      db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
-      db.prepare("PRAGMA foreign_key_check").get()
-    )
-      throw new Error("Invalid Raven backup or damaged database");
-    db.prepare(
-      "SELECT request,digest,company,revision,action,target,created FROM audit LIMIT 0",
-    ).get();
-    if (
-      db
-        .prepare(
-          "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','notes')",
-        )
-        .get() ||
-      db
-        .prepare("SELECT id,revision,sales,purchases FROM companies WHERE NOT json_valid(profile)")
-        .get()
-    )
-      throw new Error("Invalid Raven records");
+    validateSnapshot(db);
   } finally {
     db.close();
   }
+}
+
+export function validateSnapshot(db: NodeSqlite.DatabaseSync) {
+  db.exec("PRAGMA trusted_schema=OFF");
+  const tables = db
+    .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+    .all();
+  if (
+    tables.map((row) => row.name).join() !== "audit,companies,entries" ||
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view')").get() ||
+    db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
+    db.prepare("PRAGMA foreign_key_check").get()
+  )
+    throw new Error("Invalid Raven backup or damaged database");
+  db.prepare(
+    "SELECT request,digest,company,revision,action,target,created FROM audit LIMIT 0",
+  ).get();
+  if (
+    db
+      .prepare(
+        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes')",
+      )
+      .get() ||
+    db
+      .prepare("SELECT id,revision,sales,purchases FROM companies WHERE NOT json_valid(profile)")
+      .get()
+  )
+    throw new Error("Invalid Raven records");
 }
 
 // Publish only a complete, checked file. A hard link fails if the destination exists.
@@ -69,7 +73,12 @@ export async function backupBeforeUpgrade(directory: string) {
   const reader = new NodeSqlite.DatabaseSync(path, { readOnly: true });
   try {
     const columns = reader.prepare("SELECT name FROM pragma_table_info('companies')").all();
-    if (!columns.length || columns.some((column) => column.name === "quotes")) return;
+    if (!columns.length) return;
+    if (
+      columns.some((column) => column.name === "quotes") &&
+      reader.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='order_bill'").get()
+    )
+      return;
     if (!reader.prepare("SELECT 1 FROM companies LIMIT 1").get()) return;
     const folder = NodePath.join(directory, "backups");
     NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -87,25 +96,48 @@ export function dailyBackups(directory: string, ledger: Ledger) {
     readOnly: true,
   });
   const hasData = reader.prepare("SELECT 1 FROM companies LIMIT 1");
-  let completed = "";
+  let verified: { name: string; modified: number; bytes: number } | undefined;
+  let failed = false;
+  let unreadable: string | undefined;
   let pending: Promise<void> | undefined;
-  async function check(now: Date) {
+  async function check(now: Date, recheck: boolean) {
     const day = [
       now.getFullYear(),
       String(now.getMonth() + 1).padStart(2, "0"),
       String(now.getDate()).padStart(2, "0"),
     ].join("-");
-    if (day === completed || !hasData.get()) return;
+    if (!hasData.get()) return;
+    unreadable = undefined;
     NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const name = "books-" + day + ".sqlite";
     const path = NodePath.join(folder, name);
-    if (NodeFS.existsSync(path)) validate(path);
-    else await snapshot(folder, name, (file) => ledger.backup(file));
-    completed = day;
+    if (NodeFS.existsSync(path)) {
+      const file = NodeFS.lstatSync(path);
+      if (
+        !recheck &&
+        !failed &&
+        file.isFile() &&
+        verified?.name === name &&
+        verified.modified === file.mtimeMs &&
+        verified.bytes === file.size
+      )
+        return;
+      unreadable = name;
+      if (!file.isFile()) throw new Error("Unexpected daily backup file type");
+      validate(path);
+      unreadable = undefined;
+    } else await snapshot(folder, name, (file) => ledger.backup(file));
+    const file = NodeFS.statSync(path);
+    verified = { name, modified: file.mtimeMs, bytes: file.size };
+    failed = false;
   }
-  function run(now = new Date()) {
-    return (pending ??= check(now)
-      .catch((error) => console.error("Raven daily backup failed", folder, error))
+  function run(now = new Date(), recheck = false) {
+    return (pending ??= check(now, recheck)
+      .catch((error) => {
+        failed = true;
+        verified = undefined;
+        console.error("Raven daily backup failed", folder, error);
+      })
       .finally(() => {
         pending = undefined;
       }));
@@ -114,6 +146,7 @@ export function dailyBackups(directory: string, ledger: Ledger) {
   timer.unref();
   return {
     run,
+    status: () => ({ failed, verified, unreadable }),
     async stop() {
       clearInterval(timer);
       await pending;

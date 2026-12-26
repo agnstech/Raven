@@ -4,13 +4,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
-import {
-  instruction,
-  draftInstruction,
-  type Provider,
-  type Model,
-  type ChatRequest,
-} from "../chat.ts";
+import { draftInstruction, type Provider, type Model, type ChatRequest } from "../chat.ts";
+import { ravenInstruction } from "../ravenGuide.ts";
 import { Problem } from "./ledger.ts";
 import { styleAnswer, styleInstruction, styleRequest, type StyleImage } from "./style.ts";
 
@@ -439,7 +434,7 @@ export function providerService(discoverAll = catalog, run = generate) {
       {
         model: request.model,
         effort: request.effort,
-        system: request.draft ? draftInstruction : instruction,
+        system: request.draft ? draftInstruction : ravenInstruction,
         prompt: request.prompt,
       },
       cancel,

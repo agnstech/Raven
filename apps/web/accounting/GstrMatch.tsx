@@ -1,0 +1,630 @@
+import { DateField } from "./DateField";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Download, Eye, FileSpreadsheet, Search, Upload } from "lucide-react";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Modal } from "./Common";
+import { createDraftStore } from "./draftStore";
+import { displayDate, today, totals, type Invoice, type ScreenProps } from "./books.ts";
+import { formatPaise } from "./financialStatements.ts";
+import {
+  buckets2B,
+  columns2B,
+  example2B,
+  export2B,
+  fields2B,
+  match2B,
+  maxBytes2B,
+  parse2B,
+  template2B,
+  type MatchGroup,
+  type StatementRow,
+} from "./gstrMatch.ts";
+import "./accounts.css";
+import "./gstrMatch.css";
+
+type Statement = {
+  version: number;
+  name: string;
+  rows: StatementRow[];
+  month: string;
+  recipient: string;
+};
+type Source = Statement | "demo";
+const reviews = createDraftStore<{ statement: Statement; filter: string; query: string }>();
+type ReviewData = { invoices: Invoice[] | undefined };
+
+function download(name: string, content: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+  link.download = name + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+function Guide() {
+  return (
+    <section className="gm-guide">
+      <div className="ac-row">
+        <h2>Prepare the B2B worksheet</h2>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => download("gstr-2b-template", "\uFEFF" + template2B + "\r\n")}
+        >
+          <Download /> CSV template
+        </Button>
+      </div>
+      <ol>
+        <li>
+          Download GSTR-2B details in Excel from the GST Portal. Check the recipient GSTIN and
+          select the statement month above before choosing a file.
+        </li>
+        <li>
+          Keep regular B2B invoices only, one row per invoice. Remove totals, amendments, notes,
+          imports and reverse-charge supplies. Preserve invoice numbers as text.
+        </li>
+        <li>
+          Save that sheet as UTF-8 CSV with comma separators. Use DD-MM-YYYY or YYYY-MM-DD dates and
+          rupees with up to two decimals. Enter 0 for nil tax.
+        </li>
+      </ol>
+      <code>{template2B}</code>
+      <p>
+        Supplier name and cess columns are optional. Raven has no separate cess field. Any non-zero
+        cess needs review.
+      </p>
+    </section>
+  );
+}
+
+function BillPreview({ bill, close }: { bill: Invoice; close: () => void }) {
+  return (
+    <Modal wide title={"Purchase bill " + bill.number} close={close}>
+      <div className="gm-preview">
+        <div>
+          <strong>
+            <bdi>{bill.party.name}</bdi>
+          </strong>
+          <p>
+            <bdi>{bill.party.taxId || "Missing GSTIN"}</bdi> · {displayDate(bill.date)}
+          </p>
+          <p>
+            Supplier invoice · <bdi>{bill.reference || "No reference"}</bdi>
+          </p>
+        </div>
+        <div className="gm-scroll" role="region" aria-label="Purchase bill items" tabIndex={0}>
+          <table aria-label="Line items">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Rate</th>
+                <th>GST</th>
+                <th>Line total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bill.items.map((item, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- Issued lines have a fixed order and may repeat.
+                <tr key={index}>
+                  <td>
+                    <bdi>{item.description}</bdi>
+                    {item.hsn && <small>HSN / SAC {item.hsn}</small>}
+                  </td>
+                  <td>
+                    {item.quantity} {item.unit}
+                  </td>
+                  <td>{formatPaise(item.rate)}</td>
+                  <td>{item.taxBps / 100}%</td>
+                  <td>{formatPaise(totals([item]).total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <dl>
+          <dt>Taxable value</dt>
+          <dd>{formatPaise(bill.subtotal)}</dd>
+          <dt>GST</dt>
+          <dd>{formatPaise(bill.tax)}</dd>
+          <dt>Bill total</dt>
+          <dd>{formatPaise(bill.total)}</dd>
+        </dl>
+        <div className="ac-row">
+          <small>Read-only preview</small>
+          <Button variant="outline" onClick={close}>
+            Back to review
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Comparison({ group, invoices }: ReviewData & { group: MatchGroup }) {
+  const [limit, setLimit] = useState(50);
+  const [billId, setBillId] = useState<string>();
+  const bill = billId && invoices?.find((invoice) => invoice.id === billId);
+  const docs = [...group.books, ...group.statement];
+  const book = group.books[0];
+  const row = group.statement[0];
+  return (
+    <div className="gm-detail">
+      <div className="ac-row">
+        <strong>{group.reason}</strong>
+        <small>
+          FY {group.fy} · {group.books.length} in books · {group.statement.length} in 2B
+        </small>
+      </div>
+      <div className="gm-scroll" role="region" aria-label="Invoice comparison" tabIndex={0}>
+        <table aria-label="Invoice comparison in rupees">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Supplier invoice</th>
+              {columns2B.map((field) => (
+                <th key={field}>{fields2B[field]}</th>
+              ))}
+              <th>Unallocated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {docs.slice(0, limit).map((doc) => (
+              <tr key={"bill" in doc ? doc.id : "line-" + doc.line}>
+                <td>
+                  {"bill" in doc ? (
+                    invoices ? (
+                      <button
+                        className="ac-link"
+                        aria-haspopup="dialog"
+                        onClick={() => setBillId(doc.id)}
+                      >
+                        Open <bdi>{doc.bill}</bdi>
+                        <Eye size={14} />
+                      </button>
+                    ) : (
+                      <bdi>{doc.bill}</bdi>
+                    )
+                  ) : (
+                    "2B · Line " + doc.line
+                  )}
+                </td>
+                <td>
+                  <bdi>{doc.reference || "No reference"}</bdi>
+                  <small>
+                    <bdi>{doc.supplier || doc.gstin}</bdi>
+                  </small>
+                </td>
+                {columns2B.map((field) => {
+                  const value = doc[field];
+                  return (
+                    <td
+                      key={field}
+                      className={group.differences.includes(field) ? "gm-diff" : undefined}
+                    >
+                      {value === null
+                        ? "—"
+                        : typeof value === "string"
+                          ? displayDate(value)
+                          : formatPaise(value)}
+                    </td>
+                  );
+                })}
+                <td>{"unallocated" in doc ? formatPaise(doc.unallocated) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+          {group.status === "Mismatch" && book && row && (
+            <tfoot>
+              <tr>
+                <th colSpan={2}>Books less 2B</th>
+                {columns2B.map((field) => {
+                  const left = book[field];
+                  const right = row[field];
+                  return (
+                    <td key={field}>
+                      {typeof left === "bigint" && typeof right === "bigint"
+                        ? formatPaise(left - right)
+                        : "—"}
+                    </td>
+                  );
+                })}
+                <td>—</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {limit < docs.length && (
+        <Button size="sm" variant="outline" onClick={() => setLimit(limit + 50)}>
+          Show more documents
+        </Button>
+      )}
+      {bill && <BillPreview bill={bill} close={() => setBillId(undefined)} />}
+    </div>
+  );
+}
+
+function Result({ group, invoices, month }: ReviewData & { group: MatchGroup; month: string }) {
+  const [open, setOpen] = useState(false);
+  const doc = group.books[0] ?? group.statement[0]!;
+  const outside = !doc.date.startsWith(month);
+  return (
+    <div className="gm-result">
+      <button className="gm-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>
+          <bdi>{doc.reference || "No reference"}</bdi>
+          <small>
+            {displayDate(doc.date)}
+            {outside && " · Other month"}
+          </small>
+        </span>
+        <span>
+          <bdi>{doc.supplier || group.statement[0]?.supplier || "Supplier"}</bdi>
+          <small>
+            <bdi>{doc.gstin || "Missing GSTIN"}</bdi>
+          </small>
+        </span>
+        {[
+          { label: "Books", side: group.books },
+          { label: "2B", side: group.statement },
+        ].map(({ label, side }) => (
+          <span className="gm-value" key={label}>
+            <small>{label}</small>
+            {side.length > 1
+              ? side.length + " records"
+              : side[0]
+                ? formatPaise(side[0].total)
+                : "—"}
+          </span>
+        ))}
+        <span className="gm-status" data-status={group.status}>
+          {group.status}
+        </span>
+        <ChevronRight size={15} />
+      </button>
+      {open && <Comparison group={group} invoices={invoices} />}
+    </div>
+  );
+}
+
+function Review({
+  groups,
+  month,
+  company,
+  invoices,
+  companyId,
+  source,
+}: ReviewData & {
+  groups: MatchGroup[];
+  month: string;
+  company: string;
+  companyId: string;
+  source: Source;
+}) {
+  const saved = reviews.get(companyId);
+  const previous = saved?.statement === source ? saved : undefined;
+  const [filter, setFilter] = useState(previous?.filter ?? "All");
+  const [query, setQuery] = useState(previous?.query ?? "");
+  useEffect(() => {
+    if (source !== "demo") reviews.set(companyId, { statement: source, filter, query });
+  }, [companyId, source, filter, query]);
+  const [limit, setLimit] = useState(50);
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>([["All", groups.length]]);
+    for (const group of groups) totals.set(group.status, (totals.get(group.status) ?? 0) + 1);
+    return totals;
+  }, [groups]);
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return groups.filter(
+      (group) =>
+        (filter === "All" || group.status === filter) &&
+        (!term ||
+          [...group.books, ...group.statement].some((row) =>
+            [row.supplier, row.gstin, row.reference, "bill" in row ? row.bill : ""].some((s) =>
+              s.toLowerCase().includes(term),
+            ),
+          )),
+    );
+  }, [groups, filter, query]);
+  return (
+    <>
+      <div className="gm-buckets" role="group" aria-label="Filter by review status">
+        {["All", ...buckets2B].map((label) => (
+          <button
+            key={label}
+            aria-pressed={filter === label}
+            onClick={() => {
+              setFilter(label);
+              setLimit(50);
+            }}
+          >
+            {label}
+            <strong>{counts.get(label) ?? 0}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="ac-row">
+        <h2 aria-live="polite">
+          Invoice groups{" "}
+          <small>
+            · {visible.length} of {groups.length}
+          </small>
+        </h2>
+        <div className="ac-tools">
+          <label className="ac-search">
+            <Search size={15} />
+            <Input
+              unstyled
+              type="search"
+              aria-label="Search invoices"
+              placeholder="Supplier, GSTIN or number"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setLimit(50);
+              }}
+            />
+          </label>
+          <Button
+            variant="outline"
+            disabled={!visible.length}
+            onClick={() =>
+              download(
+                (invoices ? "" : "demo-") + "gstr-2b-review-" + month,
+                export2B(visible, month, company),
+              )
+            }
+          >
+            <Download /> Export filtered CSV
+          </Button>
+        </div>
+      </div>
+      {visible.length ? (
+        <div className="gm-register">
+          <div className="gm-row gm-head" aria-hidden="true">
+            <span>Invoice / Date</span>
+            <span>Supplier / GSTIN</span>
+            <span>Books total</span>
+            <span>2B total</span>
+            <span>Result</span>
+          </div>
+          {visible.slice(0, limit).map((group) => (
+            <Result key={group.key} group={group} invoices={invoices} month={month} />
+          ))}
+          {visible.length > limit && (
+            <div className="gm-more">
+              <Button variant="outline" size="sm" onClick={() => setLimit(limit + 50)}>
+                Show more · {visible.length - limit} remaining
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="ac-empty">
+          <h2>No groups match these filters</h2>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setQuery("");
+              setFilter("All");
+            }}
+          >
+            Clear filters
+          </Button>
+        </div>
+      )}
+      <small>
+        Expand a group to compare dates and amounts. Counts cover all groups. CSV includes every
+        filtered group with one row per source document.
+      </small>
+    </>
+  );
+}
+
+function Workspace({ books }: ScreenProps) {
+  const { id, taxId } = books.company;
+  const [source, setSource] = useState<Source | undefined>(() => reviews.get(id)?.statement);
+  const [month, setMonth] = useState(() =>
+    source && source !== "demo" ? source.month : today().slice(0, 7),
+  );
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const demo = source === "demo";
+  const changedRecipient = source && !demo && source.recipient !== taxId;
+  const company = demo ? "Demo Trading Co · Synthetic" : books.company.name;
+  const validMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month);
+  const groups = useMemo(
+    () =>
+      source === "demo"
+        ? example2B(month)
+        : source && !changedRecipient
+          ? match2B(books.invoices, source.rows, month, taxId)
+          : [],
+    [source, books.invoices, month, changedRecipient, taxId],
+  );
+  const billCount = useMemo(
+    () =>
+      demo
+        ? 0
+        : books.invoices.filter(
+            (i) => i.kind === "purchase" && i.status === "issued" && i.date.slice(0, 7) === month,
+          ).length,
+    [books.invoices, month, demo],
+  );
+
+  async function read(file: File) {
+    setReading(true);
+    setError("");
+    try {
+      if (file.size > maxBytes2B) throw new Error("Use a CSV up to 8 MB.");
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      setSource({
+        version: source && source !== "demo" ? source.version + 1 : 1,
+        name: file.name,
+        rows: parse2B(content, taxId),
+        month,
+        recipient: taxId,
+      });
+    } catch (err) {
+      setError(
+        err instanceof TypeError
+          ? "Save the worksheet as UTF-8 CSV."
+          : err instanceof Error
+            ? err.message
+            : "Unable to read this file.",
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+
+  return (
+    <div className="ac gm" data-example={demo || undefined}>
+      <header className="ac-row">
+        <div>
+          <h1>GSTR-2B reconciliation</h1>
+          <small>
+            <bdi>{company}</bdi> ·{" "}
+            {demo ? "Example company" : books.company.taxId || "Company GSTIN missing"} · Regular
+            B2B purchases
+          </small>
+        </div>
+        <label className="gm-month">
+          Statement month
+          <DateField
+            nativeInput
+            type="month"
+            required
+            disabled={reading || !!source}
+            value={month}
+            onChange={(e) => {
+              setMonth(e.target.value);
+              setError("");
+            }}
+          />
+        </label>
+      </header>
+      <section className="ac-row gm-source" data-demo={demo}>
+        <div className="ac-tools">
+          <FileSpreadsheet size={22} />
+          <div>
+            <h2>
+              {demo ? (
+                "Synthetic example · Books and 2B"
+              ) : source ? (
+                <bdi dir="ltr">{source.name}</bdi>
+              ) : (
+                "Compare a monthly statement"
+              )}
+            </h2>
+            <small>
+              {demo
+                ? "5 example bills · 5 statement rows · Your books are excluded"
+                : source
+                  ? source.rows.length +
+                    (source.rows.length === 1 ? " statement row · " : " statement rows · ") +
+                    billCount +
+                    " issued purchases dated this month"
+                  : billCount +
+                    " issued purchases this month · UTF-8 CSV · 20,000 rows or 8 MB max"}
+            </small>
+          </div>
+        </div>
+        <input
+          ref={input}
+          hidden
+          type="file"
+          accept=".csv,text/csv"
+          aria-label="GSTR-2B B2B CSV"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void read(file);
+          }}
+        />
+        <div className="ac-tools">
+          {source ? (
+            <Button
+              disabled={reading}
+              variant="outline"
+              onClick={() => {
+                reviews.delete(id);
+                setSource(undefined);
+                setError("");
+              }}
+            >
+              {demo ? "Exit example" : "Clear statement"}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              disabled={!validMonth || reading}
+              onClick={() => {
+                setSource("demo");
+                setError("");
+              }}
+            >
+              Try example
+            </Button>
+          )}
+          {!demo && (
+            <Button
+              disabled={!validMonth || reading}
+              variant={source ? "outline" : "default"}
+              onClick={() => input.current?.click()}
+            >
+              <Upload />
+              {reading ? "Reading…" : source ? "Replace CSV" : "Choose CSV"}
+            </Button>
+          )}
+        </div>
+      </section>
+      {!validMonth && <div role="alert">Choose a valid statement month.</div>}
+      {changedRecipient && (
+        <div role="alert">
+          The company GSTIN changed. Check the recipient and reload the CSV to resume matching.
+        </div>
+      )}
+      {error && (
+        <div role="alert">
+          {error} {source ? "The previous statement is still loaded." : "No statement loaded."}
+        </div>
+      )}
+      {!source && <Guide />}
+      <div className="gm-scope">
+        <p>
+          <b>How matching works</b> · Supplier GSTIN + supplier invoice number in the bill reference
+          + April–March FY. Raven compares all file rows with issued purchases across months. Only
+          bills dated this month appear as missing from 2B.
+        </p>
+        <p>
+          Raven compares the saved bill date, pre-tax subtotal, invoice value and GST split to the
+          paise. Local tax assigns any spare paise to SGST. Review timing differences separately.
+        </p>
+      </div>
+      {source && !changedRecipient && (
+        <Review
+          key={source === "demo" ? "demo" : source.version}
+          companyId={id}
+          source={source}
+          groups={groups}
+          month={month}
+          company={company}
+          invoices={demo ? undefined : books.invoices}
+        />
+      )}
+      <small>
+        Offline review only · No changes to books, ITC eligibility decisions, filing or
+        transmission. Statements stay in this tab until you clear them, lock Raven or reload.
+      </small>
+    </div>
+  );
+}
+
+export function GstrMatch(p: ScreenProps) {
+  return <Workspace key={p.books.company.id} {...p} />;
+}

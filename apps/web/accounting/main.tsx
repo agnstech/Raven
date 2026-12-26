@@ -2,6 +2,9 @@ import { lazy, Suspense, StrictMode, useState, useRef, useEffect, useLayoutEffec
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeftRight,
+  BookOpenCheck,
+  ClipboardList,
+  FileSpreadsheet,
   Boxes,
   History,
   Landmark,
@@ -37,19 +40,15 @@ import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { AccessGate } from "./AccessPanel";
+import { SettingsDialog, readPreferences, type DevicePreferences } from "./SettingsDialog";
+import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useConversations } from "./conversations";
+import { useWorkspaceSync } from "./workspaceSync";
 
 import { Billing } from "./Billing";
 import { Brand, status, Initial, Modal, ErrorNote } from "./Common";
-import {
-  CompanyForm,
-  ContactDialog,
-  PaymentDialog,
-  Settings,
-  Welcome,
-  type ContactAction,
-} from "./Forms";
+import { CompanyForm, ContactDialog, PaymentDialog, Welcome, type ContactAction } from "./Forms";
 import { Overview } from "./Dashboard";
 import { DocumentList, invoiceMatches } from "./Overview";
 import {
@@ -67,6 +66,14 @@ const Assistant = lazy(() =>
   import("./Assistant").then((module) => ({ default: module.Assistant })),
 );
 const GstPage = lazy(() => import("./GstPage").then((m) => ({ default: m.GstPage })));
+const DayBook = lazy(() => import("./DayBook.tsx").then((m) => ({ default: m.DayBook })));
+const GstrMatch = lazy(() => import("./GstrMatch.tsx").then((m) => ({ default: m.GstrMatch })));
+const PaymentAllocation = lazy(() =>
+  import("./PaymentAllocation").then((m) => ({ default: m.PaymentAllocation })),
+);
+const PurchaseOrdersPage = lazy(() =>
+  import("./PurchaseOrdersPage").then((m) => ({ default: m.PurchaseOrdersPage })),
+);
 const NotesPage = lazy(() => import("./NotesPage").then((m) => ({ default: m.NotesPage })));
 const QuotationsPage = lazy(() =>
   import("./QuotationsPage").then((m) => ({ default: m.QuotationsPage })),
@@ -85,8 +92,10 @@ const AuditPage = lazy(() => import("./AuditPage").then((m) => ({ default: m.Aud
 const ImportPage = lazy(() => import("./ImportPage").then((m) => ({ default: m.ImportPage })));
 const navigation = [
   ["home", "Overview", LayoutDashboard],
+  ["daybook", "Day book", BookOpenCheck],
   ["quotations", "Quotations", FileCheck2],
   ["sales", "Sales invoices", FileText],
+  ["orders", "Purchase orders", ClipboardList],
   ["purchases", "Purchase bills", ReceiptText],
   ["notes", "Credit & debit notes", FileMinus2],
   ["payments", "Payments", ArrowLeftRight],
@@ -97,12 +106,28 @@ const navigation = [
   ["ledger", "General ledger", BookOpen],
   ["reports", "Financial reports", ChartNoAxesCombined],
   ["gst", "GST review", ListChecks],
+  ["gstrmatch", "GSTR-2B matching", FileSpreadsheet],
   ["ageing", "Outstanding ageing", Clock3],
   ["audit", "Audit & locks", History],
   ["import", "Import contacts", FileInput],
   ["template", "Invoice style", Palette],
   ["settings", "Settings", Settings2],
 ] as const;
+const sectionStarts = new Map<string, string>([
+  ["quotations", "Sales & purchases"],
+  ["payments", "Money"],
+  ["contacts", "Business"],
+  ["ledger", "Reports"],
+]);
+const entries = navigation.slice(1, -3);
+const sidebarLinks = entries.map(([page, title, Icon], i) => ({
+  page,
+  title,
+  Icon,
+  group: entries
+    .slice(0, i + 1)
+    .reduce((previous, [id]) => sectionStarts.get(id) ?? previous, "Workspace"),
+}));
 const home: Route = { page: "home" };
 type Dialog =
   | "company"
@@ -126,14 +151,22 @@ function Find({
   close: () => void;
 }) {
   const [query, set] = useState("");
+  const [selected, select] = useState(0);
+  const results = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    results.current?.children[selected]?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
   const q = query.trim().toLowerCase();
   const options = [
     commandLink("New quotation", { page: "quotations", create: true }),
     commandLink("New sales invoice", { page: "compose", kind: "sale" }),
+    commandLink("New purchase order", { page: "orders", create: true }),
+    commandLink("Receive or pay across invoices", { page: "allocate" }),
     commandLink("New purchase bill", { page: "compose", kind: "purchase" }),
     commandLink("New voucher or expense", { page: "vouchers", create: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
-    commandLink("AI providers and MCP", { page: "settings", section: "providers" }),
+    commandLink("AI providers and models", { page: "settings", section: "providers" }),
+    commandLink("MCP connections", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
   ];
@@ -168,6 +201,16 @@ function Find({
               id: d.id,
             }),
           ),
+        ...books.orders
+          .filter((d) => [d.number, d.party.name, d.reference].join(" ").toLowerCase().includes(q))
+          .reverse()
+          .slice(0, 15)
+          .map((d) =>
+            commandLink(d.number + " · " + d.party.name + " · " + money(d.total), {
+              page: "orders",
+              id: d.id,
+            }),
+          ),
         ...books.invoices
           .filter((d) => invoiceMatches(d, q))
           .reverse()
@@ -189,18 +232,41 @@ function Find({
         size="lg"
         placeholder="Contact, invoice, item or action…"
         value={query}
-        onChange={(e) => set(e.target.value)}
+        role="combobox"
+        aria-expanded
+        aria-controls="raven-search-results"
+        aria-activedescendant={matches[selected] ? "raven-match-" + selected : undefined}
+        onChange={(e) => {
+          set(e.target.value);
+          select(0);
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && matches[0]) {
+          if (e.nativeEvent.isComposing) return;
+          if (matches.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();
-            go(matches[0].route);
+            select((selected + matches.length + (e.key === "ArrowDown" ? 1 : -1)) % matches.length);
+          }
+          if (e.key === "Enter" && matches[selected]) {
+            e.preventDefault();
+            go(matches[selected].route);
           }
         }}
       />
-      <div className="mt-3 max-h-[370px] overflow-y-auto">
-        {matches.map((x) => (
+      <div
+        className="mt-3 max-h-[370px] overflow-y-auto"
+        ref={results}
+        id="raven-search-results"
+        role="listbox"
+        aria-label="Search results"
+      >
+        {matches.map((x, i) => (
           <button
-            className="flex w-full items-center justify-between gap-2 rounded-lg p-3 text-left first:bg-quiet hover:text-primary"
+            id={"raven-match-" + i}
+            role="option"
+            aria-selected={selected === i}
+            tabIndex={-1}
+            onPointerMove={() => select(i)}
+            className="flex w-full items-center justify-between gap-2 rounded-lg p-3 text-left aria-selected:bg-secondary hover:text-primary"
             key={JSON.stringify(x.route)}
             onClick={() => go(x.route)}
           >
@@ -234,13 +300,26 @@ function Shell({
   save: ScreenProps["save"];
   switchTo: (id: string) => void;
 }) {
+  const [settings, setSettings] = useState<Extract<Route, { page: "settings" }>>();
+  const [prefs, setPrefs] = useState(readPreferences);
+  function updatePreferences(next: DevicePreferences) {
+    setPrefs(next);
+    try {
+      localStorage.setItem("raven.desktop", JSON.stringify(next));
+    } catch {
+      /* Tab only. */
+    }
+  }
   const [route, navigate] = useState<Route>(home);
+  const { stale, backupFailed } = useWorkspaceSync(books.company.id, books.revision);
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
   const [side, showSide] = useState(() => preference("aara.sidebar") !== "hidden");
   const chats = useConversations(books.company.id);
-  const [chat, showAsk] = useState<boolean>();
+  const [chat, showAsk] = useState<boolean | undefined>(() => prefs.chat || undefined);
+  const overlay = useMediaQuery({ max: 1020 });
   const ask = chat === true;
+  const [picking, setPicking] = useState(false);
 
   const narrow = useMediaQuery({ max: 900 });
   const compact = useMediaQuery({ max: 1290 });
@@ -254,7 +333,7 @@ function Shell({
   });
   function resize(width: number) {
     const value = Math.round(
-      Math.max(370, Math.min(width, 720, window.innerWidth - (mobile || !side ? 640 : 865))),
+      Math.max(370, Math.min(width, 720, window.innerWidth - (mobile || !side ? 650 : 895))),
     );
     setChatWidth(value);
     try {
@@ -270,24 +349,30 @@ function Shell({
   const content = useRef<HTMLElement>(null);
   const overdue = books.invoices.filter((d) => d.kind === "sale" && status(d) === "Overdue").length;
   const active =
-    route.page === "party"
-      ? "contacts"
-      : route.page === "compose"
-        ? route.kind === "sale"
-          ? "sales"
-          : "purchases"
-        : route.page === "invoice"
-          ? books.invoices.find((d) => d.id === route.id)?.kind === "purchase"
-            ? "purchases"
-            : "sales"
-          : route.page;
+    route.page === "allocate"
+      ? "payments"
+      : route.page === "party"
+        ? "contacts"
+        : route.page === "compose"
+          ? route.kind === "sale"
+            ? "sales"
+            : "purchases"
+          : route.page === "invoice"
+            ? books.invoices.find((d) => d.id === route.id)?.kind === "purchase"
+              ? "purchases"
+              : "sales"
+            : route.page;
   const label = navigation.find(([k]) => k === active)?.[1];
   const company = books.company;
   function close() {
     if (!busy) setModal(undefined);
   }
   function go(next: Route) {
-    navigate(next);
+    if (next.page === "settings") setSettings(next);
+    else {
+      setSettings(undefined);
+      navigate(next);
+    }
     showDrawer(false);
     setModal(undefined);
   }
@@ -320,17 +405,31 @@ function Shell({
     pay: (payment) => setModal({ payment }),
   };
   const shortcut = useStableCallback((e: KeyboardEvent) => {
-    if (modal || busy || document.querySelector("dialog[open]")) return;
+    if (modal || settings || busy || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       showDrawer(false);
     }
-    if (e.altKey && e.key.toLowerCase() === "n") {
-      e.preventDefault();
-      go({ page: "compose", kind: "sale" });
-      return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const destinations: Record<string, Route> = {
+        n: { page: "compose", kind: "sale" },
+        p: { page: "compose", kind: "purchase" },
+        v: { page: "vouchers", create: true },
+        r: { page: "allocate" },
+      };
+      const destination = destinations[e.key.toLowerCase()];
+      if (destination) {
+        e.preventDefault();
+        go(destination);
+        return;
+      }
     }
     if (!e.ctrlKey && !e.metaKey) return;
     const k = e.key.toLowerCase();
+    if (k === ",") {
+      e.preventDefault();
+      go({ page: "settings" });
+      return;
+    }
     if (k === "j") {
       e.preventDefault();
       toggleChat();
@@ -353,6 +452,7 @@ function Shell({
     content.current?.scrollTo(0, 0);
     document.title = company.name + " · " + (label ?? route.page) + " · Raven";
   }, [route, company.name, label]);
+  const links = sidebarLinks.filter(({ page }) => !prefs.hidden.includes(page));
   const sidebar = (
     <aside className="rail" aria-label="Navigation">
       <div className="rail-brand">
@@ -367,11 +467,9 @@ function Shell({
           <LayoutDashboard />
           Overview
         </button>
-        {navigation.slice(1, -1).map(([page, title, Icon]) => (
+        {links.map(({ page, title, Icon, group }, i) => (
           <div key={page}>
-            {page === "quotations" && <h3>Accounting</h3>}
-            {page === "ledger" && <h3>Reports</h3>}
-            {page === "contacts" && <h3>Business</h3>}
+            {group !== (links[i - 1]?.group ?? "Workspace") && <h3>{group}</h3>}
 
             <button
               aria-current={active === page ? "page" : undefined}
@@ -386,7 +484,9 @@ function Shell({
       </div>
       <button
         className="rail-prefs"
-        aria-current={active === "settings" ? "page" : undefined}
+        aria-current={
+          settings || ["settings", "import", "template"].includes(active) ? "page" : undefined
+        }
         onClick={() => go({ page: "settings" })}
       >
         <Settings2 />
@@ -411,7 +511,13 @@ function Shell({
     </aside>
   );
   return (
-    <div className="workspace dark" data-chat-open={ask || undefined} inert={busy} aria-busy={busy}>
+    <div
+      className="workspace dark"
+      data-compact={prefs.compact || undefined}
+      data-chat-open={ask || undefined}
+      inert={busy}
+      aria-busy={busy}
+    >
       {!mobile && side && sidebar}
       {mobile && drawer && (
         <div
@@ -423,7 +529,7 @@ function Shell({
           {sidebar}
         </div>
       )}
-      <div className="desk" inert={mobile && drawer}>
+      <div className="desk" inert={(mobile && drawer) || (overlay && ask && !picking)}>
         <header className="desk-top">
           {(mobile || !side) && (
             <button aria-label="Open navigation" onClick={toggle} className="icon-btn">
@@ -437,9 +543,9 @@ function Shell({
             </button>
             <ChevronRight />
             <span className="crumb-section">
-              {active === "home"
+              {active === "home" || active === "daybook"
                 ? "Workspace"
-                : ["ledger", "reports", "ageing", "audit", "gst"].includes(active)
+                : ["ledger", "reports", "ageing", "audit", "gst", "gstrmatch"].includes(active)
                   ? "Reports"
                   : ["settings", "template", "import"].includes(active)
                     ? "Preferences"
@@ -476,10 +582,40 @@ function Shell({
             <span>Chat</span>
           </button>
         </header>
+        {backupFailed && (
+          <div role="alert" className="rv-sync">
+            <span>Daily backup failed. Save a separate copy of your books.</span>
+            <Button
+              variant="outline"
+              onClick={() => p.go({ page: "settings", section: "protection" })}
+            >
+              Access &amp; backups
+            </Button>
+          </div>
+        )}
+        {stale && (
+          <div role="status" className="rv-sync">
+            <span>
+              Another window updated these books. Refresh to review the latest entries before
+              saving. Unsaved changes will be lost.
+            </span>
+            <Button variant="outline" onClick={() => location.reload()}>
+              Refresh books
+            </Button>
+          </div>
+        )}
         <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">
             <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
-              {route.page === "gst" ? (
+              {route.page === "daybook" ? (
+                <DayBook {...p} />
+              ) : route.page === "gstrmatch" ? (
+                <GstrMatch {...p} />
+              ) : route.page === "allocate" ? (
+                <PaymentAllocation key={(route.partyId ?? "") + route.kind} {...p} />
+              ) : route.page === "orders" ? (
+                <PurchaseOrdersPage key={route.id ?? (route.create ? "create" : "browse")} {...p} />
+              ) : route.page === "gst" ? (
                 <GstPage {...p} />
               ) : route.page === "notes" ? (
                 <NotesPage
@@ -510,8 +646,6 @@ function Shell({
                 <Overview {...p} />
               ) : route.page === "sales" || route.page === "purchases" ? (
                 <DocumentList key={route.page + (route.filter ?? "")} {...p} />
-              ) : route.page === "settings" ? (
-                <Settings {...p} />
               ) : route.page === "template" ||
                 route.page === "compose" ||
                 route.page === "invoice" ? (
@@ -557,34 +691,31 @@ function Shell({
         )}
         {chat !== undefined && (
           <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
-            <Assistant close={toggleChat} p={p} chats={chats} visible={ask} follow={go} />
+            <Assistant
+              onPickingChange={setPicking}
+              close={toggleChat}
+              p={p}
+              chats={chats}
+              visible={ask}
+              follow={go}
+            />
           </Suspense>
         )}
       </aside>
-      {modal === "search" && <Find books={books} go={go} close={close} />}
-      {modal === "help" && (
-        <Modal title="Getting around" close={close}>
-          <div className="space-y-4 text-sm leading-6">
-            <p>
-              Add a customer or supplier in Contacts. Choose Both if you buy from them and sell to
-              them.
-            </p>
-            <p>
-              Save a draft to keep editing. Issuing a document posts it to the ledger. Record
-              payments only after money changes hands.
-            </p>
-            <p>
-              Ctrl J opens Chat. Select a provider, account and model in the composer. Preview what
-              goes to a cloud provider before sending. Choose Settings → Access & backups to
-              download a backup.
-            </p>
-            <p>
-              <b>Ctrl K</b> searches the company. <b>Ctrl B</b> toggles navigation. <b>Alt N</b>{" "}
-              starts a new invoice.
-            </p>
-          </div>
-        </Modal>
+      {settings && (
+        <SettingsDialog
+          p={p}
+          initial={settings.section ?? "general"}
+          close={() => {
+            if (!busy) setSettings(undefined);
+          }}
+          preferences={prefs}
+          update={updatePreferences}
+          entries={entries}
+        />
       )}
+      {modal === "search" && <Find books={books} go={go} close={close} />}
+      {modal === "help" && <GuideDialog go={go} close={close} />}
       {modal === "company" && (
         <Modal title="Your companies" close={close}>
           <div className="mb-4 grid gap-1">
@@ -628,6 +759,16 @@ function Shell({
               label: "Sales invoice",
               icon: FileText,
               action: () => go({ page: "compose", kind: "sale" }),
+            },
+            {
+              label: "Purchase order",
+              icon: ClipboardList,
+              action: () => go({ page: "orders", create: true }),
+            },
+            {
+              label: "Receipt or payment",
+              icon: ArrowLeftRight,
+              action: () => go({ page: "allocate" }),
             },
             {
               label: "Purchase bill",
@@ -692,6 +833,7 @@ async function request(path: string, body?: string): Promise<Books> {
     !Array.isArray(books.vouchers) ||
     !Array.isArray(books.audit) ||
     !Array.isArray(books.quotations) ||
+    !Array.isArray(books.orders) ||
     !Array.isArray(books.notes)
   )
     throw new Error(
@@ -737,6 +879,9 @@ function App() {
   const initialLoad = useStableCallback(() => load(preference("aara.company")));
   useEffect(() => {
     void initialLoad();
+    return () => {
+      window.dispatchEvent(new Event("raven-clear-drafts"));
+    };
   }, [initialLoad]);
   const save: ScreenProps["save"] = async (command) => {
     if (active.current || !data) throw new Error("Another update is still saving.");
@@ -789,6 +934,35 @@ function App() {
     />
   );
 }
+// Text fields can match :focus-visible even on a mouse click.
+document.addEventListener(
+  "pointerdown",
+  () => {
+    delete document.documentElement.dataset.keyboard;
+  },
+  true,
+);
+document.addEventListener(
+  "keydown",
+  (event) => {
+    const typing =
+      event.target instanceof HTMLElement &&
+      event.target.closest("input,textarea,[contenteditable]");
+    if (
+      event.key === "Tab" ||
+      event.key === "F4" ||
+      (event.key === "Enter" && (event.ctrlKey || event.metaKey)) ||
+      (event.key.startsWith("Arrow") &&
+        (!typing ||
+          (["ArrowDown", "ArrowUp"].includes(event.key) && typing.closest(".date-field")))) ||
+      ((event.ctrlKey || event.metaKey) &&
+        ["j", "k", "b", ","].includes(event.key.toLowerCase())) ||
+      (event.altKey && ["n", "p", "v", "r"].includes(event.key.toLowerCase()))
+    )
+      document.documentElement.dataset.keyboard = "true";
+  },
+  true,
+);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AccessGate>

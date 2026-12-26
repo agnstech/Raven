@@ -41,17 +41,36 @@ function openBrowser() {
     () => {},
   );
 }
-if (launch) {
-  const running = await fetch(url + "/api/health", {
-    redirect: "error",
-    signal: AbortSignal.timeout(1000),
-  })
-    .then(async (r) => r.ok && (await r.text()) === '"raven-local"')
-    .catch(() => false);
-  if (running) {
-    openBrowser();
-    process.exit(0);
+// Check the port before opening (and potentially upgrading) an existing database.
+const running = await fetch(url + "/api/health", {
+  redirect: "error",
+  signal: AbortSignal.timeout(3000),
+})
+  .then(async (r) => r.ok && (await r.text()) === '"raven-local"')
+  .catch((error) => {
+    if (error?.cause?.code === "ECONNREFUSED") return undefined;
+    throw new Error("Cannot check the Raven server at " + url + ". Check the port and retry.");
+  });
+if (running !== undefined) {
+  if (!running) throw new Error("Another application is using " + url + ".");
+  if (launch) {
+    const current = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(3000) });
+    const installed = NodeFS.readFileSync(
+      new URL("../../dist/accounting/index.html", import.meta.url),
+      "utf8",
+    );
+    if (current.ok && (await current.text()) === installed) {
+      openBrowser();
+      process.exit(0);
+    }
   }
+  console.error(
+    "Raven is already running at " +
+      url +
+      ".\n" +
+      "To switch builds, save your work and close your Raven tabs. Press Ctrl+C in the original Raven console, then start this copy again.",
+  );
+  process.exit(1);
 }
 const directory =
   process.env.RAVEN_DATA_DIR || process.env.AARA_DATA_DIR || NodePath.join(appData, "Aara");
@@ -61,7 +80,7 @@ const ledger = new Ledger(NodePath.join(directory, "books.sqlite"));
 const backups = dailyBackups(directory, ledger);
 await backups.run();
 const access = new LocalAccess(NodePath.join(directory, "access.sqlite"));
-const server = createApp(ledger, undefined, undefined, access);
+const server = createApp(ledger, undefined, undefined, access, backups);
 server.once("close", () => access.close());
 server.listen(port, "127.0.0.1", () => {
   console.log("Raven running at " + url + "\nKeep this window open. Press Ctrl+C to stop Raven.");

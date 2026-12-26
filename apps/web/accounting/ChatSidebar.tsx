@@ -1,7 +1,7 @@
 import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 
-import { ArrowLeft, Building2, Monitor, Pencil, Search, SquarePen, Trash2, X } from "lucide-react";
+import { ArrowLeft, Pencil, Search, SquarePen, Trash2, X } from "lucide-react";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import type { Conversations, Thread } from "./conversations";
 import { ProviderMark } from "./ModelMenu";
@@ -51,7 +51,6 @@ function ThreadCard({
   thread,
   preview,
   chats,
-  company,
   select,
   highlighted,
   working,
@@ -59,7 +58,6 @@ function ThreadCard({
   thread: Thread;
   preview: string;
   chats: Conversations;
-  company: string;
   select: () => void;
   highlighted: boolean;
   working: boolean;
@@ -97,10 +95,8 @@ function ThreadCard({
         }}
       >
         <span className="rc-project">
-          {!last && <SquarePen className="text-ring" size={12} />}
-          <Building2 size={14} />
-          <span className="truncate" dir="auto">
-            {company}
+          <span className="rc-title truncate" dir="auto">
+            {preview}
           </span>
           {last?.error ? (
             <span className="text-destructive">Failed</span>
@@ -108,19 +104,17 @@ function ThreadCard({
             last?.createdAt && <ThreadTime timestamp={last.createdAt} />
           )}
         </span>
-        <span className="rc-title truncate" dir="auto">
-          {preview}
-        </span>
-        {last && (
+        {last ? (
           <span className="rc-meta">
-            <Monitor size={14} />
-            This PC
             {(kind === "codex" ||
               kind === "claude" ||
               kind === "ollama" ||
               kind === "browser" ||
               kind === "compatible") && <ProviderMark kind={kind} />}
+            <span className="truncate">{last.via}</span>
           </span>
+        ) : (
+          <span className="rc-meta">Draft</span>
         )}
       </button>
       {editing && (
@@ -205,6 +199,9 @@ export default function ChatSidebar(props: Props) {
           <ArrowLeft size={16} />
         </Utility>
         <strong>Conversations</strong>
+        <span dir="auto" className="truncate text-xs text-muted-foreground">
+          {company}
+        </span>
         <Utility
           className="ml-auto"
           aria-label="New thread"
@@ -272,7 +269,6 @@ export default function ChatSidebar(props: Props) {
               key={thread.id}
               thread={thread}
               preview={preview}
-              company={company}
               working={working}
               chats={chats}
               highlighted={!!q && i === active}

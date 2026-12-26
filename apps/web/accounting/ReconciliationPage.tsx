@@ -1,11 +1,14 @@
 import { useMemo, useRef, useState } from "react";
 import { Check, FileSpreadsheet, Undo2, Upload } from "lucide-react";
-import { displayDate, money, type Posting, type ScreenProps } from "./books";
+import { displayDate, type ScreenProps } from "./books";
+import { formatPaise } from "./financialStatements";
 import {
+  matchTarget,
   maxStatementBytes,
   parseStatement,
   reviewStatement,
   statementKey,
+  type BankEntry,
   type BankMatch,
   type Reconciliation,
   type ReconciliationCommand,
@@ -34,21 +37,18 @@ function Workspace({ books, save, busy }: ScreenProps) {
   const [notice, setNotice] = useState("");
   const [selection, setSelection] = useState<{ key: string; id: string }>();
   const disabled = busy || reading;
-  const { open, preview } = useMemo(
+  const { byId, open, preview } = useMemo(
     () => reviewStatement(books, statement?.rows ?? []),
     [books, statement],
   );
-  const { byId, label } = useMemo(() => {
+  const label = useMemo(() => {
     const references = new Map(books.payments.map((p) => [p.id, p.reference]));
     for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
     const parties = new Map(books.parties.map((p) => [p.id, p.name]));
-    return {
-      byId: new Map(books.postings.map((p) => [p.id, p])),
-      label: (p: Posting) =>
-        [p.memo, parties.get(p.partyId), references.get(p.voucherId ?? p.groupId)]
-          .filter(Boolean)
-          .join(" · "),
-    };
+    return (p: BankEntry) =>
+      [p.memo, parties.get(p.partyId), references.get(p.voucherId ?? p.groupId)]
+        .filter(Boolean)
+        .join(" · ");
   }, [books]);
   const matched = books.reconciliations;
   const counts = {
@@ -63,7 +63,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
   const end = Math.min(start + pageSize, length);
   const visible = shown.slice(start, end);
   const suggestions: BankMatch[] = visible.flatMap(({ row, suggestion }) =>
-    suggestion ? [{ ...row, postingId: suggestion.id }] : [],
+    suggestion ? [{ ...row, ...matchTarget(suggestion) }] : [],
   );
 
   function switchTab(next: Tab) {
@@ -133,7 +133,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
       <td className="ac-num">
         <span className={value > 0 ? "re-in" : "re-out"}>
           {value > 0 ? "+" : ""}
-          {money(value)}
+          {formatPaise(value)}
         </span>
       </td>
     );
@@ -146,13 +146,29 @@ function Workspace({ books, save, busy }: ScreenProps) {
       </td>
     );
   }
-  function entry(posting: Posting | undefined) {
+  function allocations(posting: BankEntry) {
+    return (
+      posting.allocations && (
+        <details className="re-allocations" key={posting.id}>
+          <summary>View allocations</summary>
+          {posting.allocations.map((line) => (
+            <div key={line.id}>
+              <span>{line.memo}</span>
+              <span>{formatPaise(line.debit || line.credit)}</span>
+            </div>
+          ))}
+        </details>
+      )
+    );
+  }
+  function entry(posting: BankEntry | undefined) {
     return posting ? (
       <>
         {label(posting)}
         <small>
           Bank {posting.debit ? "Dr" : "Cr"} · {posting.id.slice(0, 8)}
         </small>
+        {allocations(posting)}
       </>
     ) : (
       "Entry unavailable"
@@ -252,8 +268,8 @@ function Workspace({ books, save, busy }: ScreenProps) {
               {pending.length ? pending.length + " unmatched" : "All matched"}
             </h2>
             <small>
-              Suggestions require the same date, amount and direction. Check each entry before
-              confirming. Only confirmed matches are saved.
+              Suggestions require the same date, amount and direction. A split payment matches one
+              row for its active total. Check the reference before confirming.
             </small>
           </div>
           {preview.length > pending.length && (
@@ -284,8 +300,8 @@ function Workspace({ books, save, busy }: ScreenProps) {
       {tab !== "Statement" && (
         <small>
           {tab === "Matched"
-            ? "Undo a match to reopen the Bank entry. You can import the statement again at any time."
-            : "All unmatched Bank entries, including reversals. A statement credit corresponds to a Bank debit in your books."}
+            ? "Undo a match to reopen the Bank entry and all its allocations."
+            : "Payment corrections and their linked offsets stay in the ledger. A statement credit corresponds to a Bank debit in your books."}
         </small>
       )}
       {!length && tab !== "Statement" && (
@@ -329,18 +345,21 @@ function Workspace({ books, save, busy }: ScreenProps) {
                         ) : !candidates.length ? (
                           <small>No open entry for this date and amount</small>
                         ) : selecting ? (
-                          <ControlSelect
-                            aria-label={"Bank entry for " + row.description}
-                            value={choice?.id ?? ""}
-                            onChange={(e) => setSelection({ key, id: e.target.value })}
-                          >
-                            <option value="">Choose an entry</option>
-                            {candidates.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {label(p)} · {p.id.slice(0, 8)}
-                              </option>
-                            ))}
-                          </ControlSelect>
+                          <>
+                            <ControlSelect
+                              aria-label={"Bank entry for " + row.description}
+                              value={choice?.id ?? ""}
+                              onChange={(e) => setSelection({ key, id: e.target.value })}
+                            >
+                              <option value="">Choose an entry</option>
+                              {candidates.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {label(p)} · {p.id.slice(0, 8)}
+                                </option>
+                              ))}
+                            </ControlSelect>
+                            {choice && allocations(choice)}
+                          </>
                         ) : (
                           <button className="ac-link" onClick={() => setSelection({ key, id: "" })}>
                             Choose entry ({candidates.length})
@@ -357,7 +376,7 @@ function Workspace({ books, save, busy }: ScreenProps) {
                             onClick={() =>
                               void commit({
                                 type: "reconcileBank",
-                                matches: [{ ...row, postingId: choice.id }],
+                                matches: [{ ...row, ...matchTarget(choice) }],
                               })
                             }
                           >

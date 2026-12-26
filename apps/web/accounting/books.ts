@@ -3,6 +3,7 @@ import type { StockItem, InventoryCommand } from "./inventory.ts";
 import type { Reconciliation, ReconciliationCommand } from "./reconciliation.ts";
 import type { Quotation, QuotationCommand } from "./quotations.ts";
 import type { Note, NoteCommand } from "./notes.ts";
+import type { PurchaseOrder, PurchaseOrderCommand } from "./purchaseOrders.ts";
 
 // Browser and local server wire contract. All amounts are integer paise (INR).
 export interface Template {
@@ -60,6 +61,7 @@ export interface DocumentInput {
   items: Item[];
 }
 export interface Invoice extends DocumentInput {
+  purchaseOrderId?: string;
   quotationId?: string;
   quotationTerms?: string;
   id: string;
@@ -74,6 +76,7 @@ export interface Invoice extends DocumentInput {
   party: Party;
 }
 export interface Payment {
+  batchId?: string;
   reversed?: boolean;
   id: string;
   invoiceId: string;
@@ -86,6 +89,7 @@ export interface Payment {
 export interface Posting {
   id: string; // unique line
   groupId: string;
+  reversesPaymentId?: string; // A correction and its source cancel without a bank transfer.
   voucherId?: string; // journal event
   invoiceId: string;
   partyId: string;
@@ -121,12 +125,24 @@ export interface Books {
   revision: number; // per company, 0 on creation request
   parties: Party[];
   quotations: Quotation[];
+  orders: PurchaseOrder[];
   invoices: Invoice[];
   notes: Note[];
   payments: Payment[];
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | PurchaseOrderCommand
+  | {
+      type: "allocatePayment";
+      partyId: string;
+      kind: "sale" | "purchase";
+      date: string;
+      method: "cash" | "bank";
+      reference: string;
+      amount: number;
+      allocations: { invoiceId: string; amount: number }[];
+    }
   | NoteCommand
   | QuotationCommand
   | VoucherCommand
@@ -142,7 +158,7 @@ export type Command =
   | { type: "voidInvoice"; id: string }
   | { type: "deleteDraft"; id: string }
   | { type: "reversePayment"; id: string }
-  | { type: "pay"; payment: Omit<Payment, "id" | "partyId" | "reversed"> };
+  | { type: "pay"; payment: Omit<Payment, "id" | "partyId" | "reversed" | "batchId"> };
 
 export const defaultTemplate: Template = {
   layout: "modern",
@@ -202,9 +218,23 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
+  | { page: "daybook" | "gstrmatch" }
+  | { page: "allocate"; partyId?: string; kind?: "sale" | "purchase" }
+  | { page: "orders"; id?: string; create?: boolean }
   | { page: "notes"; id?: string; invoiceId?: string; create?: boolean }
   | { page: "gst" }
-  | { page: "settings"; section?: "company" | "protection" | "providers" }
+  | {
+      page: "settings";
+      section?:
+        | "general"
+        | "invoices"
+        | "import"
+        | "shortcuts"
+        | "company"
+        | "protection"
+        | "providers"
+        | "connections";
+    }
   | {
       page: "quotations";
       id?: string;

@@ -30,7 +30,9 @@ export function rateText(paise: number) {
 }
 
 export function usesStockItem(books: Books, id: string) {
-  return books.invoices.some((doc) => doc.items.some((line) => line.itemId === id));
+  return [books.invoices, books.quotations, books.orders].some((docs) =>
+    docs.some((doc) => doc.items.some((line) => line.itemId === id)),
+  );
 }
 
 export interface StockBalance {

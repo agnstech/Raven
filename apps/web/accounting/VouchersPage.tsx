@@ -1,3 +1,4 @@
+import { DateField } from "./DateField";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, BookOpen, Plus, Search, Trash2, Undo2 } from "lucide-react";
 import { displayDate, money as formatMoney, today, type ScreenProps } from "./books";
@@ -256,7 +257,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
         <div className="vo-fields">
           <label>
             Date
-            <input
+            <DateField
               required
               type="date"
               value={date}
@@ -632,11 +633,21 @@ function Register({ p }: { p: ScreenProps }) {
             <div className="ac-tools">
               <label>
                 From
-                <input type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
+                <DateField
+                  type="date"
+                  value={from}
+                  max={to}
+                  onChange={(e) => start(e.target.value)}
+                />
               </label>
               <label>
                 To
-                <input type="date" value={to} min={from} onChange={(e) => end(e.target.value)} />
+                <DateField
+                  type="date"
+                  value={to}
+                  min={from}
+                  onChange={(e) => end(e.target.value)}
+                />
               </label>
               {(query || kind || status !== "All" || from || to) && (
                 <button className="ac-link" onClick={reset}>

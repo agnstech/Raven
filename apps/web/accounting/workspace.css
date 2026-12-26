@@ -109,7 +109,7 @@
   color: #fff;
 }
 .rail button b {
-  background: #c84012;
+  background: #3f3f45;
   margin-left: auto;
   padding: 0 5px;
   border-radius: 4px;
@@ -491,4 +491,29 @@
   .rail {
     padding-bottom: 8px;
   }
+}
+
+.workspace[data-compact] .rail-scroll button {
+  min-height: 27px;
+  font-size: 12px;
+}
+.workspace[data-compact] .rail-scroll h3 {
+  padding: 9px 10px 4px;
+  margin-top: 6px;
+}
+.rail-scroll h3 {
+  padding: 11px 10px 6px;
+  margin-top: 11px;
+}
+.rv-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #242427;
+  color: #efeff0;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 18px;
+  border-bottom: 1px solid #3a3a3d;
 }

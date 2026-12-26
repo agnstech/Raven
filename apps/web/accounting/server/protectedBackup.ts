@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { validateSnapshot } from "./backup.ts";
 import { Problem, type Ledger } from "./ledger.ts";
 
 // Version 1 fixes the scrypt parameters and authenticates the entire header.
@@ -12,6 +14,7 @@ const nonceLength = 12;
 const headerLength = version.length + saltLength + nonceLength;
 const authTagLength = 16;
 const active = new WeakSet<Ledger>();
+export const verificationLimit = 64 * 1024 * 1024;
 
 function validate(passphrase: unknown): asserts passphrase is string {
   if (
@@ -64,6 +67,38 @@ export async function createProtectedBackup(ledger: Ledger, passphrase: unknown)
     key?.fill(0);
     data?.fill(0);
     active.delete(ledger);
+  }
+}
+
+export async function verifyProtectedBackup(backup: Buffer, passphrase: string) {
+  if (backup.length > verificationLimit) throw new Problem("Choose a backup up to 64 MiB.", 413);
+  const data = await decryptBackup(backup, passphrase).catch(() => {
+    throw new Problem("Check the backup file and passphrase. Raven could not decrypt this file.");
+  });
+  try {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    try {
+      // Node 24.22 supports deserialize but the fork's older Node declarations omit it.
+      if (!("deserialize" in db) || typeof db.deserialize !== "function")
+        throw new Problem("Verification requires Node.js 24.22 or newer.", 503);
+      // SQLite only accepts rollback mode for in-memory images. Standalone WAL
+      // snapshots already contain every committed page, with no external journal.
+      if (data[18] === 2 && data[19] === 2) data[18] = data[19] = 1;
+      db.deserialize(data);
+      db.exec("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY");
+      validateSnapshot(db);
+      return {
+        companies: Number(db.prepare("SELECT count(*) AS n FROM companies").get()?.n),
+        auditEntries: Number(db.prepare("SELECT count(*) AS n FROM audit").get()?.n),
+      };
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    if (error instanceof Problem) throw error;
+    throw new Problem("Raven decrypted the file, but its database failed the recovery checks.");
+  } finally {
+    data.fill(0);
   }
 }
 

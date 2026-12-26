@@ -1,4 +1,7 @@
 import { applyVoucher } from "./vouchers.ts";
+import { applyPurchaseOrder } from "./purchaseOrders.ts";
+import { validateAllocation } from "../allocation.ts";
+import { matchedPostingIds } from "../reconciliation.ts";
 import { applyStockItem, validateStockLine } from "./inventory.ts";
 import { applyReconciliation } from "./reconciliation.ts";
 import { issueNote, reverseNote } from "./notes.ts";
@@ -80,6 +83,7 @@ function profile(
 }
 
 type Collection =
+  | "orders"
   | "notes"
   | "quotations"
   | "parties"
@@ -135,6 +139,10 @@ export class Ledger {
         WHERE collection='quotations';
       CREATE UNIQUE INDEX IF NOT EXISTS quotation_invoice ON entries(company,json_extract(data,'$.quotationId'))
         WHERE collection='invoices' AND json_extract(data,'$.quotationId') IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS order_number ON entries(company,json_extract(data,'$.number'))
+        WHERE collection='orders';
+      CREATE UNIQUE INDEX IF NOT EXISTS order_bill ON entries(company,json_extract(data,'$.purchaseOrderId'))
+        WHERE collection='invoices' AND json_extract(data,'$.purchaseOrderId') IS NOT NULL;
       CREATE TABLE IF NOT EXISTS audit(
         request TEXT PRIMARY KEY, digest TEXT NOT NULL, company TEXT NOT NULL REFERENCES companies(id),
         revision INTEGER NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL,
@@ -170,6 +178,10 @@ export class Ledger {
   read(companyId: string | null) {
     return this.transaction(false, () => this.snapshot(companyId));
   }
+  revision(companyId: string) {
+    const row = this.db.prepare("SELECT revision FROM companies WHERE id=?").get(companyId);
+    return row ? Number(row.revision) : undefined;
+  }
   private snapshot(companyId: string | null): Books {
     const companies = this.db
       .prepare("SELECT id,json_extract(profile,'$.name') AS name FROM companies ORDER BY rowid")
@@ -180,6 +192,7 @@ export class Ledger {
       revision: 0,
       parties: [],
       quotations: [],
+      orders: [],
       invoices: [],
       notes: [],
       payments: [],
@@ -297,7 +310,7 @@ export class Ledger {
       this.db.prepare("UPDATE companies SET profile=? WHERE id=?").run(JSON.stringify(updated), id);
       return id;
     };
-    const lookup = <K extends "invoices" | "parties" | "quotations">(
+    const lookup = <K extends "invoices" | "parties" | "quotations" | "orders">(
       collection: K,
       key: string,
     ) => {
@@ -305,7 +318,12 @@ export class Ledger {
       const row = this.db
         .prepare("SELECT data FROM entries WHERE company=? AND collection=? AND id=?")
         .get(id, collection, key);
-      const label = { invoices: "Document", parties: "Contact", quotations: "Quotation" };
+      const label = {
+        invoices: "Document",
+        parties: "Contact",
+        quotations: "Quotation",
+        orders: "Purchase order",
+      };
       check(row, label[collection] + " not found.", 404);
       return JSON.parse(String(row.data)) as Books[K][number];
     };
@@ -494,6 +512,30 @@ export class Ledger {
           role: c.party.role,
         });
       }
+      case "saveOrder":
+      case "confirmOrder":
+      case "cancelOrder":
+      case "convertOrder": {
+        const { order, draft } = applyPurchaseOrder(c, {
+          previous: c.id === undefined ? undefined : lookup("orders", c.id),
+          documentFields,
+          date,
+          field,
+          when: today(),
+          nextNumber: () => {
+            // Cancelled orders keep their number. All writes hold the same SQLite transaction.
+            const row = this.db
+              .prepare(
+                "SELECT COUNT(*)+1 AS n FROM entries WHERE company=? AND collection='orders'",
+              )
+              .get(id);
+            return "PO-" + String(row?.n).padStart(5, "0");
+          },
+        });
+        if (draft) this.put(id, "invoices", draft);
+        describe(order.number + " · " + order.status);
+        return this.put(id, "orders", order);
+      }
       case "saveQuotation": {
         const previous = c.id === undefined ? undefined : lookup("quotations", c.id);
         check(!previous || previous.status === "draft", "Only draft quotations can be edited.");
@@ -578,6 +620,17 @@ export class Ledger {
       case "deleteDraft": {
         const draft = find(c.id);
         check(draft.status === "draft", "Only drafts can be deleted.");
+        if (draft.purchaseOrderId) {
+          const order = lookup("orders", draft.purchaseOrderId);
+          check(
+            order.invoiceId === draft.id && order.status === "converted",
+            "The purchase order link has changed.",
+          );
+          delete order.invoiceId;
+          order.status = "confirmed";
+          this.put(id, "orders", order);
+          describe(order.number + " · Removed bill draft link");
+        }
         if (draft.quotationId) {
           const q = lookup("quotations", draft.quotationId);
           check(q.invoiceId === draft.id, "The quotation link has changed.");
@@ -599,6 +652,10 @@ export class Ledger {
         const prev = c.id === undefined ? undefined : find(c.id);
         if (prev) {
           check(
+            !prev.purchaseOrderId || prev.partyId === partyId,
+            "Keep the supplier from the linked purchase order.",
+          );
+          check(
             prev.status === "draft" && prev.kind === kind,
             "Only drafts of the same kind can be edited.",
           );
@@ -619,6 +676,7 @@ export class Ledger {
         const invoice: Invoice = {
           ...fields,
           ...(quote ? { quotationId: quote.id, quotationTerms: quote.terms } : {}),
+          ...(prev?.purchaseOrderId ? { purchaseOrderId: prev.purchaseOrderId } : {}),
           id: c.id ?? NodeCrypto.randomUUID(),
           kind,
           paid: 0,
@@ -729,6 +787,16 @@ export class Ledger {
           "This payment cannot be reversed.",
         );
         writable(payment.date);
+        if (payment.method === "bank") {
+          const books = this.snapshot(id);
+          const used = matchedPostingIds(books.reconciliations);
+          check(
+            !books.postings.some(
+              (p) => p.account === "Bank" && p.groupId === payment.id && used.has(p.id),
+            ),
+            "Undo the bank match before reversing this payment.",
+          );
+        }
         this.post(
           invoice,
           payment.date,
@@ -738,6 +806,35 @@ export class Ledger {
         );
         this.put(id, "invoices", { ...invoice, paid: invoice.paid - payment.amount });
         return this.put(id, "payments", { ...payment, reversed: true });
+      }
+      case "allocatePayment": {
+        date(c.date);
+        writable(c.date);
+        const reference = field(c.reference);
+        let parts;
+        try {
+          parts = validateAllocation(this.snapshot(id), c, today());
+        } catch (err) {
+          throw new Problem(err instanceof Error ? err.message : "Invalid allocation.");
+        }
+        const batchId = NodeCrypto.randomUUID();
+        for (const { invoice, amount } of parts) {
+          this.recordPayment(invoice, {
+            batchId,
+            amount,
+            date: c.date,
+            method: c.method,
+            reference,
+          });
+        }
+        describe(
+          (c.kind === "sale" ? "Receipt" : "Payment") +
+            " · " +
+            parts.length +
+            (parts.length === 1 ? " document" : " documents") +
+            (reference ? " · " + reference : ""),
+        );
+        return batchId;
       }
       case "pay": {
         const p = c.payment;
@@ -754,27 +851,36 @@ export class Ledger {
             p.amount <= invoice.total - invoice.paid - (invoice.credited ?? 0),
           "Enter a positive amount within the outstanding balance.",
         );
-        const payment: Payment = {
-          id: NodeCrypto.randomUUID(),
-          invoiceId: invoice.id,
-          partyId: invoice.partyId,
+        return this.recordPayment(invoice, {
           date: p.date,
           method: p.method,
           amount: p.amount,
           reference: field(p.reference),
-        };
-        this.post(
-          invoice,
-          p.date,
-          (invoice.kind === "sale" ? "Receipt " : "Payment ") + invoice.number,
-          payment,
-        );
-        this.put(id, "invoices", { ...invoice, paid: invoice.paid + p.amount });
-        return this.put(id, "payments", payment);
+        });
       }
       default:
         throw new Problem("Unknown command.");
     }
+  }
+  private recordPayment(
+    invoice: Invoice,
+    values: Omit<Payment, "id" | "invoiceId" | "partyId" | "reversed">,
+  ) {
+    const id = invoice.company.id;
+    const payment: Payment = {
+      ...values,
+      id: NodeCrypto.randomUUID(),
+      invoiceId: invoice.id,
+      partyId: invoice.partyId,
+    };
+    this.post(
+      invoice,
+      payment.date,
+      (invoice.kind === "sale" ? "Receipt " : "Payment ") + invoice.number,
+      payment,
+    );
+    this.put(id, "invoices", { ...invoice, paid: invoice.paid + payment.amount });
+    return this.put(id, "payments", payment);
   }
   private post(
     invoice: Invoice,
@@ -791,6 +897,7 @@ export class Ledger {
       this.put(invoice.company.id, "postings", {
         id: NodeCrypto.randomUUID(),
         groupId,
+        ...(reverse && source && "method" in source ? { reversesPaymentId: source.id } : {}),
         invoiceId: invoice.id,
         partyId: invoice.partyId,
         date,

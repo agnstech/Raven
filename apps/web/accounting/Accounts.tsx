@@ -1,3 +1,4 @@
+import { DateField } from "./DateField";
 import { useState, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   BookOpen,
   Pencil,
 } from "lucide-react";
+import { InlineButton } from "~/components/ui/button";
 import { displayDate, type ScreenProps, type Invoice, type Party, type Posting } from "./books";
 import { status } from "./Common";
 import {
@@ -21,6 +23,7 @@ import {
 } from "./financialStatements";
 import type { VoucherKind } from "./vouchers";
 import { ControlSelect } from "./ControlSelect";
+import { PartyStatement, PaymentReceipt } from "./PartyDocuments";
 import "./accounts.css";
 
 type Cell = string | number | bigint;
@@ -163,12 +166,13 @@ function usePeriod(month?: string, closingOnly = false) {
       <div className="ac-tools">
         {!closingOnly && (
           <label>
-            From <input type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
+            From{" "}
+            <DateField type="date" value={from} max={to} onChange={(e) => start(e.target.value)} />
           </label>
         )}
         <label>
           {closingOnly ? "As of" : "To"}{" "}
-          <input
+          <DateField
             type="date"
             min={closingOnly ? "" : from}
             value={to}
@@ -352,24 +356,32 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
             address: party.address,
           }).map(([name, value]) => (value ? <p key={name}>{value}</p> : null))}
         </div>
-        <div>
-          <span>
-            <ArrowDownLeft size={16} />
-            To receive
-          </span>
-          <strong>{money(b.sale)}</strong>
-        </div>
-        <div>
-          <span>
-            <ArrowUpRight size={16} />
-            To pay
-          </span>
-          <strong>{money(b.purchase)}</strong>
-        </div>
+        {(["sale", "purchase"] as const).map((kind) => (
+          <div key={kind}>
+            <span>
+              {kind === "sale" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+              {kind === "sale" ? "To receive" : "To pay"}
+            </span>
+            <strong>{money(b[kind])}</strong>
+            {b[kind] > 0 && (
+              <InlineButton
+                disabled={p.busy}
+                onClick={() => p.go({ page: "allocate", kind, partyId: party.id })}
+              >
+                {kind === "sale" ? "Allocate receipt" : "Allocate payment"}
+              </InlineButton>
+            )}
+          </div>
+        ))}
       </div>
       <div className="ac-row">
         <Tabs options={["Invoices", "Statement"]} value={tab} onChange={change} />
-        {period.controls}
+        <div className="ac-tools">
+          {period.controls}
+          {tab === "Statement" && (
+            <PartyStatement books={p.books} party={party} from={period.from} to={period.to} />
+          )}
+        </div>
       </div>
       {!period.invalid &&
         (tab === "Statement" ? (
@@ -841,21 +853,18 @@ function Ledger(p: ScreenProps) {
   );
 }
 function Payments(p: ScreenProps) {
-  const [tab, change] = useState("All"),
-    [q, set] = useState(""),
-    [adding, toggle] = useState(false);
+  const [tab, change] = useState("Active"),
+    [q, set] = useState("");
   const period = usePeriod(p.route.page === "payments" ? p.route.month : undefined),
     l = links(p);
   const invoices = new Map(p.books.invoices.map((i) => [i.id, i]));
-  const [choice, choose] = useState("");
-  const selected = invoices.get(choice);
-  const open = p.books.invoices.filter((i) => due(i) > 0).sort(byDate);
+  const reversed = tab === "Reversed";
   const rows = p.books.payments
-    .filter((x) => !x.reversed && period.includes(x))
+    .filter((x) => !!x.reversed === reversed && period.includes(x))
     .map((x) => ({ ...x, type: invoices.get(x.invoiceId)?.kind === "sale" ? "Received" : "Paid" }))
     .filter(
       (x) =>
-        (tab === "All" || x.type === tab) &&
+        (tab === "Active" || reversed || x.type === tab) &&
         matches(q, l.party(x.partyId), l.number(x.invoiceId), x.reference, x.method),
     )
     .sort(byDate)
@@ -864,90 +873,47 @@ function Payments(p: ScreenProps) {
   return (
     <>
       <Heading title="Invoice payments">
-        <Export
-          name="invoice-payments"
-          rows={[
-            headers,
-            ...rows.map((x) => [
-              x.date,
-              l.party(x.partyId),
-              l.number(x.invoiceId),
-              x.type,
-              x.method,
-              x.reference,
-              x.amount,
-            ]),
-          ]}
-        />
-        <button className="ac-btn primary" aria-expanded={adding} onClick={() => toggle(!adding)}>
-          {adding ? (
-            "Cancel"
-          ) : (
-            <>
-              <Plus size={16} />
-              New payment
-            </>
-          )}
+        {!reversed && (
+          <Export
+            name="invoice-payments"
+            rows={[
+              headers,
+              ...rows.map((x) => [
+                x.date,
+                l.party(x.partyId),
+                l.number(x.invoiceId),
+                x.type,
+                x.method,
+                x.reference,
+                x.amount,
+              ]),
+            ]}
+          />
+        )}
+        <button
+          className="ac-btn primary"
+          disabled={p.busy}
+          onClick={() => p.go({ page: "allocate" })}
+        >
+          <Plus size={16} />
+          New payment
         </button>
       </Heading>
       <small>
-        This list shows active invoice receipts and payments. Record expenses and transfers in{" "}
+        Apply a payment to one or more invoices or bills. Record expenses and transfers in{" "}
         <button className="ac-link" onClick={() => p.go({ page: "vouchers" })}>
           Vouchers
         </button>
         .
       </small>
-      {adding &&
-        (open.length ? (
-          <div className="ac-picker">
-            <label>
-              Choose an outstanding invoice
-              <ControlSelect
-                value={selected && due(selected) > 0 ? choice : ""}
-                disabled={p.busy}
-                onChange={(e) => choose(e.target.value)}
-              >
-                <option value="" disabled>
-                  Select invoice…
-                </option>
-                {open.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.kind === "sale" ? "Receive" : "Pay"} · {i.number} · {l.party(i.partyId)} ·{" "}
-                    {money(due(i))}
-                  </option>
-                ))}
-              </ControlSelect>
-            </label>
-            <button
-              className="ac-btn primary"
-              disabled={p.busy || !selected || due(selected) <= 0}
-              onClick={() => {
-                if (selected && due(selected) > 0) {
-                  toggle(false);
-                  choose("");
-                  p.pay(selected);
-                }
-              }}
-            >
-              Continue
-            </button>
-          </div>
-        ) : (
-          <Empty
-            title="No outstanding invoices"
-            detail="Issue a sale or purchase before recording a payment."
-          >
-            <NewInvoice p={p} />
-          </Empty>
-        ))}
       <div className="ac-row">
-        <Tabs options={["All", "Received", "Paid"]} value={tab} onChange={change} />
+        <Tabs options={["Active", "Received", "Paid", "Reversed"]} value={tab} onChange={change} />
         <Find label="Search payments" value={q} set={set} />
       </div>
       {period.controls}
       {!period.invalid &&
         (rows.length ? (
-          <Grid headers={headers} numeric={["Amount"]}>
+          <Grid headers={[...headers, "Print"]} numeric={["Amount"]}>
             {rows.map((x) => (
               <tr key={x.id}>
                 <td>{displayDate(x.date)}</td>
@@ -965,38 +931,40 @@ function Payments(p: ScreenProps) {
                 </td>
                 <td className="capitalize">{x.method}</td>
                 <td>{x.reference || "—"}</td>
-                <td className="ac-num">{money(x.amount)}</td>
+                <td className="ac-num">
+                  {x.reversed ? <s>{money(x.amount)}</s> : money(x.amount)}
+                </td>
+                <td className="pd-action">
+                  <PaymentReceipt books={p.books} payment={x} />
+                </td>
               </tr>
             ))}
           </Grid>
-        ) : q || tab !== "All" || period.from || period.to ? (
+        ) : q || tab !== "Active" || period.from || period.to ? (
           <Empty title="No matching payments" detail="Try another period or clear the filters.">
             <button
               className="ac-btn"
               onClick={() => {
                 period.reset();
-                change("All");
+                change("Active");
                 set("");
               }}
             >
               Clear filters
             </button>
           </Empty>
+        ) : p.books.invoices.some((i) => due(i) > 0) ? (
+          <Empty
+            title="No active payments"
+            detail="Use New payment to settle open invoices or bills."
+          />
         ) : (
-          !adding && (
-            <Empty
-              title="No payments yet"
-              detail="Track money received from customers and paid to suppliers."
-            >
-              {open.length ? (
-                <button className="ac-btn" onClick={() => toggle(true)}>
-                  Choose invoice
-                </button>
-              ) : (
-                <NewInvoice p={p} />
-              )}
-            </Empty>
-          )
+          <Empty
+            title="No outstanding invoices"
+            detail="Issue a sale or purchase to record a payment."
+          >
+            <NewInvoice p={p} />
+          </Empty>
         ))}
     </>
   );

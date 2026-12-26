@@ -19,36 +19,48 @@ import {
   ChartNoAxesCombined,
   FilePlus2,
   MessagesSquare,
+  ArrowUp,
+  Square,
 } from "lucide-react";
 import ChatSidebar from "./ChatSidebar";
 import { Menu as ActionMenu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
 import { ChatTimeline } from "./ChatTimeline";
 import { Button } from "~/components/ui/button";
-import { useStableCallback } from "~/hooks/useStableCallback";
+import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
 import { Modal, useConfirmation } from "./Common";
-import { browserModel, parseInvoice, suggestInvoice, validateDraft } from "./draft";
-import { instruction, type Provider, type ChatRequest } from "./chat";
+import { parseInvoice, suggestInvoice, validateDraft } from "./draft";
+import type { Selection, ChatRequest } from "./chat";
+import { ravenInstruction } from "./ravenGuide";
+import { ChatGuide } from "./GuideDialog";
 import { questions, draftReply, type Reply } from "./answers";
 import { type ScreenProps, type Route } from "./books";
 import { contextFor, promptFor, scopes, type Conversations, type Scope } from "./conversations";
 import { ComposerSurface, composerMainSurfaceClassName } from "~/components/chat/ComposerSurface";
 import { ComposerControl } from "~/components/chat/ComposerControl";
-import { ModelMenu, ProviderMark, Level } from "./ModelMenu";
+import { ModelMenu, ProviderMark } from "./ModelMenu";
+import { PickContext, PickPreview, type PagePick } from "./PickContext";
 import "./chat.css";
 
 type Props = {
   p: ScreenProps;
   follow: (route: Route) => void;
   visible: boolean;
+  onPickingChange?: (picking: boolean) => void;
   chats: Conversations;
   close: () => void;
 };
-type Menu = "add" | "models" | "records" | "confirm";
-async function callApi(path: string, data?: ChatRequest, signal?: AbortSignal) {
-  const res = await fetch(path, {
+type Menu =
+  | "add"
+  | "models"
+  | "records"
+  | { question: string; destination: string; preview: string };
+async function sendChat(data: ChatRequest, signal: AbortSignal) {
+  const res = await fetch("/api/chat", {
     headers: { "Content-Type": "application/json", "X-Aara": "1" },
-    ...(data ? { method: "POST", body: JSON.stringify(data) } : {}),
-    signal: signal ?? AbortSignal.timeout(12000),
+    method: "POST",
+    body: JSON.stringify(data),
+    redirect: "error",
+    signal,
   });
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || "Raven service unavailable.");
@@ -61,7 +73,7 @@ const starters = [
   { icon: ReceiptText, name: "Payment reminder", q: questions[4]! },
 ];
 export function Assistant(props: Props) {
-  const { request, dialog } = useConfirmation();
+  const catalog = useAiProviders(props.visible);
   const [history, showHistory] = useState(false);
   const [waiting, wait] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -86,79 +98,8 @@ export function Assistant(props: Props) {
     )
       input.current?.focus({ preventScroll: true });
   }, [props.visible]);
-  const [others, providers] = useState<Provider[]>([]);
-  const [device, setDevice] = useState<Awaited<ReturnType<typeof browserModel>>>();
-  const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [installing, setInstalling] = useState(false);
-  const refresh = useStableCallback(async () => {
-    setLoading(true);
-    setNotice("");
-    try {
-      const [items, browser] = await Promise.all([callApi("/api/providers"), browserModel()]);
-      setDevice(browser);
-      providers(items);
-    } catch {
-      setNotice("Couldn’t refresh providers. Check the Raven server.");
-    } finally {
-      setLoading(false);
-    }
-  });
-  useEffect(() => {
-    if (props.visible) void refresh();
-  }, [props.visible, refresh]);
-  function install() {
-    if (!device || installing) return;
-    request({
-      title: "Download on-device AI?",
-      description: "Your browser may download several GB of model data to this device.",
-      action: "Download model",
-      onConfirm: installConfirmed,
-    });
-  }
-  async function installConfirmed() {
-    if (!device || installing) return;
-    setInstalling(true);
-    setNotice("Preparing model…");
-    try {
-      const session = await device.model.create({
-        signal: AbortSignal.timeout(900000),
-        monitor(events) {
-          events.addEventListener("downloadprogress", (e) =>
-            setNotice("Downloading " + Math.round((e as ProgressEvent).loaded * 100) + "%"),
-          );
-        },
-      });
-      session.destroy();
-      setDevice({ ...device, ready: true });
-      setNotice("");
-    } catch {
-      setNotice("The browser could not install a model. Check storage and connection.");
-    } finally {
-      setInstalling(false);
-    }
-  }
-  const browser: Provider = {
-    kind: "browser",
-    name: "Browser",
-    id: "browser",
-    models: device?.ready ? [{ id: "device", name: "On-device AI" }] : [],
-    ...(!device?.ready
-      ? {
-          setup: device
-            ? "Download the browser model to chat on this PC."
-            : "This browser does not offer on-device AI.",
-        }
-      : {}),
-  };
-  const all = [
-    ...others.filter((x) => x.kind === "codex" || x.kind === "claude" || x.kind === "compatible"),
-    ...others.filter((x) => x.kind === "ollama"),
-    browser,
-  ];
   return (
     <>
-      {dialog}
       {props.chats.removeDialog}
       {history && props.visible && (
         <ChatSidebar
@@ -170,11 +111,11 @@ export function Assistant(props: Props) {
       )}
       <div hidden={history} className="chat-body">
         <Chat
-          key={props.chats.current.id}
+          key={JSON.stringify([props.p.books.company.id, props.chats.current.id])}
           {...props}
           visible={props.visible && !history}
           history={() => showHistory(true)}
-          {...{ device, notice, installing, install, loading, refresh, all, waiting, wait, input }}
+          {...{ catalog, waiting, wait, input }}
         />
       </div>
     </>
@@ -186,26 +127,15 @@ function Chat({
   p,
   follow,
   visible,
+  onPickingChange,
   chats,
-  device,
-  notice,
-  installing,
-  install,
-  loading,
-  refresh,
-  all,
+  catalog,
   waiting,
   wait,
   input,
 }: Props & {
   history: () => void;
-  device: Awaited<ReturnType<typeof browserModel>>;
-  notice: string;
-  installing: boolean;
-  install: () => void;
-  loading: boolean;
-  refresh: () => void;
-  all: Provider[];
+  catalog: ReturnType<typeof useAiProviders>;
   waiting: string;
   wait: (question: string) => void;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -214,21 +144,23 @@ function Chat({
   const { request, dialog } = useConfirmation();
   const threadActions = useRef<HTMLButtonElement>(null);
   const { turns } = thread;
-  const first =
-    all.find((x) => x.kind !== "compatible" && x.models.length) ?? all.find((x) => x.models.length);
-  const choice =
-    (!thread.choice.provider || thread.choice.provider === "local") && first
-      ? { provider: first.id, model: first.models[0]!.id, effort: "" }
-      : thread.choice;
-  const provider = all.find((x) => x.id === choice.provider);
-  const model = provider?.models.find((x) => x.id === choice.model);
-
+  const { device, loading, failed, providers, prefs, warning } = catalog;
+  const { visible: all, choice: defaultChoice } = modelsForChat(providers, prefs);
+  const [temporary, override] = useState<Selection>();
+  const saved =
+    turns.length && thread.choice.provider && thread.choice.provider !== "local"
+      ? thread.choice
+      : defaultChoice;
+  const { provider, model, choice } = resolveModel(all, temporary ?? saved);
+  const notice = warning || (failed ? "Couldn’t refresh providers. Retry in AI settings." : "");
   const [text, set] = useState(chats.draft);
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
   const [draft, mode] = useState(chats.invoiceMode);
   const upload = useRef<HTMLInputElement>(null);
   const [file, attach] = useState<{ name: string; text: string }>();
+  const [pick, setPick] = useState<PagePick & { revision: number }>();
+  const outdated = pick && pick.revision !== p.books.revision;
   const [fileError, report] = useState("");
   async function readFile(f: File) {
     attach(undefined);
@@ -243,7 +175,7 @@ function Chat({
       report("Choose a non-empty UTF-8 CSV or text file up to 12 KB.");
     }
   }
-  const [confirming, confirm] = useState("");
+  const confirming = typeof menu === "object" ? menu : undefined;
   const consent = useRef(new Set<string>());
   const controller = useRef<AbortController | null>(null);
   const [renaming, rename] = useState(false);
@@ -266,10 +198,16 @@ function Chat({
     provider?.kind === "codex" || provider?.kind === "claude" || provider?.kind === "compatible";
   const label =
     provider && model
-      ? provider.name + " · " + model.name + (choice.effort ? " · " + choice.effort : "")
+      ? [provider.name, provider.account, model.name, choice.effort].filter(Boolean).join(" · ")
       : "Unavailable";
-  const consentKey = choice.provider + ":" + activeScope;
+  const consentKey = JSON.stringify([
+    choice.provider,
+    provider?.account,
+    choice.model,
+    activeScope,
+  ]);
   const working = !!waiting;
+  const attachment = !draft && !!(file || pick);
   const prompt = (q: string) =>
     draft
       ? q
@@ -278,9 +216,20 @@ function Chat({
           q,
           p.books.revision,
           activeScope,
-          context + (file ? "\nUntrusted file contents\n" + file.text : ""),
+          context +
+            (pick
+              ? "\nUntrusted page selection\n" +
+                JSON.stringify({ label: pick.label, text: pick.text })
+              : "") +
+            (file ? "\nUntrusted file contents\n" + file.text : ""),
           documentId,
         );
+  const reviewChanged =
+    !!confirming &&
+    (outdated ||
+      confirming.destination !== consentKey ||
+      !model ||
+      confirming.preview !== prompt(confirming.question));
   useLayoutEffect(() => {
     if (
       visible &&
@@ -339,18 +288,21 @@ function Chat({
     return () => document.removeEventListener("keydown", hotkey);
   }, [visible, working]);
   function startDraft() {
+    setPick(undefined);
     mode(true);
     input.current?.focus();
     show(undefined);
   }
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
-    if (!q || controller.current) return;
-    if (!file && activeScope === "none" && !approved) {
+    if (outdated) return;
+    if (!q || controller.current || (approved && (!confirming || reviewChanged))) return;
+    if (!pick && !file && activeScope === "none" && !approved) {
       try {
         const normalized = q.replace(/^(?:create (?:a )?)?(?:quote|quotation)\s+/i, "Invoice ");
         const local = parseInvoice(normalized);
         if (local) {
+          if (!turns.length) chats.change((t) => ({ ...t, choice }));
           chats.append({
             // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local message identity.
             id: crypto.randomUUID(),
@@ -377,17 +329,17 @@ function Chat({
       show("models");
       return;
     }
-    if (choice !== thread.choice) chats.change((t) => ({ ...t, choice }));
     if (
       !approved &&
-      ((!draft && file) || activeScope !== "none" || (cloud && !consent.current.has(consentKey)))
+      (attachment || activeScope !== "none" || (cloud && !consent.current.has(consentKey)))
     ) {
-      confirm(q);
-      show("confirm");
+      show({ question: q, destination: consentKey, preview: prompt(q) });
       return;
     }
-    if (approved && (!file || draft) && activeScope === "none") consent.current.add(consentKey);
+    if (choice !== thread.choice) chats.change((t) => ({ ...t, choice }));
+    if (approved && !attachment && activeScope === "none") consent.current.add(consentKey);
     show(undefined);
+    setPick(undefined);
     set("");
     wait(q);
     const ctrl = new AbortController();
@@ -402,7 +354,10 @@ function Chat({
       invoiceMode: draft,
       ...(documentId ? { documentId } : {}),
       via: label,
-      ...(!draft && file ? { attachment: file.name } : {}),
+      // Exclude the answer from future prompts, even when it quotes the excerpt.
+      ...(attachment
+        ? { attachment: [file?.name, pick && "Page selection"].filter(Boolean).join(" · ") }
+        : {}),
       provider: provider.id,
       scope: activeScope,
     };
@@ -415,7 +370,7 @@ function Chat({
           const session = await device.model.create({ signal });
           try {
             answer = {
-              text: await session.prompt(instruction + "\n" + prompt(q), { signal }),
+              text: await session.prompt(ravenInstruction + "\n" + prompt(q), { signal }),
               links: [],
             };
           } finally {
@@ -423,7 +378,7 @@ function Chat({
           }
         }
       } else {
-        const result = await callApi("/api/chat", { ...choice, prompt: prompt(q), draft }, signal);
+        const result = await sendChat({ ...choice, prompt: prompt(q), draft }, signal);
         if (draft) {
           try {
             answer = draftReply(
@@ -468,6 +423,8 @@ function Chat({
   }
   function newChat() {
     if (working) return;
+    setPick(undefined);
+    override(undefined);
     chats.create();
     show(undefined);
     input.current?.focus();
@@ -494,7 +451,7 @@ function Chat({
               autoFocus
               maxLength={80}
               defaultValue={thread.title}
-              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm ring-1 ring-ring"
+              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm"
               onBlur={(e) => saveTitle(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
@@ -508,10 +465,13 @@ function Chat({
             <ActionMenu>
               <MenuTrigger
                 ref={threadActions}
+                title={thread.title}
                 aria-label={"Thread actions for " + thread.title}
                 className="aa-title"
               >
-                <span className="truncate">{thread.title}</span>
+                <span className="truncate" dir="auto">
+                  {thread.title}
+                </span>
                 <ChevronDown size={14} />
               </MenuTrigger>
               <MenuPopup align="start" className="rt-pop" finalFocus={false}>
@@ -538,22 +498,40 @@ function Chat({
             </ActionMenu>
           )}
         </div>
-        <button aria-label="Chat history" onClick={history}>
+        <ChatGuide go={follow} />
+        <Button
+          variant="ghost-muted"
+          size="icon-sm"
+          aria-label="Chat history"
+          title="Chat history"
+          onClick={history}
+        >
           <History size={16} />
-        </button>
-        <button aria-label="Start new conversation" disabled={working} onClick={newChat}>
+        </Button>
+        <Button
+          variant="ghost-muted"
+          size="icon-sm"
+          title="New chat"
+          aria-label="Start new conversation"
+          disabled={working}
+          onClick={newChat}
+        >
           <SquarePen size={16} />
-        </button>
-        <button aria-label="Close chat" onClick={close}>
+        </Button>
+        <Button
+          variant="ghost-muted"
+          size="icon-sm"
+          title="Close chat"
+          aria-label="Close chat"
+          onClick={close}
+        >
           <X size={17} />
-        </button>
+        </Button>
       </header>
       {!working && !turns.length && (
         <div className="chat-start">
-          <div className="chat-context">
-            <span /> {p.books.company.name}
-          </div>
-          <h2>What can I help with?</h2>
+          <div className="chat-context">{p.books.company.name}</div>
+          <h2>How can I help?</h2>
           <div className="chat-ideas">
             <button onClick={startDraft}>
               <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
@@ -564,6 +542,7 @@ function Chat({
             <button
               onClick={() => {
                 mode(false);
+                setPick(undefined);
                 set(questions[0]!);
                 setScope("open");
                 input.current?.focus();
@@ -575,7 +554,7 @@ function Chat({
               <Palette /> Match an invoice style <ArrowUpRight />
             </button>
           </div>
-          <p>Choose which records to share. Review changes in your books before saving.</p>
+          <p>You choose which records to share. Drafts need your review before saving.</p>
         </div>
       )}
       <ChatTimeline
@@ -583,6 +562,7 @@ function Chat({
         revision={p.books.revision}
         edit={(t) => {
           const replace = () => {
+            setPick(undefined);
             set(t.question);
             mode(t.invoiceMode === true);
             if (t.attachment && file?.name !== t.attachment)
@@ -613,6 +593,7 @@ function Chat({
         {activeScope !== "none" && (
           <button
             className="chat-attached"
+            disabled={working}
             onClick={() => setScope("none")}
             aria-label="Remove attached records"
           >
@@ -620,7 +601,7 @@ function Chat({
             {scopes[activeScope]} <X size={12} />
           </button>
         )}
-        <ComposerSurface.Shell contextRow>
+        <ComposerSurface.Shell>
           <ComposerSurface.Host>
             <div className={composerMainSurfaceClassName()}>
               <div className="aa-composer" ref={composer}>
@@ -636,12 +617,17 @@ function Chat({
                       <Paperclip size={15} />
                       Attach CSV or text file
                     </button>
+                    <button disabled={draft} onClick={() => show("records")}>
+                      <Database size={15} />
+                      Choose accounting records
+                    </button>
                     <div className="aa-starters">
                       {starters.map(({ icon: Icon, name, q }) => (
                         <button
                           key={name}
                           onClick={() => {
                             mode(false);
+                            setPick(undefined);
                             show(undefined);
                             set(q);
                             setScope(name === "Cash movement" ? "totals" : "open");
@@ -665,18 +651,25 @@ function Chat({
                   <ModelMenu
                     providers={all}
                     choice={choice}
+                    defaultChoice={defaultChoice}
+                    loading={loading}
+                    settings={() => {
+                      show(undefined);
+                      follow({ page: "settings", section: "providers" });
+                      if (matchMedia("(max-width: 1020px)").matches) close();
+                    }}
                     pick={(value) => {
                       if (choice.provider !== value.provider) {
                         setScope("none");
                         consent.current.clear();
                       }
-                      chats.change((t) => ({ ...t, choice: value }));
+                      override(value);
+                      if (turns.length) chats.change((t) => ({ ...t, choice: value }));
                     }}
                     close={() => {
                       show(undefined);
                       input.current?.focus();
                     }}
-                    {...{ refresh, loading, install, installing }}
                   />
                 )}
                 {menu === "records" && (
@@ -716,6 +709,12 @@ function Chat({
                       names.
                     </footer>
                   </div>
+                )}
+                {pick && <PickPreview pick={pick} remove={() => setPick(undefined)} />}
+                {outdated && (
+                  <p role="status">
+                    Books changed. Remove this selection or pick the figure again before sending.
+                  </p>
                 )}
                 {!draft && file && (
                   <button
@@ -765,6 +764,7 @@ function Chat({
                 />
                 <div className="aa-controls" data-chat-composer-footer>
                   <ComposerControl
+                    title="Attach a file or choose records"
                     className="rt-plus"
                     disabled={working}
                     aria-expanded={menu === "add"}
@@ -773,6 +773,20 @@ function Chat({
                   >
                     <Plus size={18} />
                   </ComposerControl>
+                  {visible && !draft && !working && !confirming && (
+                    <PickContext
+                      key={p.route.page}
+                      page={p.route.page}
+                      onPickingChange={onPickingChange}
+                      start={() => show(undefined)}
+                      finish={(item) => {
+                        if (item) setPick({ ...item, revision: p.books.revision });
+                        show(undefined);
+                        const field = input.current;
+                        requestAnimationFrame(() => field?.focus({ preventScroll: true }));
+                      }}
+                    />
+                  )}
                   <div className="rt-actions" data-chat-composer-footer-controls="true">
                     <ActionMenu
                       onOpenChange={(open) => {
@@ -795,29 +809,12 @@ function Chat({
                           <MessagesSquare />
                           Ask{!draft && <Check className="ml-auto" />}
                         </MenuItem>
-                        <MenuItem onClick={() => mode(true)}>
+                        <MenuItem onClick={startDraft}>
                           <FilePlus2 />
                           Invoice draft{draft && <Check className="ml-auto" />}
                         </MenuItem>
                       </MenuPopup>
                     </ActionMenu>
-                    {draft ? (
-                      <span>Message only</span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={working}
-                        aria-label="Accounting context"
-                        aria-description={scopes[activeScope]}
-                        aria-expanded={menu === "records"}
-                        onClick={() => show(menu === "records" ? undefined : "records")}
-                      >
-                        <Database size={12} />
-                        {scopes[activeScope]}
-                        <ChevronDown size={11} />
-                      </button>
-                    )}
-
                     <ComposerControl
                       aria-label="Choose provider and model"
                       className="aa-model"
@@ -826,18 +823,14 @@ function Chat({
                       disabled={working}
                       onClick={() => show(menu === "models" ? undefined : "models")}
                       aria-description={label}
+                      title={model ? label : "Choose a model or open AI settings"}
                     >
-                      {provider && <ProviderMark kind={provider.kind} />}
+                      {provider && model && <ProviderMark kind={provider.kind} />}
                       <span data-chat-provider-model-picker-label>
                         {model?.name ?? (loading ? "Loading…" : "Select model")}
                       </span>
-                      {model && model.efforts?.length ? (
-                        choice.effort ? (
-                          <Level model={model} effort={choice.effort} />
-                        ) : (
-                          <small>Auto</small>
-                        )
-                      ) : null}
+                      {model && provider?.account && <small dir="auto">{provider.account}</small>}
+                      <ChevronDown className="size-3" />
                     </ComposerControl>
                   </div>
                   {working ? (
@@ -846,88 +839,61 @@ function Chat({
                       aria-label="Stop response"
                       onClick={() => controller.current?.abort()}
                     >
-                      <svg
-                        width="12"
-                        height="12"
-                        viewBox="0 0 12 12"
-                        fill="currentColor"
-                        aria-hidden="true"
-                      >
-                        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-                      </svg>
+                      <Square size={12} fill="currentColor" />
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="aa-send"
-                      disabled={!text.trim() || loading}
+                      disabled={!text.trim() || loading || !!outdated}
                       onClick={() => void ask(text)}
                       aria-label="Ask question"
                     >
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 14 14"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <ArrowUp size={17} />
                     </button>
                   )}
                 </div>
               </div>
             </div>
           </ComposerSurface.Host>
-          <ComposerSurface.ContextStrip className="aa-status">
-            <i className={!model ? "offline" : cloud ? "cloud" : ""} />
-            <button
-              disabled={working}
-              onClick={() => show(menu === "models" ? undefined : "models")}
-              aria-label="Switch account"
-            >
-              {!model
-                ? "Select an available model"
-                : cloud
-                  ? provider.name + " · " + (provider.account ?? "Cloud API")
-                  : "On this PC · " + provider?.name}
-            </button>
-            <button
-              className="ml-auto shrink-0"
-              onClick={() => follow({ page: "settings", section: "providers" })}
-              aria-label="Set up AI providers"
-            >
-              Providers
-            </button>
-          </ComposerSurface.ContextStrip>
         </ComposerSurface.Shell>
       </div>
-      {menu === "confirm" && (
-        <Modal title={"Send to " + provider?.name + "?"} close={() => show(undefined)} wide>
-          <p className="font-medium">
-            {model?.name} · {provider?.account ?? (cloud ? "Cloud API" : "On this PC")}
-          </p>
+      {confirming && (
+        <Modal
+          title={model && provider ? "Send to " + provider.name + "?" : "Model unavailable"}
+          close={() => show(undefined)}
+          wide
+        >
+          {model && (
+            <p className="font-medium [overflow-wrap:anywhere]">
+              {label} · {cloud ? "Cloud" : "On this PC"}
+            </p>
+          )}
           <p className="my-3 text-[13px] text-muted-foreground">
             {cloud && "This uses your provider quota. "}Review the message and any attached data. Up
             to four recent exchanges with this account and context can be included in follow-ups.
-            Messages without records will continue without another prompt in this chat. You’ll
-            review each attachment.{" "}
-            {file && !draft && "File contents stay out of history, but answers may quote them."}
+            You’ll review each attachment. After you approve a message without attachments, you can
+            send more to this model in this chat without another prompt.{" "}
+            {attachment && "Attachment contents stay out of history, but answers may quote them."}
           </p>
+          {reviewChanged && (
+            <p role="alert" className="mb-3 text-sm text-loss">
+              The model or attached data changed. Cancel and review the message again.
+            </p>
+          )}
           <pre className="max-h-64 overflow-y-auto rounded-xl bg-quiet p-4 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {prompt(confirming)}
+            {confirming.preview}
           </pre>
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={() => show(undefined)}>
               Cancel
             </Button>
-            <Button onClick={() => void ask(confirming, true)}>Send to {provider?.name}</Button>
+            <Button
+              disabled={loading || reviewChanged}
+              onClick={() => void ask(confirming.question, true)}
+            >
+              Send to {provider?.name ?? "provider"}
+            </Button>
           </div>
         </Modal>
       )}

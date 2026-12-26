@@ -58,6 +58,24 @@
 .re-bank td .ac-link {
   white-space: nowrap;
 }
+.re-allocations {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.re-allocations summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.re-allocations > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 5px;
+}
+.re-allocations > div span:last-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .re-in {
   color: #6ee5b0;
 }

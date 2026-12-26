@@ -65,6 +65,54 @@ NodeTest.test(
 );
 
 NodeTest.test(
+  "an upgrade from the quotation release takes exactly one pre-order snapshot",
+  async (t) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-before-orders-"));
+    t.after(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+    const path = NodePath.join(dir, "books.sqlite");
+    const ledger = new Ledger(path);
+    try {
+      ledger.execute({
+        companyId: null,
+        revision: 0,
+        requestId: NodeCrypto.randomUUID(),
+        command: {
+          type: "createCompany",
+          details: { ...emptyDetails, name: "Before orders" },
+          prefix: "INV",
+        },
+      });
+    } finally {
+      ledger.close();
+    }
+    const legacy = new NodeSqlite.DatabaseSync(path);
+    try {
+      legacy.exec("DROP INDEX order_bill; DROP INDEX order_number;");
+    } finally {
+      legacy.close();
+    }
+    await backupBeforeUpgrade(dir);
+    new Ledger(path).close();
+    await backupBeforeUpgrade(dir);
+    const folder = NodePath.join(dir, "backups");
+    const snapshots = NodeFS.readdirSync(folder);
+    NodeAssert.equal(snapshots.length, 1);
+    const old = new NodeSqlite.DatabaseSync(NodePath.join(folder, snapshots[0]!), {
+      readOnly: true,
+    });
+    try {
+      NodeAssert.equal(
+        old.prepare("SELECT name FROM sqlite_schema WHERE name='order_bill'").get(),
+        undefined,
+      );
+      NodeAssert.equal(old.prepare("SELECT quotes FROM companies").get()?.quotes, 0);
+    } finally {
+      old.close();
+    }
+  },
+);
+
+NodeTest.test(
   "daily snapshots restore stock and reconciled vouchers from the WAL into a new directory",
   async (t) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aara-recovery-"));
@@ -123,6 +171,8 @@ NodeTest.test(
       });
       await Promise.all([backups.run(day), backups.run(day)]);
       const bytes = NodeFS.readFileSync(first);
+      NodeAssert.equal(backups.status().verified?.name, "books-2026-01-01.sqlite");
+      NodeAssert.equal(backups.status().verified?.bytes, bytes.length);
       execute(snapshot, {
         type: "unreconcileBank",
         id: snapshot.reconciliations[0]!.id,
@@ -139,6 +189,19 @@ NodeTest.test(
       NodeAssert.deepEqual(NodeFS.readFileSync(first), bytes);
       await backups.run(new Date(2026, 0, 2));
       NodeAssert.equal(NodeFS.readdirSync(folder).length, 2);
+      const damaged = NodePath.join(folder, "books-2026-01-02.sqlite");
+      NodeFS.writeFileSync(damaged, "incomplete");
+      await backups.run(new Date(2026, 0, 2));
+      NodeAssert.deepEqual(backups.status(), {
+        failed: true,
+        verified: undefined,
+        unreadable: "books-2026-01-02.sqlite",
+      });
+      NodeAssert.equal(NodeFS.readFileSync(damaged, "utf8"), "incomplete");
+      NodeFS.renameSync(damaged, damaged + ".damaged");
+      await backups.run(new Date(2026, 0, 2), true);
+      NodeAssert.equal(backups.status().failed, false);
+      NodeAssert.equal(backups.status().verified?.name, "books-2026-01-02.sqlite");
     } finally {
       await backups.stop();
       ledger.close();

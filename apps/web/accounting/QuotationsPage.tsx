@@ -1,3 +1,5 @@
+import { useLineEntry } from "./useLineEntry";
+import { DateField } from "./DateField";
 import { useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -99,7 +101,12 @@ function Register({ books, go }: ScreenProps) {
         </div>
       )}
       {matches.length ? (
-        <div className="ac-grid qt-register">
+        <div
+          role="region"
+          aria-label="Quotation register"
+          tabIndex={0}
+          className="ac-grid qt-register"
+        >
           <table>
             <thead>
               <tr>
@@ -289,6 +296,9 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
   const [error, fail] = useState("");
   const customers = books.parties.filter((person) => person.role !== "supplier");
   const items = form.rows.map((row) => parse(row, form.taxMode));
+  const entry = useLineEntry(form.rows.length, () =>
+    update({ rows: [...form.rows, line(form.rows.at(-1)!.key + 1)] }),
+  );
   const amount = calculate(items);
   function update(change: Partial<typeof form>) {
     const next = { ...form, ...change };
@@ -420,7 +430,8 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
           </div>
           <label>
             Quotation date
-            <Input
+            <DateField
+              required
               nativeInput
               size="lg"
               type="date"
@@ -438,7 +449,8 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
           </label>
           <label>
             Valid until
-            <Input
+            <DateField
+              required
               nativeInput
               size="lg"
               type="date"
@@ -478,7 +490,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
             />
           </label>
         </div>
-        <div className="qt-lines">
+        <div {...entry.container} className="qt-lines">
           <header className="ac-row">
             <h2>Items</h2>
             <small>Rates exclude tax · INR</small>
@@ -504,6 +516,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
                   )}
                   <Input
                     aria-label={"Description " + (i + 1)}
+                    data-line-description
                     placeholder="Description"
                     maxLength={1000}
                     value={row.description}
@@ -571,12 +584,8 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
             );
           })}
           <div>
-            <Button
-              variant="outline"
-              disabled={form.rows.length >= 500}
-              onClick={() => update({ rows: [...form.rows, line(form.rows.at(-1)!.key + 1)] })}
-            >
-              <Plus /> Add line
+            <Button variant="outline" {...entry.button}>
+              <Plus /> Add line <kbd className="text-xs text-muted-foreground">Ctrl Enter</kbd>
             </Button>
           </div>
         </div>

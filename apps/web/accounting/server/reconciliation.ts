@@ -1,6 +1,9 @@
 import * as NodeCrypto from "node:crypto";
 import type { Books } from "../books.ts";
 import {
+  bankEntries,
+  matchedPostingIds,
+  matchTarget,
   statementError,
   statementKey,
   type Reconciliation,
@@ -26,25 +29,35 @@ export function applyReconciliation(
   )
     throw new Problem("Confirm between 1 and 100 matches at once.");
 
-  const bank = new Map(books.postings.filter((p) => p.account === "Bank").map((p) => [p.id, p]));
-  const used = new Set(books.reconciliations.map((r) => r.postingId));
+  const bank = bankEntries(books);
+  const used = matchedPostingIds(books.reconciliations);
   const saved = new Set(books.reconciliations.map(statementKey));
   const upsert = c.matches.map((input) => {
     if (!input || typeof input !== "object" || Array.isArray(input))
       throw new Problem("Invalid match.");
     const error = statementError(input);
     if (error) throw new Problem(error);
-    const { postingId, date, amount, description, reference } = input;
+    const { postingId, postingIds, date, amount, description, reference } = input;
     const posting = bank.get(postingId);
     if (!posting) throw new Problem("Bank entry not found for this company.", 404);
+    const target = matchTarget(posting);
+    if (
+      target.postingIds
+        ? !Array.isArray(postingIds) ||
+          postingIds.length !== target.postingIds.length ||
+          target.postingIds.some((id, index) => postingIds[index] !== id)
+        : postingIds !== undefined
+    )
+      throw new Problem("Match all allocations of one bank payment together.");
     if (posting.date !== date || posting.debit - posting.credit !== amount)
       throw new Problem("The Bank entry must have the same date, amount and direction.");
     const key = statementKey(input);
-    if (used.has(postingId) || saved.has(key))
+    const ids = target.postingIds ?? [postingId];
+    if (ids.some((id) => used.has(id)) || saved.has(key))
       throw new Problem("This Bank entry or statement row is already matched.", 409);
-    used.add(postingId);
+    for (const id of ids) used.add(id);
     saved.add(key);
-    return { id: NodeCrypto.randomUUID(), postingId, date, amount, description, reference };
+    return { id: NodeCrypto.randomUUID(), ...target, date, amount, description, reference };
   });
   return { upsert, remove: [] };
 }

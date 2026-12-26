@@ -1,11 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, MessagesSquare, RefreshCw } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { useStableCallback } from "~/hooks/useStableCallback";
-import { panel } from "./Common";
+import { panel, useConfirmation } from "./Common";
 import { ProviderMark } from "./ModelMenu";
+import { ControlSelect } from "./ControlSelect";
 import type { Provider } from "./chat";
-import { browserModel } from "./draft";
+import {
+  effortName,
+  kinds,
+  modelsForChat,
+  refreshProviders,
+  resolveModel,
+  savePreferences,
+  useAiProviders,
+} from "./aiPreferences";
 
 const guides = {
   compatible: {
@@ -48,7 +56,7 @@ const guides = {
         </dl>
         <p>
           Stop Raven with Ctrl+C in its console. Restart it from the configured environment, then
-          refresh the models in Chat and select yours. To disconnect, remove these variables and
+          refresh this list and select your model. To disconnect, remove these variables and
           restart.
         </p>
         <p>
@@ -91,144 +99,282 @@ const guides = {
     name: "Browser",
     help: (
       <p>
-        On supported devices, choose Browser in the Chat model picker to download on-device AI. The
-        download may take several GB.
+        On supported devices, download the browser model to chat on this PC. The download may take
+        several GB.
       </p>
     ),
   },
 } satisfies Record<Provider["kind"], { name: string; help: React.ReactNode }>;
 
-async function loadProviders(signal: AbortSignal): Promise<Provider[]> {
-  const response = await fetch("/api/providers", {
-    headers: { "X-Aara": "1" },
-    cache: "no-store",
-    redirect: "error",
-    signal,
-  });
-  if (!response.ok) throw new Error();
-  const items = await response.json();
-  if (!Array.isArray(items) || !items.length || !items.every((p) => Array.isArray(p?.models)))
-    throw new Error();
-  return items;
-}
-
-function providerStatus(item: Provider | undefined, loading: boolean) {
-  if (!item) return loading ? "Checking…" : "Unknown";
-  const count = item.models.length;
-  if (!count) return item.kind === "browser" ? item.setup : "Set up";
-  if (item.kind === "compatible") return "Configured";
-  return count === 1 ? "1 model" : count + " models";
-}
-
 export function ProviderSetup() {
-  const [providers, setProviders] = useState<Provider[]>();
-  const [browser, setBrowser] = useState<Provider>();
-  const request = useRef<AbortController | null>(null);
-  const loading = !providers;
-  const failed = providers?.length === 0;
-  const refresh = useStableCallback(() => {
-    request.current?.abort();
-    setProviders(undefined);
-    setBrowser(undefined);
-    const controller = new AbortController();
-    request.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-    void browserModel().then((device) => {
-      if (controller.signal.aborted) return;
-      setBrowser({
-        id: "browser",
-        kind: "browser",
-        name: "Browser",
-        models: device?.ready ? [{ id: "device", name: "On-device AI" }] : [],
-        setup: device ? "Download required" : "Unavailable",
-      });
+  const { providers, device, loading, failed, prefs, warning } = useAiProviders();
+  const { visible, choice } = modelsForChat(providers, prefs);
+  const { provider, model, choice: current } = resolveModel(visible, choice);
+  const { request, dialog } = useConfirmation();
+  const [installing, setInstalling] = useState(false);
+  const [notice, setNotice] = useState("");
+  function choose(account: Provider, modelId = account.models[0]!.id, effort = "") {
+    savePreferences({
+      ...prefs,
+      profiles: { ...prefs.profiles, [account.kind]: account.id },
+      defaultChoice: { provider: account.id, model: modelId, effort },
     });
-    void loadProviders(signal).then(
-      (items) => {
-        if (!controller.signal.aborted) setProviders(items);
-      },
-      () => {
-        if (!controller.signal.aborted) setProviders([]);
-      },
-    );
-  });
-  useEffect(() => {
-    refresh();
-    return () => request.current?.abort();
-  }, [refresh]);
-
+  }
+  function selectProfile(account: Provider) {
+    if (provider?.kind === account.kind || prefs.profiles[account.kind] === choice.provider) {
+      const match = account.models.find((m) => m.id === choice.model);
+      choose(account, match?.id, match?.efforts?.includes(choice.effort) ? choice.effort : "");
+    } else {
+      savePreferences({ ...prefs, profiles: { ...prefs.profiles, [account.kind]: account.id } });
+    }
+  }
+  async function install() {
+    if (!device || installing) return;
+    setInstalling(true);
+    setNotice("Preparing download…");
+    try {
+      const session = await device.model.create({
+        signal: AbortSignal.timeout(900000),
+        monitor(events) {
+          events.addEventListener("downloadprogress", (e) =>
+            setNotice("Downloading " + Math.round((e as ProgressEvent).loaded * 100) + "%"),
+          );
+        },
+      });
+      session.destroy();
+      setNotice("");
+      await refreshProviders();
+    } catch {
+      setNotice("Download failed. Check storage and connection.");
+    } finally {
+      setInstalling(false);
+    }
+  }
   return (
-    <section className={panel + " grid min-w-0 gap-3 p-5 [overflow-wrap:anywhere]"}>
+    <section className={panel + " grid min-w-0 gap-4 p-5 [overflow-wrap:anywhere]"}>
+      {dialog}
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold">
-          <MessagesSquare size={17} /> AI providers
+          <MessagesSquare size={17} /> AI chat
         </h2>
-        <Button size="sm" variant="outline" disabled={loading} onClick={refresh}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={loading || installing}
+          onClick={() => void refreshProviders()}
+        >
           <RefreshCw size={14} />
           {loading ? "Checking…" : failed ? "Retry" : "Refresh"}
         </Button>
       </header>
       <p className="text-[13px] leading-5 text-muted-foreground">
-        Expand a provider for setup and models. These settings apply to all companies on this
-        server. Choose a model in Chat before sharing any records.
+        Defaults apply to new conversations across all companies in this browser. Switching models
+        in chat affects only that conversation.
       </p>
+      {warning && (
+        <p role="status" className="text-xs text-loss">
+          {warning}
+        </p>
+      )}
       {failed && (
         <p role="alert" className="text-[13px] text-destructive-foreground">
           Couldn’t load providers. Check that Raven is running and unlocked, then retry.
         </p>
       )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3 text-xs">
+        <label className="grid min-w-0 gap-2">
+          Default provider
+          <ControlSelect
+            aria-label="Default provider"
+            value={provider?.id ?? ""}
+            disabled={!visible.length || loading}
+            onChange={(e) => {
+              const next = visible.find((p) => p.id === e.target.value);
+              if (next) choose(next);
+            }}
+          >
+            {!provider && (
+              <option disabled value="">
+                {loading ? "Checking…" : "Choose provider"}
+              </option>
+            )}
+            {visible.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </ControlSelect>
+        </label>
+        <label className="grid min-w-0 gap-2">
+          Default model
+          <ControlSelect
+            aria-label="Default model"
+            value={model?.id ?? ""}
+            disabled={!provider || loading}
+            onChange={(e) => provider && choose(provider, e.target.value)}
+          >
+            {!model && (
+              <option disabled value="">
+                Choose model
+              </option>
+            )}
+            {provider?.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </ControlSelect>
+        </label>
+        <label className="grid min-w-0 gap-2">
+          Reasoning
+          <ControlSelect
+            aria-label="Default reasoning"
+            value={current.effort}
+            disabled={!model?.efforts?.length || loading}
+            onChange={(e) => {
+              if (provider)
+                savePreferences({
+                  ...prefs,
+                  profiles: { ...prefs.profiles, [provider.kind]: provider.id },
+                  defaultChoice: { ...choice, effort: e.target.value },
+                });
+            }}
+          >
+            {["", ...(model?.efforts ?? [])].map((level) => (
+              <option key={level} value={level}>
+                {effortName(level)}
+              </option>
+            ))}
+          </ControlSelect>
+        </label>
+      </div>
+      {!loading && !model && (
+        <p role="status" className="text-xs text-loss">
+          {!visible.length
+            ? "Show or set up a provider below to use AI chat."
+            : "Your default is unavailable. Select a provider and model to continue."}
+        </p>
+      )}
       <div className="divide-y divide-border text-[13px]" aria-busy={loading}>
-        {(Object.keys(guides) as Provider["kind"][]).map((kind) => {
+        {kinds.map((kind) => {
           const guide = guides[kind];
-          const matches =
-            kind === "browser" ? [browser] : providers?.filter((item) => item.kind === kind);
-          const entries = matches?.length ? matches : [undefined];
-          return entries.map((item) => {
-            const count = item?.models.length ?? 0;
-            return (
-              <details key={item?.id ?? kind} className="group">
-                <summary className="flex cursor-pointer list-none items-center gap-2 py-3">
-                  <ProviderMark kind={kind} />
-                  <span className="min-w-0 flex-1 font-medium">
-                    {guide.name}
-                    {item?.account && (
-                      <span className="block text-xs text-muted-foreground">{item.account}</span>
-                    )}
-                  </span>
-                  <span className={count ? "text-xs text-gain" : "text-xs text-muted-foreground"}>
-                    {providerStatus(item, loading)}
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    className="shrink-0 text-muted-foreground group-open:rotate-180"
+          const group = providers.filter((p) => p.kind === kind);
+          const accounts = group.filter((p) => p.models.length);
+          const id = prefs.profiles[kind];
+          const active = id ? accounts.find((p) => p.id === id) : accounts[0];
+          const hidden = prefs.hidden.includes(kind);
+          const count = active?.models.length ?? 0;
+          return (
+            <details key={kind} className="group">
+              <summary className="flex cursor-pointer list-none items-center gap-2 py-3">
+                <ProviderMark kind={kind} />
+                <span className="min-w-0 flex-1 font-medium">
+                  {guide.name}
+                  {active?.account && (
+                    <span className="block text-xs text-muted-foreground">{active.account}</span>
+                  )}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {hidden
+                    ? "Hidden"
+                    : loading
+                      ? "Checking…"
+                      : !active && id
+                        ? "Unavailable"
+                        : accounts.length > 1
+                          ? accounts.length + " profiles"
+                          : count
+                            ? count === 1
+                              ? "1 model"
+                              : count + " models"
+                            : kind === "browser"
+                              ? group[0]?.setup
+                              : "Set up"}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className="shrink-0 text-muted-foreground group-open:rotate-180"
+                />
+              </summary>
+              <div className="grid gap-3 pb-4 leading-5 text-muted-foreground [&_code]:text-xs [&_code]:text-foreground">
+                <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                  <input
+                    type="checkbox"
+                    aria-label={"Show " + guide.name + " in chat"}
+                    checked={!hidden}
+                    onChange={() =>
+                      savePreferences({
+                        ...prefs,
+                        hidden: hidden
+                          ? prefs.hidden.filter((x) => x !== kind)
+                          : [...prefs.hidden, kind],
+                      })
+                    }
                   />
-                </summary>
-                <div className="grid gap-3 pb-4 leading-5 text-muted-foreground [&_code]:text-xs [&_code]:text-foreground">
-                  {count > 0 && (
-                    <ul
-                      className="flex max-h-32 flex-wrap gap-1 overflow-auto"
-                      aria-label={guide.name + " models"}
+                  Show in chat
+                </label>
+                {(accounts.length > 1 || (id && !active && accounts.length > 0)) && (
+                  <label className="grid min-w-0 gap-1.5">
+                    Active profile
+                    <ControlSelect
+                      aria-label={guide.name + " profile"}
+                      value={id && active ? active.id : ""}
+                      disabled={loading}
+                      onChange={(e) => {
+                        const next = accounts.find((p) => p.id === e.target.value);
+                        if (next) selectProfile(next);
+                      }}
                     >
-                      {item?.models.map((model) => (
-                        <li
-                          key={model.id}
-                          className="rounded bg-accent px-2 py-1 text-xs text-foreground"
-                        >
-                          {model.name}
-                        </li>
+                      {(!id || !active) && (
+                        <option value="" disabled>
+                          {active
+                            ? "Automatic · " + (active.account ?? active.name)
+                            : "Choose profile"}
+                        </option>
+                      )}
+                      {accounts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.account ?? p.name}
+                        </option>
                       ))}
-                    </ul>
-                  )}
-                  {kind === "compatible" && item?.setup && (
-                    <p className="text-loss">{item.setup}</p>
-                  )}
-                  {guide.help}
-                </div>
-              </details>
-            );
-          });
+                    </ControlSelect>
+                  </label>
+                )}
+                {kind === "browser" && device && !device.ready && (
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={installing || loading}
+                      onClick={() =>
+                        request({
+                          title: "Download on-device AI?",
+                          description:
+                            "Your browser may download several GB of model data to this device.",
+                          action: "Download model",
+                          onConfirm: install,
+                        })
+                      }
+                    >
+                      Download on-device AI
+                    </Button>
+                    {notice && <p role="status">{notice}</p>}
+                  </div>
+                )}
+                {kind === "compatible" && group[0]?.setup && <p>{group[0].setup}</p>}
+                <details>
+                  <summary className="cursor-pointer">Advanced setup</summary>
+                  <div className="mt-2 grid gap-3">{guide.help}</div>
+                </details>
+              </div>
+            </details>
+          );
         })}
       </div>
+      <p className="text-xs leading-5 text-muted-foreground">
+        Visibility and profile choices apply to Chat and invoice design in this browser. Hiding a
+        provider keeps its server connection and credentials unchanged.
+      </p>
     </section>
   );
 }

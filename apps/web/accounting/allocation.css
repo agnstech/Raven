@@ -1,0 +1,169 @@
+.ac.al {
+  gap: 14px;
+}
+.al-fields,
+.al-footer {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #171719;
+  font-size: 13px;
+}
+.al-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(180px, 1.5fr) minmax(148px, 1fr) 154px 130px minmax(160px, 1fr);
+  align-items: end;
+}
+.al-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #d5d5db;
+  font-weight: 500;
+}
+.al-fields .control-select,
+.al-fields .date-field {
+  width: 100%;
+}
+.al-grid {
+  max-height: clamp(220px, 48dvh, 640px);
+  scroll-padding-top: 42px;
+}
+.al-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.al-grid td {
+  padding-block: 8px;
+}
+.al-grid td:first-child {
+  white-space: normal;
+}
+.al-grid td strong {
+  font-weight: 580;
+}
+.al-grid small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.al-grid .al-narrow {
+  display: none;
+}
+.al-apply {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 10px;
+  margin-left: auto;
+  max-width: 175px;
+  min-width: 138px;
+}
+.al-apply input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.al-apply [data-slot="input-control"] {
+  min-width: 0;
+}
+.al-footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  z-index: 1;
+}
+.al-totals {
+  display: flex;
+  gap: clamp(20px, 4cqi, 48px);
+  flex-wrap: wrap;
+}
+.al-totals strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.al-review {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.al-review p {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.al-review table {
+  width: 100%;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.al-review :is(th, td) {
+  padding: 9px 4px;
+  border-block: 1px solid var(--line);
+}
+.al-review :is(th, td):first-child {
+  text-align: left;
+}
+.al-review th {
+  font-size: 12px;
+  color: var(--dim);
+  font-weight: 500;
+}
+@container (max-width: 895px) {
+  .al-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(148px, 0.8fr) minmax(154px, 0.8fr);
+  }
+  .al-reference {
+    grid-column: span 2;
+  }
+}
+@container (max-width: 660px) {
+  .al-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .al-contact {
+    grid-column: 1 / -1;
+  }
+  .al-reference {
+    grid-column: auto;
+  }
+  .al-grid .al-date,
+  .al-grid .al-after {
+    display: none;
+  }
+  .al-grid .al-narrow {
+    display: block;
+  }
+  .al-grid td {
+    min-width: 0;
+  }
+}
+@container (max-width: 435px) {
+  .al-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .al-grid :is(th, td) {
+    padding-inline: 7px;
+  }
+  .al-grid .ac-num {
+    white-space: normal;
+  }
+  .al-apply {
+    flex-direction: column;
+    align-items: end;
+    min-width: 91px;
+    gap: 3px;
+  }
+  .al-footer {
+    position: static;
+  }
+}

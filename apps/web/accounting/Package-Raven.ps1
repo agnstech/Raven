@@ -1,6 +1,6 @@
 #requires -Version 5.1
 # After vp run build:accounting, run .\Package-Raven.ps1 -OutputPath C:\Releases\Raven.zip
-param([Parameter(Mandatory)][string]$OutputPath)
+param([Parameter(Mandatory)][string]$OutputPath, [string]$BuildPath)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -10,7 +10,7 @@ if ([IO.Path]::GetExtension($outputFile) -ne '.zip' -or (Test-Path -LiteralPath 
 }
 
 $web = Split-Path -Parent $PSScriptRoot
-$dist = Join-Path $web 'dist\accounting'
+$dist = if ($BuildPath) { (Get-Item -LiteralPath $BuildPath -Force).FullName } else { Join-Path $web 'dist\accounting' }
 $files = [ordered]@{}
 function Add-PackageFile([string]$Name, [string]$Path) {
     $file = Get-Item -LiteralPath $Path -Force
@@ -21,7 +21,7 @@ function Add-PackageFile([string]$Name, [string]$Path) {
 }
 
 foreach ($folder in @($PSScriptRoot, "$PSScriptRoot\server", "$PSScriptRoot\assistant",
-                      "$web\dist", $dist, "$dist\.vite", "$dist\assets")) {
+                      (Split-Path -Parent $dist), $dist, "$dist\.vite", "$dist\assets")) {
     if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Refusing linked directory $folder"
     }
@@ -29,7 +29,7 @@ foreach ($folder in @($PSScriptRoot, "$PSScriptRoot\server", "$PSScriptRoot\assi
 
 $index = Get-Item -LiteralPath "$dist\index.html"
 foreach ($source in Get-ChildItem -LiteralPath $PSScriptRoot -File) {
-    if ($source.Name -match '\.(tsx?|css|html)$' -and $source.Name -notmatch '\.test\.ts$' -and
+    if ($source.Name -match '\.(tsx?|css|html)$' -and $source.Name -notmatch '\.test\.tsx?$' -and
         $source.LastWriteTimeUtc -gt $index.LastWriteTimeUtc) {
         throw "$($source.Name) is newer than the build. Run vp run build:accounting first."
     }
@@ -38,7 +38,9 @@ foreach ($source in Get-ChildItem -LiteralPath $PSScriptRoot -File) {
 $runtime = @(
     'README.md', 'Start Raven.cmd', 'books.ts', 'chat.ts', 'costing.ts', 'draft.ts',
     'financialStatements.ts', 'gst.ts', 'inventory.ts', 'notes.ts', 'quotations.ts',
-    'reconciliation.ts', 'vouchers.ts',
+    'reconciliation.ts', 'vouchers.ts', 'purchaseOrders.ts', 'allocation.ts', 'ravenGuide.ts',
+    'server/workspace.ts', 'server/purchaseOrders.ts', 'server/purchaseOrders.test.ts',
+    'server/workspace.test.ts', 'server/allocation.test.ts',
     'assistant/adapter.mjs', 'assistant/adapter.test.mjs', 'assistant/README.md', 'assistant/SKILL.md',
     'server/access.ts', 'server/backup.ts', 'server/http.ts', 'server/inventory.ts',
     'server/ledger.ts', 'server/notes.ts', 'server/protectedBackup.ts', 'server/providers.ts',

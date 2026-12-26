@@ -7,9 +7,15 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeHttp from "node:http";
 import { LocalAccess, reportSnapshot } from "./access.ts";
-import { createProtectedBackup } from "./protectedBackup.ts";
+import {
+  createProtectedBackup,
+  verificationLimit,
+  verifyProtectedBackup,
+} from "./protectedBackup.ts";
 import { providerService } from "./providers.ts";
 import { Problem, type Ledger } from "./ledger.ts";
+import type { Workspace } from "./workspace.ts";
+import type { dailyBackups } from "./backup.ts";
 
 const dist = NodeURL.fileURLToPath(new URL("../../dist/accounting/", import.meta.url));
 const types = new Map(
@@ -24,20 +30,24 @@ const types = new Map(
   }),
 );
 
-async function body(req: NodeHttp.IncomingMessage) {
-  if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json")
-    throw new Problem("Expected JSON.", 415);
+async function readBytes(req: NodeHttp.IncomingMessage, limit: number) {
+  if (Number(req.headers["content-length"]) > limit) throw new Problem("Request too large.", 413);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1024 * 1024) throw new Problem("Request too large.", 413);
+    if (size > limit) throw new Problem("Request too large.", 413);
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function body(req: NodeHttp.IncomingMessage) {
+  if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json")
+    throw new Problem("Expected JSON.", 415);
+  const bytes = await readBytes(req, 1024 * 1024);
   try {
-    return JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
-    ) as unknown;
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
   } catch {
     throw new Problem("Invalid JSON.");
   }
@@ -45,10 +55,36 @@ async function body(req: NodeHttp.IncomingMessage) {
 
 export function createApp(
   ledger: Ledger,
+  root?: string,
+  providers?: ReturnType<typeof providerService>,
+  access?: LocalAccess,
+  backups?: ReturnType<typeof dailyBackups>,
+) {
+  return createWorkspaceApp(
+    {
+      read: (companyId) => ledger.read(companyId),
+      revision: (companyId) => ledger.revision(companyId),
+      execute: (command) => ledger.execute(command),
+      async backup(path) {
+        await ledger.backup(path);
+      },
+      protectedBackup: (passphrase) => createProtectedBackup(ledger, passphrase),
+    },
+    root,
+    providers,
+    access,
+    backups,
+  );
+}
+
+function createWorkspaceApp(
+  ledger: Workspace,
   root = dist,
   providers = providerService(),
   access = new LocalAccess(),
+  backups?: ReturnType<typeof dailyBackups>,
 ) {
+  let verifying = false;
   return NodeHttp.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -124,6 +160,31 @@ export function createApp(
         }
         if (!owner || req.headers.authorization !== undefined)
           throw new Problem("Unlock Raven to continue.", 401);
+        if (
+          url.pathname === "/api/daily-backup" &&
+          backups &&
+          header &&
+          (req.method === "GET" || req.method === "POST")
+        ) {
+          if (req.method === "POST") await backups.run(new Date(), true);
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          res.end(JSON.stringify(backups.status()));
+          return;
+        }
+        if (url.pathname === "/api/revision" && req.method === "GET") {
+          if (!header) throw new Problem("Missing application header.", 403);
+          if (
+            !companyId ||
+            url.searchParams.getAll("companyId").length !== 1 ||
+            !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(companyId)
+          )
+            throw new Problem("Choose a company.");
+          const revision = ledger.revision(companyId);
+          if (revision === undefined) throw new Problem("Company not found.", 404);
+          res.end(JSON.stringify({ companyId, revision, backupFailed: backups?.status().failed }));
+          return;
+        }
         if (url.pathname === "/api/connections" && header && companyId) {
           if (ledger.read(companyId).company?.id !== companyId)
             throw new Problem("Choose a company.");
@@ -152,9 +213,32 @@ export function createApp(
           }
         }
       }
+      if (req.method === "POST" && url.pathname === "/api/verify-backup") {
+        if (req.headers["content-type"] !== "application/octet-stream")
+          throw new Problem("Expected a Raven backup.", 415);
+        if (verifying) throw new Problem("Another verification is in progress.", 409);
+        verifying = true;
+        try {
+          // A valid passphrase is at most 256 Unicode characters and never contains NUL.
+          const bytes = await readBytes(req, verificationLimit + 1025);
+          const end = bytes.indexOf(0);
+          if (end < 1 || end > 1024) throw new Problem("Missing or invalid passphrase.");
+          const passphrase = bytes.toString("utf8", 0, end);
+          bytes.fill(0, 0, end);
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          const result = await verifyProtectedBackup(bytes.subarray(end + 1), passphrase);
+          if (!access.allowed(req.headers.cookie))
+            throw new Problem("Unlock Raven to continue.", 401);
+          res.end(JSON.stringify(result));
+        } finally {
+          verifying = false;
+        }
+        return;
+      }
       if (req.method === "POST" && url.pathname === "/api/protected-backup") {
         const data = (await body(req)) as { passphrase?: unknown } | null;
-        const backup = await createProtectedBackup(ledger, data?.passphrase);
+        const backup = await ledger.protectedBackup(data?.passphrase);
         res.setHeader("Content-Type", "application/octet-stream");
         res.setHeader("Content-Disposition", "attachment; filename=Raven-" + Date.now() + ".raven");
         res.end(backup);

@@ -74,7 +74,11 @@ function richMessage(text: string) {
   }
 }
 const Message = memo(function Message({ text }: { text: string }) {
-  return <div className="chat-markdown">{richMessage(text)}</div>;
+  return (
+    <div className="chat-markdown" dir="auto">
+      {richMessage(text)}
+    </div>
+  );
 });
 
 function CopyMessage({ text }: { text: string }) {
@@ -135,7 +139,7 @@ export function ChatTimeline({
           {turns.map((t) => (
             <article key={t.id}>
               <div className="rt-prompt">
-                <div data-user-message-bubble="" className="aa-question">
+                <div data-user-message-bubble="" className="aa-question" dir="auto">
                   {t.attachment && (
                     <small>
                       <Paperclip size={13} />
@@ -211,7 +215,7 @@ export function ChatTimeline({
           ))}
           {waiting && (
             <article>
-              <div className="aa-question" data-user-message-bubble="">
+              <div className="aa-question" data-user-message-bubble="" dir="auto">
                 {waiting}
               </div>
               <p role="status" className="rt-thinking">

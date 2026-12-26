@@ -1,0 +1,40 @@
+.po-register td:nth-child(2) {
+  --inline-button-white-space: normal;
+  --inline-button-text-align: start;
+}
+.ac-tag.po-confirmed {
+  color: #77dfae;
+  background: #123427;
+}
+.ac-tag.po-converted {
+  color: #cfbbff;
+  background: #302744;
+}
+.ac-tag.po-cancelled {
+  color: #f3a4a1;
+  background: #392023;
+}
+.po-print-cancelled,
+.po-print-draft {
+  color: #a23824;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+@container (max-width: 580px) {
+  .po-review .qt-sheet {
+    padding: 16px;
+  }
+  .po-review .qt-sheet > header,
+  .po-review .qt-address {
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .po-review .qt-sheet header dl {
+    text-align: start;
+  }
+  .po-review .qt-sheet :is(th, td) {
+    padding-inline: 2px;
+    font-size: 11px;
+  }
+}

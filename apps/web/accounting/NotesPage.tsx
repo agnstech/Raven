@@ -1,3 +1,4 @@
+import { DateField } from "./DateField";
 import { useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -131,7 +132,7 @@ function Register({ books, go }: ScreenProps) {
         </div>
       )}
       {matches.length ? (
-        <div className="ac-grid nt-register">
+        <div role="region" aria-label="Notes register" tabIndex={0} className="ac-grid nt-register">
           <table aria-label={title}>
             <thead>
               <tr>
@@ -466,7 +467,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
           </label>
           <label>
             Note date
-            <Input
+            <DateField
               nativeInput
               size="lg"
               type="date"
@@ -552,7 +553,12 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
                 )}
               </div>
             </header>
-            <div className="ac-grid nt-items">
+            <div
+              role="region"
+              aria-label="Return quantities"
+              tabIndex={0}
+              className="ac-grid nt-items"
+            >
               <table aria-label="Return quantities">
                 <thead>
                   <tr>
