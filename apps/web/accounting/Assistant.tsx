@@ -40,7 +40,7 @@ import {
 } from "./ChatActivity";
 import ChatSidebar from "./ChatSidebar";
 import { Menu as ActionMenu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
-import { ChatTimeline } from "./ChatTimeline";
+import { ChatTimeline, type ChatPreview } from "./ChatTimeline";
 import { InvoiceStyleGuide, prepareReference, type Style } from "./InvoiceStyleGuide";
 import { Button } from "~/components/ui/button";
 import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
@@ -344,10 +344,11 @@ function Chat({
   const [submitted, submitBill] = useState("");
   const [attachmentSent, setAttachmentSent] = useState(false);
   const [collapsed, collapse] = useState(false);
-  const [previews, setPreviews] = useState<Map<string, File>>(() => new Map());
+  const [previews, setPreviews] = useState<Map<string, ChatPreview>>(() => new Map());
   function remember(id: string, source: File) {
     // Session only. Keep local previews bounded, with no file bytes in Chat history.
-    setPreviews((old) => new Map([...Array.from(old).slice(-3), [id, source] as const]));
+    const preview = { file: source, reviewedText: source === file?.source };
+    setPreviews((old) => new Map([...Array.from(old).slice(-3), [id, preview] as const]));
   }
   function attachmentOption(index: number) {
     if (index === 1) {
@@ -400,7 +401,7 @@ function Chat({
       return report("Remove the attached data before uploading a supplier bill.");
     report("");
     show(undefined);
-    setBillFile(files[0]);
+    selectBill(selected);
     if (billCommand.test(text.trim())) set("Prepare a supplier bill");
     requestAnimationFrame(() => input.current?.focus());
   }
@@ -408,16 +409,30 @@ function Chat({
   const [pick, setPick] = useState<PagePick & { revision: number }>();
   const outdated = pick && pick.revision !== p.books.revision;
   const [fileError, report] = useState("");
+  const fileRead = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      fileRead.current++;
+    };
+  }, []);
+  function selectBill(selected: File) {
+    fileRead.current++;
+    setBillFile(selected);
+  }
   async function readFile(f: File) {
+    if (billFile) return;
+    const read = ++fileRead.current;
     attach(undefined);
     report("");
     try {
       if (!/\.(txt|csv)$/i.test(f.name) || f.size > 12000) throw new Error();
       const data = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
+      if (read !== fileRead.current) return;
       if (!data.trim() || data.includes("\0")) throw new Error();
       attach({ name: f.name, text: data, source: f });
       input.current?.focus();
     } catch {
+      if (read !== fileRead.current) return;
       report("Choose a non-empty UTF-8 CSV or text file up to 12 KB.");
     }
   }
@@ -704,6 +719,7 @@ function Chat({
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
     if (outdated || working || pending || lookup || saving.current || p.member) return;
+    fileRead.current++;
     if (billFile && !q && !submitted && !p.busy && !confirming) {
       setAttachmentSent(true);
       collapse(false);
@@ -1169,6 +1185,29 @@ function Chat({
       <ChatTimeline
         {...{ turns, waiting, visible, activity }}
         previews={previews}
+        reuse={
+          working ||
+          !visible ||
+          p.busy ||
+          billFile ||
+          file ||
+          pick ||
+          activeScope !== "none" ||
+          pending ||
+          lookup ||
+          confirming ||
+          submitted
+            ? undefined
+            : (preview) => {
+                show(undefined);
+                report("");
+                if (preview.reviewedText) void readFile(preview.file);
+                else {
+                  selectBill(preview.file);
+                  input.current?.focus();
+                }
+              }
+        }
         pendingFile={billFile ?? file?.source}
         inline={
           !!pending || !!submitted || !!confirming || !!lookup || (attachmentSent && !working)

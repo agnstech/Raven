@@ -95,8 +95,11 @@ function CopyMessage({ text }: { text: string }) {
   );
 }
 
+export type ChatPreview = { file: File; reviewedText: boolean };
+
 export function ChatTimeline({
   previews,
+  reuse,
   pendingFile,
   inline,
   children,
@@ -109,7 +112,8 @@ export function ChatTimeline({
   edit,
   reply,
 }: {
-  previews: ReadonlyMap<string, File>;
+  previews: ReadonlyMap<string, ChatPreview>;
+  reuse: ((preview: ChatPreview) => void) | undefined;
   pendingFile: File | undefined;
   inline: boolean;
   children?: ReactNode;
@@ -153,92 +157,107 @@ export function ChatTimeline({
         }}
       >
         <div className="aa-log">
-          {turns.map((t) => (
-            <article key={t.id}>
-              <div className="rt-prompt">
-                <div data-user-message-bubble="" className="aa-question" dir="auto">
-                  {previews.has(t.id) ? (
-                    <div>
-                      <ChatAttachment file={previews.get(t.id)!} />
-                    </div>
-                  ) : (
-                    t.attachment && (
-                      <small>
-                        <Paperclip size={13} />
-                        {t.attachment}
-                      </small>
-                    )
-                  )}
-                  {t.question}
-                </div>
-                <div className="aa-response-tools">
-                  <button aria-label="Edit and resend" disabled={!!waiting} onClick={() => edit(t)}>
-                    <Pencil size={14} />
-                  </button>
-                  <CopyMessage text={t.question} />
-                </div>
-              </div>
-              {t.activity && typeof t.activity === "object" && <ChatActivity work={t.activity} />}
-              <div className="rt-answer">
-                {t.activity?.outcome === "stopped" ? (
-                  <p className="text-muted-foreground">{t.answer.text}</p>
-                ) : t.error ? (
-                  <p role="alert" className="text-destructive">
-                    {t.answer.text}
-                  </p>
-                ) : t.invoiceMode || t.answer.links.length ? (
-                  <p className="whitespace-pre-wrap">{t.answer.text}</p>
-                ) : (
-                  <Message text={t.answer.text} />
-                )}
-                {!t.error &&
-                  (t.revision !== revision ? (
-                    <small>Books changed since this answer.</small>
-                  ) : (
-                    <>
-                      {t.answer.reminder && <div className="aa-message">{t.answer.reminder}</div>}
-                      {t.answer.links.map((l) => (
-                        <button
-                          className="aa-action"
-                          key={JSON.stringify(l.route)}
-                          onClick={() => follow(l.route)}
-                        >
-                          {l.label}
-                          <ArrowUpRight size={14} />
-                        </button>
-                      ))}
-                    </>
-                  ))}
-                <div className="aa-response-tools">
-                  {t.error ? (
-                    <button disabled={!!waiting} onClick={() => edit(t)}>
-                      <RotateCcw size={14} /> Retry
+          {turns.map((t) => {
+            const preview = previews.get(t.id);
+            return (
+              <article key={t.id}>
+                <div className="rt-prompt">
+                  <div data-user-message-bubble="" className="aa-question" dir="auto">
+                    {preview ? (
+                      <div>
+                        <ChatAttachment file={preview.file} />
+                      </div>
+                    ) : (
+                      t.attachment && (
+                        <small>
+                          <Paperclip size={13} />
+                          {t.attachment}
+                        </small>
+                      )
+                    )}
+                    {t.question}
+                  </div>
+                  <div className="aa-response-tools">
+                    <button
+                      aria-label="Edit and resend"
+                      disabled={!!waiting}
+                      onClick={() => edit(t)}
+                    >
+                      <Pencil size={14} />
                     </button>
-                  ) : (
-                    <>
-                      <CopyMessage text={t.answer.reminder ?? t.answer.text} />
-                      <button
-                        aria-label="Quote reply"
-                        disabled={!!waiting}
-                        onClick={() => reply(t.answer.text)}
-                      >
-                        <Reply size={15} />
-                      </button>
-                    </>
-                  )}
-                  {t.createdAt && (
-                    <time>
-                      {new Date(t.createdAt).toLocaleTimeString([], {
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
-                    </time>
-                  )}
-                  <span>{t.via}</span>
+                    <CopyMessage text={t.question} />
+                  </div>
                 </div>
-              </div>
-            </article>
-          ))}
+                {t.activity && typeof t.activity === "object" && <ChatActivity work={t.activity} />}
+                <div className="rt-answer">
+                  {t.activity?.outcome === "stopped" ? (
+                    <p className="text-muted-foreground">{t.answer.text}</p>
+                  ) : t.error ? (
+                    <p role="alert" className="text-destructive">
+                      {t.answer.text}
+                    </p>
+                  ) : t.invoiceMode || t.answer.links.length ? (
+                    <p className="whitespace-pre-wrap">{t.answer.text}</p>
+                  ) : (
+                    <Message text={t.answer.text} />
+                  )}
+                  {!t.error &&
+                    (t.revision !== revision ? (
+                      <small>Books changed since this answer.</small>
+                    ) : (
+                      <>
+                        {t.answer.reminder && <div className="aa-message">{t.answer.reminder}</div>}
+                        {t.answer.links.map((l) => (
+                          <button
+                            className="aa-action"
+                            key={JSON.stringify(l.route)}
+                            onClick={() => follow(l.route)}
+                          >
+                            {l.label}
+                            <ArrowUpRight size={14} />
+                          </button>
+                        ))}
+                      </>
+                    ))}
+                  <div className="aa-response-tools">
+                    {reuse && preview && (
+                      <button
+                        aria-label={"Ask about " + preview.file.name + " again"}
+                        onClick={() => reuse(preview)}
+                      >
+                        <Paperclip size={14} /> Reuse file
+                      </button>
+                    )}
+                    {t.error ? (
+                      <button disabled={!!waiting} onClick={() => edit(t)}>
+                        <RotateCcw size={14} /> Retry
+                      </button>
+                    ) : (
+                      <>
+                        <CopyMessage text={t.answer.reminder ?? t.answer.text} />
+                        <button
+                          aria-label="Quote reply"
+                          disabled={!!waiting}
+                          onClick={() => reply(t.answer.text)}
+                        >
+                          <Reply size={15} />
+                        </button>
+                      </>
+                    )}
+                    {t.createdAt && (
+                      <time>
+                        {new Date(t.createdAt).toLocaleTimeString([], {
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                      </time>
+                    )}
+                    <span>{t.via}</span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
           {inline && (
             <div ref={anchor} className="aa-inline">
               {children}

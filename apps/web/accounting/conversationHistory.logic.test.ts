@@ -1,5 +1,5 @@
 ﻿import { afterEach, expect, it, vi } from "vite-plus/test";
-import { promptFor, readHistory, saveHistory } from "./conversations";
+import { promptFor, readHistory, saveHistory, startConversation } from "./conversations";
 
 const key = "aara.chat.v2.fixture";
 const choice = { provider: "test", model: "m", effort: "" };
@@ -102,6 +102,34 @@ it("reports unavailable storage separately", () => {
   expect(readHistory(key).warning).toContain("Cannot access");
 });
 
+it("restores readable text without replaying a damaged file exchange to a model", () => {
+  const broken = {
+    ...turn,
+    via: {},
+    attachment: {},
+    createdAt: [],
+    answer: { ...turn.answer, reminder: {} },
+  };
+  storage(JSON.stringify({ current: "a", threads: [{ ...thread, turns: [broken] }] }));
+  const read = readHistory(key);
+  const restored = read.store.threads[0]!;
+  expect(read.recovered).toBe(true);
+  expect(restored.turns[0]).toMatchObject({ via: "", answer: turn.answer });
+  expect(restored.turns[0]).not.toHaveProperty("attachment");
+  expect(restored.turns[0]).not.toHaveProperty("createdAt");
+  expect(restored.turns[0]!.answer).not.toHaveProperty("reminder");
+  expect(promptFor(restored, "next", 1, "none", "")).toBe("Question\nnext");
+});
+
+it("separates duplicate thread and message IDs during recovery", () => {
+  storage(JSON.stringify({ current: "a", threads: [thread, { ...thread, turns: [turn, turn] }] }));
+  const { store, recovered } = readHistory(key);
+  expect(recovered).toBe(true);
+  expect(store.current).toBe("a");
+  expect(new Set(store.threads.map((t) => t.id)).size).toBe(2);
+  expect(new Set(store.threads[1]!.turns.map((t) => t.id)).size).toBe(2);
+});
+
 it("preserves earlier recovery copies when another repair is needed", () => {
   const raw = JSON.stringify({ threads: [thread, null] });
   const api = storage(raw);
@@ -112,4 +140,20 @@ it("preserves earlier recovery copies when another repair is needed", () => {
   expect(api.getItem(key + ".recovery")).toBe("earlier");
   expect(api.getItem(key + ".recovery.2")).toBe(raw);
   expect(readHistory(key).store).toEqual(edited);
+});
+
+it("keeps another tab's blank draft addressable until explicit deletion", () => {
+  const api = storage(null);
+  const first = readHistory(key);
+  const original = first.store.threads[0]!;
+  const drafts = new Map([[original.id, "private unsent text"]]);
+  const next = { ...original, id: "new" };
+  const saved = saveHistory(key, first, startConversation(first.store, next));
+  const reloaded = readHistory(key).store;
+  expect(reloaded.current).toBe(next.id);
+  expect(reloaded.threads.map((t) => drafts.get(t.id))).toEqual([undefined, "private unsent text"]);
+  expect(api.getItem(key)).not.toContain("private unsent text");
+
+  saveHistory(key, saved, { current: next.id, threads: [next] });
+  expect(readHistory(key).store.threads.map((t) => drafts.get(t.id))).toEqual([undefined]);
 });

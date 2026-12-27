@@ -46,9 +46,12 @@ export interface Store {
   current: string;
   threads: Thread[];
 }
-function empty(choice: Selection = initialSelection): Thread {
+function chatId() {
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- This identifier stays in the local browser.
-  return { id: crypto.randomUUID(), title: "New thread", turns: [], choice };
+  return crypto.randomUUID();
+}
+function empty(choice: Selection = initialSelection): Thread {
+  return { id: chatId(), title: "New thread", turns: [], choice };
 }
 interface HistoryRead {
   store: Store;
@@ -88,11 +91,15 @@ export function readHistory(key: string): HistoryRead {
 
   let recovered = false;
   const threads: Thread[] = [];
+  const threadIds = new Set<string>();
   for (const thread of data.threads) {
     if (typeof thread?.id !== "string" || !Array.isArray(thread.turns)) {
       recovered = true;
       continue;
     }
+    const threadId = thread.id && !threadIds.has(thread.id) ? thread.id : chatId();
+    if (threadId !== thread.id) recovered = true;
+    threadIds.add(threadId);
     const choice = thread.choice;
     const validChoice =
       typeof choice?.provider === "string" &&
@@ -100,6 +107,7 @@ export function readHistory(key: string): HistoryRead {
       typeof choice.effort === "string";
     if (!validChoice || typeof thread.title !== "string") recovered = true;
     const turns: Turn[] = [];
+    const turnIds = new Set<string>();
     for (const turn of thread.turns) {
       if (
         typeof turn?.id !== "string" ||
@@ -115,15 +123,40 @@ export function readHistory(key: string): HistoryRead {
             (link) => typeof link?.label === "string" && typeof link.route?.page === "string",
           )
         : [];
-      if (!Array.isArray(original) || original.length !== links.length) {
+      const id = turn.id && !turnIds.has(turn.id) ? turn.id : chatId();
+      turnIds.add(id);
+      const badVia = turn.via !== undefined && typeof turn.via !== "string";
+      const badAttachment =
+        turn.attachment !== undefined &&
+        (typeof turn.attachment !== "string" || !turn.attachment.trim());
+      const badReminder =
+        turn.answer.reminder !== undefined && typeof turn.answer.reminder !== "string";
+      const badDate =
+        turn.createdAt !== undefined &&
+        (!Number.isFinite(turn.createdAt) || !Number.isFinite(new Date(turn.createdAt).getTime()));
+      if (
+        id !== turn.id ||
+        badVia ||
+        badAttachment ||
+        badReminder ||
+        badDate ||
+        !Array.isArray(original) ||
+        original.length !== links.length
+      ) {
         recovered = true;
-        // Missing routes may have identified a draft excluded from model prompts.
-        turns.push({ ...turn, incompleteLinks: true, answer: { ...turn.answer, links } });
+        // A damaged attachment marker or link must never put a private turn back in a prompt.
+        const restored = { ...turn, id, incompleteLinks: true, answer: { ...turn.answer, links } };
+        if (badVia) restored.via = "";
+        if (badAttachment) delete restored.attachment;
+        if (badReminder) delete restored.answer.reminder;
+        if (badDate) delete restored.createdAt;
+        turns.push(restored);
       } else turns.push(turn);
     }
     if (thread.turns.length && !turns.length) continue;
     threads.push({
       ...thread,
+      id: threadId,
       turns,
       title:
         typeof thread.title === "string"
@@ -191,6 +224,11 @@ export function saveHistory(key: string, previous: HistoryRead, store: Store): H
     };
   }
 }
+export function startConversation(store: Store, thread: Thread): Store {
+  // Blank threads may hold drafts in other tabs. Only explicit deletion can
+  // remove their shared IDs. The sidebar hides blanks without a local draft.
+  return { ...store, current: thread.id, threads: [thread, ...store.threads] };
+}
 function readDraft(key: string) {
   try {
     const value = JSON.parse(sessionStorage.getItem(key) || "null");
@@ -220,9 +258,12 @@ export function useConversations(company: string) {
   const saveDraft = useCallback(
     (draft: string, invoiceMode: boolean) => {
       try {
-        if (draft || invoiceMode)
+        if (draft || invoiceMode) {
           sessionStorage.setItem(draftKey, JSON.stringify({ draft, invoiceMode }));
-        else sessionStorage.removeItem(draftKey);
+          // The first draft is an edit too. Persist the recovered thread ID so a
+          // reload can reconnect this tab's draft after the original is backed up.
+          if (lastSaved.current.recovered) set((current) => ({ ...current }));
+        } else sessionStorage.removeItem(draftKey);
         warnDraft("");
       } catch {
         warnDraft("This tab cannot save your unsent draft. Copy it before leaving.");
@@ -239,13 +280,8 @@ export function useConversations(company: string) {
     set((prev) => (prev.threads.some((t) => t.id === id) ? { ...prev, current: id } : prev));
   }
   function create() {
-    const existing = store.threads.find((t) => !t.turns.length && !getDraft(t.id));
-    if (existing) {
-      select(existing.id);
-      return;
-    }
     const thread = empty(current.choice);
-    set((prev) => ({ current: thread.id, threads: [thread, ...prev.threads] }));
+    set((prev) => startConversation(prev, thread));
   }
   function change(f: (t: Thread) => Thread, id = current.id) {
     set((prev) => ({ ...prev, threads: prev.threads.map((t) => (t.id === id ? f(t) : t)) }));
