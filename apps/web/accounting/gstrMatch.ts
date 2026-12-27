@@ -686,3 +686,62 @@ export function supplierCsv2B(
   });
   return "\uFEFF" + lines.join("\r\n");
 }
+export const imsOptions = ["Unreviewed", "Accept", "Reject", "Pending"] as const;
+export type ImsChoice = (typeof imsOptions)[number];
+export type ImsPlans = ReadonlyMap<string, { choice: ImsChoice; snapshot: string }>;
+export function imsSnapshot(group: MatchGroup) {
+  return JSON.stringify([group.status, group.books, group.statement], (_, v) =>
+    typeof v === "bigint" ? String(v) : v,
+  );
+}
+export function imsChoice(group: MatchGroup, plans: ImsPlans) {
+  if (group.statement.length !== 1 || group.status === "Duplicate" || group.status === "Check bill")
+    return null;
+  const saved = plans.get(group.key);
+  return saved && saved.snapshot === imsSnapshot(group) ? saved.choice : "Unreviewed";
+}
+export function imsCsv(
+  groups: MatchGroup[],
+  plans: ImsPlans,
+  month: string,
+  company: string,
+  recipient: string,
+) {
+  const rows = [
+    csvLine([
+      "Month",
+      "Company",
+      "Recipient",
+      "Supplier GSTIN",
+      "Invoice",
+      "Date",
+      "Source line",
+      "Match",
+      "Local IMS proposal only - no portal action or ITC determination",
+      "IGST",
+      "CGST",
+      "SGST",
+      "Cess",
+    ]),
+  ];
+  for (const group of groups)
+    for (const row of group.statement)
+      rows.push(
+        csvLine([
+          month,
+          company,
+          recipient,
+          row.gstin,
+          row.reference,
+          row.date,
+          String(row.line),
+          group.status,
+          imsChoice(group, plans) ?? "Blocked - check source",
+          row.igst,
+          row.cgst,
+          row.sgst,
+          row.cess,
+        ]),
+      );
+  return "\ufeff" + rows.join("\r\n");
+}

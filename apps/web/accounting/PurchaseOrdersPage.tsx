@@ -1,3 +1,5 @@
+import { remaining } from "./fulfillment";
+import { FulfillmentPanel } from "./FulfillmentPanel";
 import { canPost } from "./members";
 import { useLineEntry } from "./useLineEntry";
 import { DateField } from "./DateField";
@@ -42,7 +44,15 @@ const labels = {
 };
 
 function Badge({ order }: { order: PurchaseOrder }) {
-  return <span className={"ac-tag po-" + order.status}>{labels[order.status]}</span>;
+  return (
+    <span className={"ac-tag po-" + order.status}>
+      {order.fulfillments?.length
+        ? remaining(order, []).some(Boolean)
+          ? "Part received"
+          : "Received"
+        : labels[order.status]}
+    </span>
+  );
 }
 
 function Register({ books, go, member }: ScreenProps) {
@@ -51,7 +61,10 @@ function Register({ books, go, member }: ScreenProps) {
   const term = query.trim().toLowerCase();
   const when = today();
   const pastExpectedDate = (order: PurchaseOrder) =>
-    order.status === "confirmed" && !!order.expectedDate && order.expectedDate < when;
+    order.status === "confirmed" &&
+    !!order.expectedDate &&
+    order.expectedDate < when &&
+    remaining(order, []).some(Boolean);
   const matchingItem = (record: PurchaseOrder) =>
     term
       ? record.items.find((line) => line.description.toLowerCase().includes(term))?.description
@@ -61,9 +74,12 @@ function Register({ books, go, member }: ScreenProps) {
       (order) =>
         (filter === "late" ? pastExpectedDate(order) : !filter || order.status === filter) &&
         (!term ||
-          [order.number, order.party.name, order.reference].some((value) =>
-            value.toLowerCase().includes(term),
-          ) ||
+          [
+            order.number,
+            order.party.name,
+            order.reference,
+            ...(order.fulfillments ?? []).map((m) => m.number),
+          ].some((value) => value.toLowerCase().includes(term)) ||
           !!matchingItem(order)),
     )
     .reverse();
@@ -300,7 +316,7 @@ function initialForm(books: ScreenProps["books"], source?: PurchaseOrder) {
     rows: source?.items.map((item, index) => line(index, item)) ?? [line(0)],
   };
 }
-const pending = createDraftStore<ReturnType<typeof initialForm>>();
+const pending = createDraftStore<ReturnType<typeof initialForm>>("orders");
 function editorKey(books: ScreenProps["books"], source?: PurchaseOrder) {
   return books.company.id + ":" + (source?.id ?? "new");
 }
@@ -822,7 +838,7 @@ function Review({ p, order }: { p: ScreenProps; order: PurchaseOrder }) {
           <Badge order={order} />
         </div>
         <div className="ac-tools">
-          {(status === "draft" || status === "confirmed") && (
+          {(status === "draft" || (status === "confirmed" && !order.fulfillments?.length)) && (
             <Button variant="ghost-destructive" disabled={busy} onClick={cancel}>
               Cancel order
             </Button>
@@ -855,6 +871,8 @@ function Review({ p, order }: { p: ScreenProps; order: PurchaseOrder }) {
               <Check /> Confirm order
             </Button>
           </>
+        ) : order.fulfillments?.length ? (
+          <p>Create bills against the receipts below.</p>
         ) : status === "confirmed" ? (
           <>
             <p>
@@ -885,6 +903,7 @@ function Review({ p, order }: { p: ScreenProps; order: PurchaseOrder }) {
         )}
       </div>
       {error && <p role="alert">{error}</p>}
+      {status === "confirmed" && <FulfillmentPanel key={id} p={p} order={order} />}
       {sheet}
       {createPortal(<div className="qt-print">{sheet}</div>, document.body)}
     </div>

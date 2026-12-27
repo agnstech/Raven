@@ -276,3 +276,27 @@ for (const kind of ["sale", "purchase"] as const) {
     NodeAssert.equal(reviewStatement(cancelled, [remainder]).preview[0]!.candidates.length, 0);
   });
 }
+
+NodeTest.test("month close protects both matched and open bank entries", (t) => {
+  const { books, execute, reconcile } = setup(t);
+  const match = { ...receipt, postingId: books.postings.find((p) => p.account === "Bank")!.id };
+  const close = {
+    type: "closeMonth",
+    through: date,
+    reviewed: true,
+    reason: "Reviewed bank entries",
+  } as const;
+  const closed = execute(books, close);
+  NodeAssert.throws(() => reconcile(closed, match), /locked/);
+  const unlocked = execute(closed, {
+    type: "setPeriodLock",
+    through: "",
+    reason: "Bank correction",
+  });
+  const matched = reconcile(unlocked, match);
+  const again = execute(matched, close);
+  NodeAssert.throws(
+    () => execute(again, { type: "unreconcileBank", id: again.reconciliations[0]!.id }),
+    /locked/,
+  );
+});

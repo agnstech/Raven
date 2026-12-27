@@ -207,7 +207,9 @@ function createWorkspaceApp(
         if (member) {
           const read =
             req.method === "GET" &&
-            (url.pathname === "/api/books" || url.pathname === "/api/revision");
+            (url.pathname === "/api/books" ||
+              url.pathname === "/api/revision" ||
+              url.pathname === "/api/draft-key");
           const write = req.method === "POST" && url.pathname === "/api/command";
           if (
             (!read && !write) ||
@@ -215,6 +217,18 @@ function createWorkspaceApp(
             url.searchParams.getAll("companyId").length > 1
           )
             throw new Problem("This account cannot access that resource.", 403);
+        }
+        if (url.pathname === "/api/draft-key") {
+          if (req.method !== "GET" || !header || typeof expected !== "string")
+            throw new Problem("Confirm your sign-in before recovering drafts.", 403);
+          if (
+            !companyId ||
+            url.searchParams.getAll("companyId").length !== 1 ||
+            ledger.revision(companyId) === undefined
+          )
+            throw new Problem("Choose an existing company.");
+          res.end(JSON.stringify({ key: await access.draftKey(companyId, expected, cookie) }));
+          return;
         }
         if (url.pathname === "/api/gst") {
           if (!header) throw new Problem("Missing application header.", 403);
@@ -300,11 +314,12 @@ function createWorkspaceApp(
             throw new Problem("Choose a company.");
           const revision = ledger.revision(companyId);
           if (revision === undefined) throw new Problem("Company not found.", 404);
+          const backup = member ? undefined : backups?.status();
           res.end(
             JSON.stringify({
               companyId,
               revision,
-              backupFailed: member ? undefined : backups?.status().failed,
+              backupFailed: backup && (backup.failed || !!backup.mirror?.failed),
             }),
           );
           return;

@@ -1,7 +1,38 @@
 import type { Books, Invoice } from "./books.ts";
 import type { Note } from "./notes.ts";
 
+export interface Warehouse {
+  id: string;
+  name: string;
+}
+export interface StockLot {
+  id: string;
+  warehouse: string;
+  quantity: number;
+  batch: string;
+  serial: string;
+  expiry: string;
+}
+export type WarehouseCommand =
+  | { type: "saveWarehouse"; id?: string; name: string }
+  | {
+      type: "transferStock";
+      itemId: string;
+      source: string;
+      destination: string;
+      quantity: number;
+      batch: string;
+      serial: string;
+      expiry: string;
+      release: boolean;
+    };
+
+export function mainQuantity(balance: StockBalance) {
+  return (balance.item.lots ?? []).reduce((qty, lot) => qty - BigInt(lot.quantity), balance.onHand);
+}
+
 export interface StockItem {
+  lots?: StockLot[];
   id: string;
   sku: string;
   name: string;
@@ -76,8 +107,21 @@ export function stockBalances(books: Books) {
   if (!balances.size) return balances;
   // A draft can be created before a same-day purchase and issued after it.
   const order = new Map<string, number>();
+  const movementIds = new Map<string, string[]>();
+  for (const source of [...(books.orders ?? []), ...(books.quotations ?? [])]) {
+    if (source.fulfillments)
+      movementIds.set(source.id, source.fulfillments.map((m) => m.id).reverse());
+  }
   for (const event of books.audit ?? []) {
-    if (event.action === "saveInvoice" || event.action === "issueNote")
+    if (event.action === "recordFulfillment") {
+      const movementId = movementIds.get(event.target)?.pop();
+      if (movementId) order.set(movementId, event.revision);
+    }
+    if (
+      event.action === "saveInvoice" ||
+      event.action === "approveAndIssue" ||
+      event.action === "issueNote"
+    )
       order.set(event.target, event.revision);
   }
   function add(
@@ -106,9 +150,13 @@ export function stockBalances(books: Books) {
     movement.purchaseValue += purchaseValue;
   }
   const issued = new Map<string, Invoice>();
-  for (const invoice of books.invoices) {
+  const physical = [...(books.orders ?? []), ...(books.quotations ?? [])].flatMap(
+    (order) => order.fulfillments ?? [],
+  );
+  for (const invoice of [...books.invoices, ...physical]) {
     if (invoice.status !== "issued") continue;
     if (books.notes?.length) issued.set(invoice.id, invoice);
+    if (invoice.fulfillment) continue;
     for (const { itemId, quantity, rate } of invoice.items) {
       if (!itemId) continue;
       const units = BigInt(quantity);

@@ -1,0 +1,129 @@
+.ac.cc {
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.cc-toggle,
+.cc-work,
+.cc-metrics {
+  border: 1px solid var(--line);
+  background: #151516;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.cc-toggle {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+}
+.cc-toggle button,
+.cc-list button {
+  padding: 7px 12px;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cc-toggle [aria-pressed="true"],
+.cc-list [aria-pressed="true"] {
+  color: var(--ink);
+  background: #303033;
+}
+.cc button:focus-visible {
+  outline: 2px solid #998b82;
+  outline-offset: -3px;
+}
+.cc-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.cc-metrics > * {
+  display: grid;
+  text-align: left;
+  padding: 14px 16px;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.cc-metrics > * + * {
+  border-left: 1px solid var(--line);
+}
+.cc-metrics strong {
+  letter-spacing: -0.025em;
+  font-size: clamp(16px, 2.2cqw, 23px);
+  font-weight: 580;
+}
+.cc-metrics button:hover,
+.cc-entry:hover,
+.cc-list button:hover {
+  background: #232325;
+}
+.cc-work {
+  display: grid;
+  grid-template-columns: clamp(193px, 23%, 254px) minmax(0, 1fr);
+  align-items: start;
+}
+.cc-list {
+  padding: 7px;
+  display: grid;
+  gap: 1px;
+}
+.cc-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 6px;
+  min-height: 35px;
+}
+.cc-list button span + span {
+  color: var(--dim);
+  font-weight: 430;
+  font-size: 12px;
+}
+.cc-results {
+  border-left: 1px solid var(--line);
+  min-height: 100%;
+  background: #111112;
+}
+.cc-results header {
+  padding: 11px 16px;
+}
+.cc-entry {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.cc-entry strong {
+  display: block;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.cc-entry small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cc-entry svg {
+  color: var(--dim);
+}
+.cc-empty {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 70px 12px;
+  border-top: 1px solid var(--line);
+}
+#cc-approvals p {
+  color: var(--dim);
+  font-size: 13px;
+}
+#cc-approvals button {
+  max-width: 100%;
+}

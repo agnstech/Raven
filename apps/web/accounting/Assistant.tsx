@@ -183,6 +183,10 @@ const starters = [
   { icon: Wallet, name: "Money to collect", q: questions[0]! },
   { icon: Clock3, name: "Bills to pay", q: questions[1]! },
   { icon: ChartNoAxesCombined, name: "Cash movement", q: questions[3]! },
+  { icon: ChartNoAxesCombined, name: "Cash forecast", q: "Project cash flow for the next 30 days" },
+  { icon: ScrollText, name: "Profit drivers", q: "Compare profit this month vs last month" },
+  { icon: FileCheck2, name: "Possible duplicates", q: "Check for anomalies" },
+  { icon: Clock3, name: "Collection follow-ups", q: "Who should I follow up with?" },
   { icon: ReceiptText, name: "Payment reminder", q: questions[4]! },
 ];
 function pageQuestion(page: Route["page"]) {

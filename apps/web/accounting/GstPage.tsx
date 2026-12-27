@@ -1,3 +1,6 @@
+import { FilingTracker } from "./FilingTracker";
+import { filingKey, categories, categoryCsv } from "./gstDashboard.ts";
+import { gstr1Preparation } from "./gstr1Preparation.ts";
 import { useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -26,6 +29,7 @@ import {
   type GstRow,
 } from "./gst.ts";
 import {
+  portalPaise,
   sectionEntries,
   codeSources,
   hsnCsv,
@@ -40,10 +44,12 @@ import "./gst.css";
 type Report = ReturnType<typeof gstReport>;
 type Go = ScreenProps["go"];
 
-function download(csv: string, month: string, name = "gst") {
+function download(csv: string, month: string, name = "gst", json = false) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  link.download = name + "-workpaper-" + (month || "all-periods") + ".csv";
+  link.href = URL.createObjectURL(
+    new Blob([csv], { type: json ? "application/json" : "text/csv;charset=utf-8" }),
+  );
+  link.download = name + "-workpaper-" + (month || "all-periods") + (json ? ".json" : ".csv");
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
@@ -783,6 +789,134 @@ function CodeReview({ papers, go }: { papers: Papers; go: Go }) {
   );
 }
 
+function Preparation({ papers, report, go }: { papers: Papers; report: Report; go: Go }) {
+  const { draft, blockers, held } = useMemo(
+    () => gstr1Preparation(papers, report.advances),
+    [papers, report],
+  );
+  const [open, setOpen] = useState("");
+  function downloadDraft() {
+    if (
+      !draft ||
+      !window.confirm(
+        "Confirm all included documents are regular domestic B2B forward-charge supplies or related credit notes, without cess, SEZ, deemed exports, e-commerce or amendments. Cancel if unsure.",
+      )
+    )
+      return;
+    download(JSON.stringify(draft, null, 2), papers.month, "gstr1-preparation", true);
+  }
+  return (
+    <section className="gst-preflight" aria-label="GSTR-1 preflight">
+      <header className="ac-row">
+        <h3>JSON preflight � {draft ? "Review scope" : "Export blocked"}</h3>
+        <Button variant="outline" disabled={!draft} onClick={downloadDraft}>
+          <Download /> Export preparation JSON
+        </Button>
+      </header>
+      <p>
+        Domestic B2B invoices and registered credit notes only. Mixed rates require an unambiguous
+        tax split. Preparation file only. Portal schema unverified. Do not upload.
+      </p>
+      <p>
+        Complete Table 12 (HSN by recipient type) and Table 13 (documents issued) separately. Check
+        other supplies and generate filing JSON with the{" "}
+        <a
+          className="ac-link"
+          href="https://tutorial.gst.gov.in/downloads/invoiceuploadofflineutility.pdf"
+          target="_blank"
+          rel="noreferrer"
+        >
+          GST Returns Offline Tool
+        </a>
+        .
+      </p>
+      {blockers.map((issue) => (
+        <p key={issue} className="gst-warning">
+          {issue}
+        </p>
+      ))}
+      {held.length > 0 && (
+        <details>
+          <summary>{held.length} blocked documents � Review reasons and source lines</summary>
+          <PagedRegister label="Preflight documents" rows={held}>
+            {(visible) => (
+              <>
+                <ColumnHead />
+                {visible.map(({ row, reasons }) => (
+                  <DocumentRow
+                    key={row.doc.id}
+                    row={row}
+                    go={go}
+                    issues={reasons}
+                    expanded={open === row.doc.id}
+                    toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+                  />
+                ))}
+              </>
+            )}
+          </PagedRegister>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function TaxComparison({ papers }: { papers: Papers }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <section className="gst-preflight">
+      <h3>GSTR-3B reconciliation · {papers.month}</h3>
+      <p>
+        Enter comparable portal amounts in INR. Blank means unknown. Entries stay here until you
+        leave this workpaper and are excluded from CSV.
+      </p>
+      <div className="ac-grid">
+        <table aria-label="Portal reconciliation">
+          <thead>
+            <tr>
+              <th>Scope</th>
+              <th>Book candidates</th>
+              <th>Portal INR</th>
+              <th>Books less portal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {["3.1(a) output liability", "4(A)(5) other ITC"].map((label, index) => {
+              const key = String(index),
+                raw = values[key] ?? "";
+              const portal = portalPaise(raw);
+              const book = papers.gstr3b[index]!.tax;
+              return (
+                <tr key={key}>
+                  <td>{label}</td>
+                  <td>{amount(book)}</td>
+                  <td>
+                    <Input
+                      aria-label={label + " portal INR"}
+                      value={raw}
+                      inputMode="decimal"
+                      onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    {portal === null ? (raw ? "Check amount" : "Unknown") : amount(book - portal)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="gst-warning">
+        Partial comparison across tax heads. Held documents are excluded. Purchase GST is
+        unverified. Check GSTR-2B, receipt, eligibility, blocked credits and Table 4(B) reversals
+        before claiming ITC. Check advances, reverse charge, cess and other supplies separately. Net
+        ITC and cash payable remain unknown.
+      </p>
+    </section>
+  );
+}
+
 function Workpaper({
   report,
   gstin,
@@ -861,6 +995,8 @@ function Workpaper({
           <Download /> Export {form} CSV
         </Button>
       </header>
+      {!salesOnly && <TaxComparison key={papers.gstin} papers={papers} />}
+      {salesOnly && <Preparation papers={papers} report={report} go={go} />}
       {(papers.salesGap || (!salesOnly && papers.purchasesGap)) && (
         <p className="gst-warning">
           <TriangleAlert size={15} aria-hidden />
@@ -1014,7 +1150,70 @@ function Workpaper({
   );
 }
 
-export function GstPage({ books, go, route }: ScreenProps) {
+function CategoryReport({ report, gstin, go }: { report: Report; gstin: string; go: Go }) {
+  const groups = useMemo(() => categories(gstWorkpapers(report, gstin)), [report, gstin]);
+  const [open, setOpen] = useState("");
+  return (
+    <details className="gst-preflight">
+      <summary>GST by category · {report.rows.length} documents</summary>
+      <div className="ac-row">
+        <p>
+          Posting month {report.month} · Candidate amounts include held documents and signed
+          returns.
+        </p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            download(categoryCsv(groups, report.month), report.month, "gst-categories")
+          }
+        >
+          <Download /> Category CSV
+        </Button>
+      </div>
+      <p>
+        Possible B2C includes missing buyer GSTINs, including related credits. Verify domestic
+        supply and registration before classification. No B2C large or small split.
+      </p>
+      <p className="gst-warning">
+        Exports and amendments cannot be separated. Books lack export treatment and original filed
+        document links. Check source documents and prior returns. Credit notes are shown separately
+        from amendments.
+      </p>
+      {groups.map((group) => (
+        <details key={group.label} className="gst-category">
+          <summary>
+            {group.label} · {group.entries.length} · Pre-tax {amount(group.subtotal)} · GST{" "}
+            {amount(group.tax)}
+          </summary>
+          {group.entries.length ? (
+            <PagedRegister rows={group.entries} label={group.label + " pages"}>
+              {(visible) => (
+                <>
+                  <ColumnHead />
+                  {visible.map(({ row, reasons }) => (
+                    <DocumentRow
+                      key={row.doc.id}
+                      row={row}
+                      issues={reasons}
+                      expanded={open === row.doc.id}
+                      toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+                      go={go}
+                    />
+                  ))}
+                </>
+              )}
+            </PagedRegister>
+          ) : (
+            <small>No documents in this group.</small>
+          )}
+        </details>
+      ))}
+    </details>
+  );
+}
+export function GstPage({ books, go, route, member }: ScreenProps) {
+  const storage = filingKey(books.company.id, member?.id);
   const current = today().slice(0, 7);
   const [month, setMonth] = useState(route.page === "gst" && route.month ? route.month : current);
   const [view, setView] = useState<"Register" | Form | "Advances">("Register");
@@ -1066,6 +1265,14 @@ export function GstPage({ books, go, route }: ScreenProps) {
           </ControlSelect>
         </div>
       </header>
+      {view === "Register" && (
+        <>
+          <FilingTracker key={storage + month} storage={storage} month={month} />
+          {month && report.rows.length > 0 && (
+            <CategoryReport key={month} report={report} gstin={books.company.taxId} go={go} />
+          )}
+        </>
+      )}
       {balanced && report.rows.length > 0 && (view === "GSTR-1" || view === "GSTR-3B") ? (
         <details className="gst-ledger-summary" key={month}>
           <summary>

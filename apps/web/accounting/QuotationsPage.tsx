@@ -1,3 +1,4 @@
+import { FulfillmentPanel } from "./FulfillmentPanel";
 import { PaymentDays } from "./PaymentDays";
 import { canPost } from "./members";
 import { useLineEntry } from "./useLineEntry";
@@ -53,7 +54,9 @@ const labels = {
 };
 function Badge({ quote }: { quote: Quotation }) {
   const status = quotationStatus(quote);
-  return <span className={"ac-tag qt-" + status}>{labels[status]}</span>;
+  return (
+    <span className={"ac-tag qt-" + status}>{quote.salesOrder?.number ?? labels[status]}</span>
+  );
 }
 
 function Register({ books, go, member }: ScreenProps) {
@@ -69,14 +72,20 @@ function Register({ books, go, member }: ScreenProps) {
       (q) =>
         (!filter || quotationStatus(q) === filter) &&
         (!term ||
-          [q.number, q.party.name, q.reference].some((text) => text.toLowerCase().includes(term)) ||
+          [
+            q.number,
+            q.party.name,
+            q.reference,
+            q.salesOrder?.number ?? "",
+            ...(q.fulfillments ?? []).map((m) => m.number),
+          ].some((text) => text.toLowerCase().includes(term)) ||
           !!matchingItem(q)),
     )
     .reverse();
   return (
     <div className="ac">
       <header className="ac-row">
-        <h1>Quotations</h1>
+        <h1>Quotations and sales orders</h1>
         <Button disabled={!canPost(member)} onClick={() => go({ ...list, create: true })}>
           <Plus /> New quotation
         </Button>
@@ -300,7 +309,7 @@ function initialForm(books: ScreenProps["books"], source?: Quotation) {
   };
 }
 
-const pending = createDraftStore<ReturnType<typeof initialForm>>();
+const pending = createDraftStore<ReturnType<typeof initialForm>>("quotations");
 function editorKey(books: ScreenProps["books"], source?: Quotation) {
   return (
     books.company.id +
@@ -818,7 +827,7 @@ function Review({ p, q }: { p: ScreenProps; q: Quotation }) {
   const future = q.date > today();
   const sheet = <Sheet q={q} books={books} />;
   const unfinished = q.status === "draft" && pending.has(editorKey(books, q));
-  async function perform(command: QuotationCommand) {
+  async function perform(command: QuotationCommand | { type: "startSalesOrder"; id: string }) {
     fail("");
     try {
       const next = await save(command);
@@ -926,9 +935,18 @@ function Review({ p, q }: { p: ScreenProps; q: Quotation }) {
               </Button>
             </div>
           </>
+        ) : q.salesOrder ? (
+          <p>Use the sales order below to record deliveries and invoice delivered quantities.</p>
         ) : status === "accepted" ? (
           <>
             <p>Review the sales draft before issuing it. Stock and balances change on issue.</p>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void perform({ type: "startSalesOrder", id })}
+            >
+              Create sales order
+            </Button>
             <Button disabled={busy} onClick={() => void perform({ type: "convertQuotation", id })}>
               Convert to invoice <ArrowRight />
             </Button>
@@ -958,6 +976,7 @@ function Review({ p, q }: { p: ScreenProps; q: Quotation }) {
         )}
       </div>
       {error && <p role="alert">{error}</p>}
+      {q.salesOrder && <FulfillmentPanel key={id} p={p} order={q} />}
       {sheet}
       {createPortal(<div className="qt-print">{sheet}</div>, document.body)}
     </div>

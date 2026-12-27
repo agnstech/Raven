@@ -1,3 +1,5 @@
+import { Warehouses } from "./Warehouses";
+import { InventoryBarcodes } from "./InventoryBarcodes";
 import { canPost } from "./members";
 import { LedgerExport } from "./LedgerExport";
 import { DateField } from "./DateField";
@@ -620,6 +622,8 @@ function StockStatus({ item, onHand }: { item: StockItem; onHand: bigint }) {
 
 export function InventoryPage(p: ScreenProps) {
   const [editing, setEditing] = useState(p.route.page === "inventory" && !!p.route.create);
+  const [warehouses, setWarehouses] = useState(false);
+  const [barcodeMode, setBarcodeMode] = useState<"scan" | "labels" | null>(null);
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"all" | "reorder" | "valuation" | "reconciliation">("all");
   const [from, setFrom] = useState("");
@@ -756,7 +760,12 @@ export function InventoryPage(p: ScreenProps) {
                           p.go(
                             "invoiceId" in document
                               ? { page: "notes", id: document.id }
-                              : { page: "invoice", id: invoice.id },
+                              : "orderId" in invoice && typeof invoice.orderId === "string"
+                                ? {
+                                    page: invoice.kind === "sale" ? "quotations" : "orders",
+                                    id: invoice.orderId,
+                                  }
+                                : { page: "invoice", id: invoice.id },
                           )
                         }
                       >
@@ -802,7 +811,19 @@ export function InventoryPage(p: ScreenProps) {
       <header className="ac-row">
         <h1>Inventory</h1>
         <div className="ac-tools">
-          {" "}
+          <button className="ac-btn" onClick={() => setWarehouses(true)}>
+            Warehouses
+          </button>
+          {all.length > 0 && (
+            <>
+              <button className="ac-btn" onClick={() => setBarcodeMode("scan")}>
+                Scan item
+              </button>
+              <button className="ac-btn" onClick={() => setBarcodeMode("labels")}>
+                Barcode labels
+              </button>
+            </>
+          )}
           {!valuation && !reconciliation && rows.length > 0 && (
             <LedgerExport
               name={view === "reorder" ? "inventory-reorder" : "inventory"}
@@ -840,6 +861,15 @@ export function InventoryPage(p: ScreenProps) {
           </button>
         </div>{" "}
       </header>
+      {warehouses && <Warehouses p={p} rows={all} close={() => setWarehouses(false)} />}
+      {barcodeMode && (
+        <InventoryBarcodes
+          mode={barcodeMode}
+          items={all.map(({ item }) => item)}
+          close={() => setBarcodeMode(null)}
+          open={(id) => p.go({ page: "inventory", id })}
+        />
+      )}
       {all.length === 0 && !reconciliation ? (
         <div className="ac-empty">
           <Package />

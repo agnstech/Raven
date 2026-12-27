@@ -38,6 +38,7 @@ import {
   ChevronsUpDown,
   FileText,
   LayoutDashboard,
+  ListTodo,
   Palette,
   PanelLeft,
   Plus,
@@ -63,8 +64,8 @@ import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useWorkspaceSync } from "./workspaceSync";
 import { billingDrafts, draftConflicts, type DraftConflict } from "./draftStore";
-import { DraftReview } from "./DraftReview";
-import { WorkspaceTabs } from "./WorkspaceTabs";
+import { DraftRecovery, DraftReview } from "./DraftReview";
+import { WorkspaceTabs, initialWorkspaceRoute } from "./WorkspaceTabs";
 import { stockMatches } from "./inventory.ts";
 import { mergeVoucher } from "./voucherResult";
 import { mergeChanges } from "./changes";
@@ -77,6 +78,7 @@ import { Overview } from "./Dashboard";
 import { DocumentList, invoiceMatches } from "./Overview";
 import {
   money,
+  sectionRoute,
   type Books,
   type PaymentSuggestion,
   type Company,
@@ -195,6 +197,7 @@ const ReconciliationPage = lazy(() =>
 );
 const AgeingPage = lazy(() => import("./AgeingPage").then((m) => ({ default: m.AgeingPage })));
 const YearEndPage = lazy(() => import("./YearEndPage"));
+const ControlCentre = lazy(() => import("./ControlCentre"));
 const OpeningImportPage = lazy(() =>
   import("./OpeningImportPage").then((m) => ({ default: m.OpeningImportPage })),
 );
@@ -202,6 +205,7 @@ const AuditPage = lazy(() => import("./AuditPage").then((m) => ({ default: m.Aud
 const ImportPage = lazy(() => import("./ImportPage").then((m) => ({ default: m.ImportPage })));
 const navigation = [
   ["home", "Overview", LayoutDashboard],
+  ["control", "Control centre", ListTodo],
   ["daybook", "Day book", BookOpenCheck],
   ["quotations", "Quotations", FileCheck2],
   ["sales", "Sales invoices", FileText],
@@ -273,6 +277,7 @@ function Find({
   }, [selected]);
   const q = query.trim().toLowerCase();
   const options = [
+    commandLink("Month-end close checklist", { page: "control", month: "previous" }),
     commandLink("New quotation", { page: "quotations", create: true }),
     commandLink("New sales invoice", { page: "compose", kind: "sale" }),
     commandLink("New purchase order", { page: "orders", create: true }),
@@ -294,7 +299,7 @@ function Find({
     }),
     commandLink("Connections · MCP", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
-    ...navigation.map(([page, label]) => commandLink(label, { page })),
+    ...navigation.map(([page, label]) => commandLink(label, sectionRoute(page))),
   ].filter((option) => !member || canOpen(member, option.route));
   const names = new Map(books.parties.map((p) => [p.id, p.name]));
   const matches = q
@@ -483,7 +488,10 @@ function Shell({
     }
   }
   const [styleRevision, setStyleRevision] = useState(0);
-  const [route, navigate] = useState<Route>(home);
+  const member = useContext(TeamMember);
+  const [route, navigate] = useState<Route>(() =>
+    prefs.tabs ? initialWorkspaceRoute(books.company.id, member, navigation) : home,
+  );
   const [origin, setOrigin] = useState<{
     route: Route;
     label: string;
@@ -498,7 +506,6 @@ function Shell({
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
   const [side, showSide] = useState(() => preference("aara.sidebar") !== "hidden");
-  const member = useContext(TeamMember);
   const restricted = !!member && member.role !== "accountant";
   const [denied, deny] = useState("");
   const [chat, showAsk] = useState<boolean | undefined>(() => prefs.chat || undefined);
@@ -596,6 +603,7 @@ function Shell({
         if (route.page !== "invoice" && route.page !== "compose" && !leavingShipment) {
           const source = [
             "home",
+            "control",
             "sales",
             "purchases",
             "daybook",
@@ -669,12 +677,33 @@ function Shell({
         : setModal({ payment, ...(suggestion ? { suggestion } : {}) }),
   };
   const shortcut = useStableCallback((e: KeyboardEvent) => {
+    if (e.isComposing || e.repeat || e.defaultPrevented) return;
+    if (
+      modal === "search" &&
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === "k"
+    ) {
+      e.preventDefault();
+      close();
+      return;
+    }
     if (modal || settings || busy || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       showDrawer(false);
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      if (e.target instanceof Element && e.target.closest("#raven-chat")) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest("#raven-chat,input,textarea,select,[contenteditable=true]")
+      )
+        return;
+      if (e.key === "ArrowLeft" && origin) {
+        e.preventDefault();
+        go(origin.route);
+        return;
+      }
       const destinations: Record<string, Route> = {
         n: { page: "compose", kind: "sale" },
         p: { page: "compose", kind: "purchase" },
@@ -688,7 +717,7 @@ function Shell({
         return;
       }
     }
-    if (!e.ctrlKey && !e.metaKey) return;
+    if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return;
     const k = e.key.toLowerCase();
     if (k === ",") {
       e.preventDefault();
@@ -721,7 +750,7 @@ function Shell({
     document.title = company.name + " · " + (label ?? route.page) + " · Raven";
   }, [route, company.name, label]);
   const links = sidebarLinks.filter(({ page }) =>
-    member ? canOpen(member, { page }) : !prefs.hidden.includes(page),
+    member ? canOpen(member, sectionRoute(page)) : !prefs.hidden.includes(page),
   );
   const sidebar = (
     <aside className="rail" aria-label="Navigation">
@@ -743,7 +772,7 @@ function Shell({
 
             <button
               aria-current={active === page ? "page" : undefined}
-              onClick={() => go({ page })}
+              onClick={() => go(sectionRoute(page))}
             >
               <Icon />
               {title}
@@ -818,7 +847,7 @@ function Shell({
             </button>
             <ChevronRight />
             <span className="crumb-section">
-              {active === "home" || active === "daybook"
+              {active === "home" || active === "daybook" || active === "control"
                 ? "Workspace"
                 : [
                       "ledger",
@@ -877,7 +906,12 @@ function Shell({
         </header>
         {prefs.tabs && (
           <WorkspaceTabs
-            key={company.id}
+            key={JSON.stringify([company.id, member?.id, member?.role])}
+            companyId={company.id}
+            member={member}
+            navigation={navigation}
+            paused={!!modal || !!settings || busy || picking}
+            hasOrigin={!!origin}
             route={route}
             go={go}
             active={active}
@@ -917,16 +951,31 @@ function Shell({
         {!restricted && (
           <RecurringRunner
             p={p}
-            paused={stale || !!loadError || !!modal || !!settings || picking}
+            paused={
+              stale ||
+              !!loadError ||
+              !!modal ||
+              !!settings ||
+              picking ||
+              route.page === "banking" ||
+              route.page === "control"
+            }
           />
         )}
         <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">
+            <DraftRecovery
+              key={JSON.stringify([company.id, member?.id, member?.role])}
+              p={p}
+              stale={stale || !!loadError}
+            />
             <BookPage route={route}>
               <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
                 <Activity mode={origin || listOrigin ? "hidden" : "visible"}>
                   {register.page === "home" ? (
                     <Overview {...p} route={register} />
+                  ) : register.page === "control" ? (
+                    <ControlCentre {...p} route={register} stale={stale || !!loadError} />
                   ) : register.page === "sales" || register.page === "purchases" ? (
                     <DocumentList
                       key={register.page + (register.filter ?? "")}

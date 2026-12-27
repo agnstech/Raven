@@ -13,6 +13,12 @@ import { formatPaise } from "./financialStatements.ts";
 import { gstinIssue, gstTaxModes } from "./gst.ts";
 import { inspectGstin } from "./gstin.ts";
 import {
+  imsCsv,
+  imsChoice,
+  imsOptions,
+  imsSnapshot,
+  type ImsChoice,
+  type ImsPlans,
   buckets2B,
   checks2B,
   columns2B,
@@ -53,12 +59,15 @@ const reviews = createDraftStore<{
   filter: string;
   query: string;
   review: string;
+  plans: ImsPlans;
   decisions: Decisions2B;
 }>();
 type ReviewData = { invoices: Invoice[] | undefined; go: ScreenProps["go"] };
 type GroupReview = ReviewData & {
   group: MatchGroup;
   status: ReviewState2B | null;
+  proposal: ImsChoice | null;
+  onPlan: (choice: ImsChoice) => void;
   onReview: (status: ReviewState2B) => void;
 };
 
@@ -235,7 +244,7 @@ function BillPreview({
   );
 }
 
-function Comparison({ group, invoices, status, onReview, go }: GroupReview) {
+function Comparison({ group, invoices, status, onReview, proposal, onPlan, go }: GroupReview) {
   const [limit, setLimit] = useState(50);
   const [billId, setBillId] = useState<string>();
   const bill = billId && invoices?.find((invoice) => invoice.id === billId);
@@ -342,6 +351,28 @@ function Comparison({ group, invoices, status, onReview, go }: GroupReview) {
           Show more documents
         </Button>
       )}
+      {group.statement.length > 0 && (
+        <div className="ac-row gm-decision">
+          {proposal ? (
+            <>
+              <small>Local IMS proposal only</small>
+              <div className="ac-tabs" role="group" aria-label="Local IMS proposal">
+                {imsOptions.map((choice) => (
+                  <button
+                    key={choice}
+                    aria-pressed={choice === proposal}
+                    onClick={() => onPlan(choice)}
+                  >
+                    {choice}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <small>Resolve duplicates or bill issues before planning IMS actions.</small>
+          )}
+        </div>
+      )}
       {status && (
         <div className="ac-row gm-decision">
           <small>{checks2B[group.status]}</small>
@@ -398,6 +429,9 @@ function Result({ month, ...props }: GroupReview & { month: string }) {
           ))}
           <span className="gm-status" data-status={group.status}>
             {group.status}
+            {props.proposal && props.proposal !== "Unreviewed" && (
+              <small>IMS draft · {props.proposal}</small>
+            )}
             {status && <small data-review={status}>{status}</small>}
           </span>
           {group.status === "Matched" && <ChevronRight size={15} aria-hidden />}
@@ -437,11 +471,20 @@ function Review({
   const [query, setQuery] = useState(previous?.query ?? "");
   const [review, setReview] = useState(previous?.review ?? "All");
   const [supplier, setSupplier] = useState(previous?.supplier ?? "");
+  const [plans, setPlans] = useState<ImsPlans>(() => previous?.plans ?? new Map());
   const [decisions, setDecisions] = useState<Decisions2B>(() => previous?.decisions ?? new Map());
   useEffect(() => {
     if (source !== "demo")
-      reviews.set(companyId, { statement: source, supplier, filter, query, review, decisions });
-  }, [companyId, source, supplier, filter, query, review, decisions]);
+      reviews.set(companyId, {
+        statement: source,
+        supplier,
+        filter,
+        query,
+        review,
+        decisions,
+        plans,
+      });
+  }, [companyId, source, supplier, filter, query, review, decisions, plans]);
   const [limit, setLimit] = useState(50);
   const suppliers = useMemo(() => openSuppliers2B(groups, decisions), [groups, decisions]);
   const { counts, visible, totals } = useMemo(() => {
@@ -455,6 +498,10 @@ function Review({
     const visible = result.visible.filter((group) => group.status !== "Matched");
     return { counts: result.counts, visible, totals: totals2B(visible) };
   }, [groups, decisions, filter, review, query, supplier, suppliers]);
+  const proposed = groups.filter((group) => {
+    const choice = imsChoice(group, plans);
+    return choice && choice !== "Unreviewed";
+  }).length;
   const discrepancies = groups.length - (counts.get("Matched") ?? 0);
   function mark(group: MatchGroup, status: ReviewState2B) {
     setDecisions((current) => {
@@ -466,6 +513,41 @@ function Review({
   }
   return (
     <>
+      <section className="gm-ims">
+        <div className="ac-row">
+          <strong>IMS worksheet · {proposed} proposed actions</strong>
+          <Button
+            variant="outline"
+            disabled={!groups.some((group) => group.statement.length)}
+            onClick={() =>
+              download(
+                (invoices ? "" : "demo-") + "ims-local-" + month,
+                imsCsv(
+                  groups,
+                  plans,
+                  month,
+                  company,
+                  source === "demo" ? "Demo" : source.recipient,
+                ),
+              )
+            }
+          >
+            <Download /> All 2B rows · IMS CSV
+          </Button>
+        </div>
+        <small>
+          Expand an invoice to plan an action. This statement does not show live IMS availability.
+          Verify pending restrictions and deadlines on the portal. Inaction there may mean deemed
+          acceptance. Local choices never update IMS or establish ITC eligibility.{" "}
+          <a
+            href="https://tutorial.gst.gov.in/downloads/news/final_faqs_on_ims_22_09_2024.pdf"
+            target="_blank"
+            rel="noreferrer"
+          >
+            IMS guide
+          </a>
+        </small>
+      </section>
       {visible.length > 0 && (
         <div className="gm-totals">
           <div>
@@ -626,6 +708,15 @@ function Review({
               invoices={invoices}
               month={month}
               status={reviewStatus2B(group, decisions)}
+              proposal={imsChoice(group, plans)}
+              onPlan={(choice) =>
+                setPlans((current) => {
+                  const next = new Map(current);
+                  if (choice === "Unreviewed") next.delete(group.key);
+                  else next.set(group.key, { choice, snapshot: imsSnapshot(group) });
+                  return next;
+                })
+              }
               onReview={(status) => mark(group, status)}
             />
           ))}
@@ -704,11 +795,11 @@ function Workspace({ books, route, go, member }: ScreenProps) {
       setError("");
       if (!next && route.page === "gstrmatch" && route.month) setMonth(route.month);
     }
-    const decisions = reviews.get(id)?.decisions.size;
+    const decisions = (reviews.get(id)?.decisions.size ?? 0) + (reviews.get(id)?.plans.size ?? 0);
     if (!decisions || demo) return apply();
     request({
       title: next ? "Replace statement?" : "Clear statement?",
-      description: `This will discard ${decisions} review ${decisions === 1 ? "decision" : "decisions"} for ${month}. Cancel and export the review first if you need a copy. Your books stay unchanged.`,
+      description: `This will discard ${decisions} review or IMS ${decisions === 1 ? "decision" : "decisions"} for ${month}. Cancel and export the review first if you need a copy. Your books stay unchanged.`,
       action: next ? "Replace statement" : "Clear statement",
       destructive: true,
       onConfirm: apply,

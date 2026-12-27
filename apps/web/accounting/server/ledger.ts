@@ -4,6 +4,7 @@ import { validateAddresses, validateMovementDistance } from "../ewayAddress.ts";
 import { inspectGstin } from "../gstin.ts";
 import { indiaDate, type PortalRecord } from "../portal.ts";
 import { yearEnd } from "../yearEnd.ts";
+import { monthEnd, monthReview } from "../monthClose.ts";
 import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
 import { booksJson } from "./booksJson.ts";
@@ -12,10 +13,12 @@ import type { Changes, Collection, Edit, Entry } from "../changes.ts";
 import { canSave, type Member } from "../members.ts";
 import { accountGroups, systemAccounts, type CustomAccount } from "../vouchers.ts";
 import type { VoucherResult } from "../voucherResult.ts";
+import { fulfillmentLines } from "./fulfillment.ts";
 import { applyPurchaseOrder } from "./purchaseOrders.ts";
 import { validateAllocation } from "../allocation.ts";
 import { matchedPostingIds } from "../reconciliation.ts";
-import { applyStockItem, validateStockLine } from "./inventory.ts";
+import { migrationLines, planMigration } from "../migration.ts";
+import { saveWarehouse, transferStock, applyStockItem, validateStockLine } from "./inventory.ts";
 import { applyReconciliation } from "./reconciliation.ts";
 import { issueNote, reverseNote } from "./notes.ts";
 import { earliestNoteDate, type Note } from "../notes.ts";
@@ -233,6 +236,9 @@ export class Ledger {
         WHERE collection='postings' AND json_extract(data,'$.account')='Bank';
       CREATE INDEX IF NOT EXISTS supplier_bills ON entries(company,json_extract(data,'$.partyId'),json_extract(data,'$.reference') COLLATE NOCASE,json_extract(data,'$.date'))
         WHERE collection='invoices' AND json_extract(data,'$.kind')='purchase' AND json_extract(data,'$.status')='issued';
+      CREATE UNIQUE INDEX IF NOT EXISTS invoice_fiscal_sequence ON entries(
+        company,json_extract(data,'$.kind'),json_extract(data,'$.fiscalStart'),json_extract(data,'$.fiscalSequence'))
+        WHERE collection='invoices' AND json_extract(data,'$.fiscalStart') IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS invoice_number ON entries(company,json_extract(data,'$.number'))
         WHERE collection='invoices' AND json_extract(data,'$.number')<>'';
       CREATE UNIQUE INDEX IF NOT EXISTS note_number ON entries(company,json_extract(data,'$.number'))
@@ -322,6 +328,7 @@ export class Ledger {
       portalRecords: [],
       customAccounts: [],
       stockItems: [],
+      warehouses: [],
       reconciliations: [],
       audit: [],
     };
@@ -417,7 +424,7 @@ export class Ledger {
             (value) => {
               detail = value;
             },
-            member !== undefined,
+            member,
           );
         } finally {
           this.pending = undefined;
@@ -427,7 +434,11 @@ export class Ledger {
           change = applied;
           target = applied.voucher.id;
         }
-        if (command.type === "setPeriodLock" || command.type === "closeYear")
+        if (
+          command.type === "setPeriodLock" ||
+          command.type === "closeYear" ||
+          command.type === "closeMonth"
+        )
           detail =
             (company.lockedThrough || "Unlocked") +
             " → " +
@@ -507,7 +518,7 @@ export class Ledger {
     company: Company,
     c: Exclude<Command, { type: "createCompany" }>,
     describe: (value: string) => void = () => {},
-    staff = false,
+    staff?: Member,
   ): string | ReturnType<typeof applyVoucher> {
     const id = company.id;
     // Load only the records used by a command. Preserve insertion order for grouped payments.
@@ -522,7 +533,14 @@ export class Ledger {
       return id;
     };
     const lookup = <
-      K extends "advances" | "invoices" | "parties" | "quotations" | "orders" | "portalRecords",
+      K extends
+        | "reconciliations"
+        | "advances"
+        | "invoices"
+        | "parties"
+        | "quotations"
+        | "orders"
+        | "portalRecords",
     >(
       collection: K,
       key: string,
@@ -532,6 +550,7 @@ export class Ledger {
         .prepare("SELECT data FROM entries WHERE company=? AND collection=? AND id=?")
         .get(id, collection, key);
       const label = {
+        reconciliations: "Bank match",
         advances: "Advance",
         invoices: "Document",
         parties: "Contact",
@@ -573,6 +592,7 @@ export class Ledger {
         "Invalid tax mode.",
       );
       const party = lookup("parties", partyId);
+      if (party) delete party.salesTerms;
       check(
         party &&
           (party.role === "both" || party.role === (kind === "sale" ? "customer" : "supplier")),
@@ -622,8 +642,29 @@ export class Ledger {
       };
     };
     switch (c.type) {
+      case "closeMonth":
       case "closeYear":
       case "setPeriodLock": {
+        if (c.type === "closeMonth") {
+          const month = date(c.through).slice(0, 7);
+          check(c.through === monthEnd(month) && c.through < today(), "Choose a completed month.");
+          check(
+            !company.lockedThrough || company.lockedThrough < c.through,
+            "This month is already locked.",
+          );
+          check(c.reviewed === true, "Confirm the monthly review.");
+          const report = monthReview(
+            {
+              invoices: entries("invoices"),
+              notes: entries("notes"),
+              postings: entries("postings"),
+              advances: entries("advances"),
+            },
+            month,
+          );
+          check(report.journal.balanced, "Resolve journal differences before closing this month.");
+          check(!report.discrepancy, "Resolve GST posting differences before closing this month.");
+        }
         if (c.type === "closeYear") {
           check(
             date(c.through).endsWith("-03-31") && c.through < today() && c.through >= "0002-03-31",
@@ -696,6 +737,42 @@ export class Ledger {
         describe((c.archived ? "Archived " : "Restored ") + account.name);
         return this.put(id, "customAccounts", { ...account, archived: c.archived });
       }
+      case "importMigration": {
+        check(!staff, "Only the owner can import or settle opening items.", 403);
+        writable(date(c.date));
+        const stockItems = entries("stockItems");
+        const source = {
+          stockItems,
+          parties: entries("parties"),
+          invoices: entries("invoices"),
+          postings: entries("postings"),
+        };
+        let plan;
+        try {
+          plan = planMigration(source, c);
+        } catch (error) {
+          throw new Problem(error instanceof Error ? error.message : "Invalid migration.");
+        }
+        for (const item of plan.stock) {
+          const saved = applyStockItem(
+            { stockItems, orders: [], invoices: [], quotations: [] },
+            { type: "saveStockItem", item },
+          );
+          stockItems.push(saved);
+          this.put(id, "stockItems", saved);
+        }
+        for (const line of migrationLines(plan, c.date, NodeCrypto.randomUUID))
+          this.put(id, "postings", line);
+        describe(
+          plan.settlement?.memo ??
+            plan.stock.length +
+              " stock items, " +
+              plan.dues.length +
+              " opening dues dated " +
+              c.date,
+        );
+        return id;
+      }
       case "importOpenings": {
         check(
           Array.isArray(c.rows) && c.rows.length > 0 && c.rows.length <= 500,
@@ -766,6 +843,17 @@ export class Ledger {
         this.put(id, "vouchers", voucher);
         return { voucher, postings };
       }
+      case "saveWarehouse": {
+        const warehouses = entries("warehouses");
+        const warehouse = saveWarehouse(warehouses, c);
+        const previous = warehouses.find((entry) => entry.id === c.id);
+        describe(previous ? previous.name + " to " + warehouse.name : "Created " + warehouse.name);
+        return this.put(id, "warehouses", warehouse);
+      }
+      case "transferStock": {
+        const item = transferStock(this.snapshot(id), c, describe);
+        return this.put(id, "stockItems", item);
+      }
       case "saveStockItem": {
         const stockItems = entries("stockItems");
         const changingUnit =
@@ -801,12 +889,31 @@ export class Ledger {
           },
           c,
         );
+        for (const match of upsert) writable(match.date);
+        for (const key of remove) writable(lookup("reconciliations", key).date);
         for (const match of upsert) this.put(id, "reconciliations", match);
         for (const key of remove) this.remove(id, "reconciliations", key);
         return upsert[0]?.id ?? remove[0] ?? id;
       }
       case "updateCompany": {
         const updated = { ...company, ...profile(id, c, company.template, company.taxId) };
+        if (c.resetNumbersByFY !== undefined) {
+          check(
+            typeof c.resetNumbersByFY === "boolean",
+            "Invalid financial year numbering option.",
+          );
+          updated.resetNumbersByFY = c.resetNumbersByFY;
+          if (!!company.resetNumbersByFY !== c.resetNumbersByFY)
+            describe(
+              c.resetNumbersByFY
+                ? "Annual document numbering enabled"
+                : "Continuous document numbering enabled",
+            );
+        }
+        check(
+          !updated.resetNumbersByFY || updated.prefix.length <= 5,
+          "Use up to 5 prefix characters for financial year numbering.",
+        );
         if (c.salesPaymentDays !== undefined) {
           check(
             Number.isInteger(c.salesPaymentDays) &&
@@ -869,11 +976,155 @@ export class Ledger {
         const previous = c.id !== undefined ? lookup("parties", c.id) : undefined;
         const data = details(c.party, previous?.taxId);
         check(["customer", "supplier", "both"].includes(c.party.role), "Invalid contact role.");
+        let salesTerms = previous?.salesTerms;
+        if (c.party.salesTerms !== undefined) {
+          const terms = c.party.salesTerms;
+          record(terms);
+          const { creditLimit, discountBps, prices } = terms;
+          check(c.party.role !== "supplier", "Sales terms require a customer.");
+          check(
+            creditLimit === undefined || (Number.isSafeInteger(creditLimit) && creditLimit >= 0),
+            "Invalid credit limit.",
+          );
+          check(
+            discountBps === undefined ||
+              (Number.isSafeInteger(discountBps) && discountBps >= 0 && discountBps <= 10000),
+            "Invalid customer discount.",
+          );
+          check(Array.isArray(prices) && prices.length <= 500, "Use up to 500 customer rates.");
+          const units = new Map(
+            (prices.length ? entries("stockItems") : []).map((item) => [item.id, item.unit]),
+          );
+          const seen = new Set<string>();
+          salesTerms = {
+            ...(creditLimit !== undefined && { creditLimit }),
+            ...(discountBps !== undefined && { discountBps }),
+            prices: prices.map((price) => {
+              record(price);
+              check(
+                typeof price.itemId === "string" &&
+                  typeof price.unit === "string" &&
+                  units.get(price.itemId) === price.unit &&
+                  !seen.has(price.itemId),
+                "Choose distinct stock items with current units.",
+              );
+              check(Number.isSafeInteger(price.rate) && price.rate >= 0, "Invalid customer rate.");
+              seen.add(price.itemId);
+              return { itemId: price.itemId, unit: price.unit, rate: price.rate };
+            }),
+          };
+          describe("Customer sales terms updated with " + prices.length + " special rates");
+        }
         return this.put(id, "parties", {
           ...data,
+          ...(salesTerms && c.party.role !== "supplier" && { salesTerms }),
           id: c.id ?? NodeCrypto.randomUUID(),
           role: c.party.role,
         });
+      }
+      case "startSalesOrder": {
+        const q = lookup("quotations", c.id);
+        const when = today();
+        check(
+          quotationStatus(q, when) === "accepted" &&
+            !q.invoiceId &&
+            !q.salesOrder &&
+            q.date <= when,
+          "Choose an accepted, unexpired quotation without an order.",
+        );
+        documentFields(q, "sale");
+        const salesOrder = { number: "SO-" + q.number, date: when };
+        describe(salesOrder.number + " from " + q.number);
+        return this.put(id, "quotations", { ...q, salesOrder });
+      }
+      case "voidFulfillment": {
+        check(c.kind === "sale" || c.kind === "purchase", "Invalid order type.");
+        const source = c.kind === "sale" ? lookup("quotations", c.id) : lookup("orders", c.id);
+        const movement = source.fulfillments?.find((m) => m.id === c.movementId);
+        check(movement?.status === "issued", "Choose an active delivery or receipt.");
+        writable(movement.date);
+        const reason = field(c.reason, 300, true);
+        check(
+          !entries("invoices").some(
+            (d) => d.status !== "void" && d.fulfillment?.movementId === movement.id,
+          ),
+          "Delete linked drafts and void issued documents before cancelling this movement.",
+        );
+        const fulfillments = source.fulfillments!.map((m) =>
+          m === movement ? { ...m, status: "void" as const, voidReason: reason } : m,
+        );
+        describe(movement.number + " - " + reason);
+        return "validUntil" in source
+          ? this.put(id, "quotations", { ...source, fulfillments })
+          : this.put(id, "orders", { ...source, fulfillments });
+      }
+      case "recordFulfillment":
+      case "billFulfillment": {
+        check(c.kind === "sale" || c.kind === "purchase", "Invalid order type.");
+        const source = c.kind === "sale" ? lookup("quotations", c.id) : lookup("orders", c.id);
+        const when = today();
+        check(
+          !source.invoiceId &&
+            source.date <= when &&
+            ("validUntil" in source
+              ? source.salesOrder && source.status === "accepted"
+              : source.status === "confirmed"),
+          "Choose an active sales or purchase order.",
+        );
+        const items = fulfillmentLines(
+          source,
+          c,
+          c.type === "billFulfillment" ? entries("invoices") : [],
+        );
+        const fields = documentFields({ ...source, items, date: when }, c.kind);
+        const base = {
+          ...fields,
+          id: NodeCrypto.randomUUID(),
+          kind: c.kind,
+          paid: 0,
+          dueDate: when,
+        };
+        const number = "validUntil" in source ? source.salesOrder!.number : source.number;
+        if (c.type === "billFulfillment") {
+          check(fields.total > 0, "Choose billable lines.");
+          const draft: Invoice = {
+            ...base,
+            number: "",
+            status: "draft",
+            reference: c.kind === "sale" ? number : "",
+            dueDate: paymentDueDate(when, "validUntil" in source ? (source.paymentDays ?? 0) : 0),
+            fulfillment: { orderId: c.id, movementId: c.movementId, quantities: c.quantities },
+          };
+          describe(
+            number +
+              " - Draft for " +
+              source.fulfillments!.find((m) => m.id === c.movementId)!.number +
+              " - " +
+              items.map((i) => i.quantity).join(", "),
+          );
+          return this.put(id, "invoices", draft);
+        }
+        writable(when);
+        const prior = source.fulfillments ?? [];
+        const entry = {
+          ...base,
+          number: (c.kind === "sale" ? "DC-" : "GR-") + number + "-" + (prior.length + 1),
+          status: "issued" as const,
+          orderId: c.id,
+          quantities: c.quantities,
+        };
+        const fulfillments = [...prior, entry];
+        describe(
+          entry.number +
+            " - " +
+            items
+              .map((i) => i.quantity + " " + i.description)
+              .join(", ")
+              .slice(0, 500),
+        );
+        return "validUntil" in source
+          ? this.put(id, "quotations", { ...source, fulfillments })
+          : this.put(id, "orders", { ...source, fulfillments });
       }
       case "saveOrder":
       case "confirmOrder":
@@ -958,7 +1209,7 @@ export class Ledger {
           return this.put(id, "quotations", { ...q, status: c.status });
         }
         check(
-          q.status === "accepted" && !q.invoiceId,
+          q.status === "accepted" && !q.invoiceId && !q.salesOrder,
           "Only unconverted accepted quotations can be converted.",
         );
         const draft: Invoice = {
@@ -1063,7 +1314,62 @@ export class Ledger {
         describe("Monthly draft from " + source.number + " for " + when);
         return this.put(id, "invoices", draft);
       }
+      case "setIssueApproval": {
+        check(
+          !staff && typeof c.enabled === "boolean",
+          "Only the owner can change approval policy.",
+          403,
+        );
+        check(!!company.requireIssueApproval !== c.enabled, "Approval policy already set.");
+        describe(
+          c.enabled
+            ? "Owner approval required for staff invoices and bills"
+            : "Staff posting restored for accountants",
+        );
+        return saveProfile({ ...company, requireIssueApproval: c.enabled });
+      }
+      case "approveAndIssue":
+      case "returnDraft": {
+        check(!staff, "Only the owner can review drafts.", 403);
+        const draft = find(c.id);
+        const review = draft.approval;
+        check(
+          draft.status === "draft" &&
+            review &&
+            !review.returned &&
+            review.revision === c.draftRevision,
+          "Draft changed. Review the latest version.",
+          409,
+        );
+        const summary =
+          draft.kind + " draft revision " + review.revision + " from " + review.submittedBy;
+        if (c.type === "returnDraft") {
+          const returned = field(c.reason, 300, true);
+          describe("Owner returned " + summary + " - " + returned);
+          return this.put(id, "invoices", { ...draft, approval: { ...review, returned } });
+        }
+        check(
+          JSON.stringify({ ...draft.party, salesTerms: undefined }) ===
+            JSON.stringify({ ...lookup("parties", draft.partyId), salesTerms: undefined }) &&
+            JSON.stringify({ ...draft.company, requireIssueApproval: undefined }) ===
+              JSON.stringify({ ...company, requireIssueApproval: undefined }),
+          "Company or contact changed. Save the draft again before approving.",
+          409,
+        );
+        describe("Owner approved and issued " + summary);
+        return this.apply(company, {
+          type: "saveInvoice",
+          id: draft.id,
+          invoice: draft,
+          issue: true,
+        });
+      }
       case "saveInvoice": {
+        check(
+          !staff || !company.requireIssueApproval || !c.issue,
+          "Owner approval required. Save a draft for review.",
+          403,
+        );
         const input = c.invoice;
         record(input);
         const { kind, partyId } = input;
@@ -1084,6 +1390,28 @@ export class Ledger {
           );
         }
         const fields = documentFields(input, kind);
+        if (prev?.fulfillment) {
+          const source =
+            kind === "sale"
+              ? lookup("quotations", prev.fulfillment.orderId)
+              : lookup("orders", prev.fulfillment.orderId);
+          const movement = source.fulfillments?.find((m) => m.id === prev.fulfillment?.movementId);
+          check(
+            movement?.status === "issued" && fields.date >= movement.date,
+            "The bill date cannot precede the delivery or receipt.",
+          );
+          if ("validUntil" in source && source.paymentDays !== undefined)
+            check(
+              input.dueDate === paymentDueDate(fields.date, source.paymentDays),
+              "Keep the accepted payment period.",
+            );
+          check(
+            prev.partyId === partyId &&
+              fields.taxMode === prev.taxMode &&
+              JSON.stringify(fields.items) === JSON.stringify(prev.items),
+            "Keep the order contact, tax mode and lines. Delete this draft to change quantities.",
+          );
+        }
         check(date(input.dueDate) >= fields.date, "Due date precedes document date.");
         const quote = prev?.quotationId ? lookup("quotations", prev.quotationId) : undefined;
         if (quote?.paymentDays !== undefined)
@@ -1096,6 +1424,7 @@ export class Ledger {
           ...fields,
           ...(quote ? { quotationId: quote.id, quotationTerms: quote.terms } : {}),
           ...(prev?.recurringSourceId ? { recurringSourceId: prev.recurringSourceId } : {}),
+          ...(prev?.fulfillment ? { fulfillment: prev.fulfillment } : {}),
           ...(prev?.purchaseOrderId ? { purchaseOrderId: prev.purchaseOrderId } : {}),
           id: c.id ?? NodeCrypto.randomUUID(),
           kind,
@@ -1104,6 +1433,17 @@ export class Ledger {
           status: c.issue ? "issued" : "draft",
           number: "",
         };
+        if (staff && company.requireIssueApproval) {
+          const revision = this.revision(id)! + 1;
+          invoice.approval = { revision, submittedBy: staff.username };
+          describe("Submitted " + kind + " draft revision " + revision + " for owner approval");
+        } else if (prev?.approval) {
+          describe(
+            c.issue
+              ? "Owner issued from draft revision " + prev.approval.revision
+              : "Previous approval request cleared by edit",
+          );
+        }
         if (c.issue) {
           check(invoice.date <= today(), "Future documents can only be saved as drafts.");
           writable(invoice.date);
@@ -1126,11 +1466,25 @@ export class Ledger {
               `UPDATE companies SET ${counter}=${counter}+1 WHERE id=? RETURNING ${counter} AS n`,
             )
             .get(id);
-          invoice.number = [
-            company.prefix,
-            ...(kind === "purchase" ? ["PUR"] : []),
-            String(row?.n).padStart(5, "0"),
-          ].join("-");
+          const series = [company.prefix, ...(kind === "purchase" ? ["PUR"] : [])];
+          let sequence = Number(row?.n);
+          if (company.resetNumbersByFY) {
+            const start =
+              Number(invoice.date.slice(0, 4)) - (invoice.date.slice(5, 7) < "04" ? 1 : 0);
+            // Include voids and every prefix so neither can restart a series.
+            const last = this.db
+              .prepare(`SELECT MAX(json_extract(data,'$.fiscalSequence')) AS n
+              FROM entries WHERE company=? AND collection='invoices'
+              AND json_extract(data,'$.kind')=? AND json_extract(data,'$.fiscalStart') IS NOT NULL
+              AND json_extract(data,'$.fiscalStart')=?`)
+              .get(id, kind, start);
+            invoice.issueSequence = sequence;
+            invoice.fiscalStart = start;
+            sequence = Number(last?.n ?? 0) + 1;
+            invoice.fiscalSequence = sequence;
+            series.push(String(start).slice(-2) + String(start + 1).slice(-2));
+          }
+          invoice.number = [...series, String(sequence).padStart(5, "0")].join("-");
           check(
             !this.db
               .prepare(
@@ -1167,20 +1521,33 @@ export class Ledger {
           );
           const reason = field(c.reason, 500, true);
           note = issueNote(invoice, notes, { ...c, reason });
+          if (note.refund) {
+            const later = this.db
+              .prepare(
+                "SELECT 1 FROM entries WHERE company=? AND collection='postings' AND json_extract(data,'$.invoiceId')=? AND json_extract(data,'$.date')>? LIMIT 1",
+              )
+              .get(id, invoice.id, note.date);
+            check(!later, "Choose a refund date on or after the latest document activity.");
+          }
         } else {
           const original = notes.find((entry) => entry.id === c.id);
           check(original, "Note not found.", 404);
           writable(original.date);
           invoice = find(original.invoiceId);
+          if (original.refund?.method === "bank") requireUnmatched(original.id);
           note = reverseNote(invoice, notes, original);
         }
         const credited = (invoice.credited ?? 0) + (note.reversed ? -note.total : note.total);
         const label = note.kind === "credit" ? "Credit note " : "Debit note ";
         const memo =
           (note.reversed ? "Reverse " : "") + label + note.number + " · " + invoice.number;
-        describe(memo + " · " + note.reason);
-        this.post(invoice, note.date, memo, note, note.reversed);
-        this.put(id, "invoices", { ...invoice, credited });
+        const detail = memo + (note.refund ? " / Refund " + note.refund.reference : "");
+        describe(detail + " / " + note.reason);
+        this.post(invoice, note.date, detail, note, note.reversed);
+        const refund = note.refund?.amount ?? 0;
+        const paid = invoice.paid + (note.reversed ? refund : -refund);
+        check(paid >= 0 && paid <= invoice.total - credited, "Invalid refund balance.");
+        this.put(id, "invoices", { ...invoice, credited, paid });
         return this.put(id, "notes", note);
       }
       case "recordPortal": {
@@ -1469,7 +1836,9 @@ export class Ledger {
       this.put(invoice.company.id, "postings", {
         id: NodeCrypto.randomUUID(),
         groupId,
-        ...(reverse && source && "method" in source ? { reversesPaymentId: source.id } : {}),
+        ...(reverse && source && ("method" in source || ("refund" in source && account === "Bank"))
+          ? { reversesPaymentId: source.id }
+          : {}),
         invoiceId: invoice.id,
         partyId: invoice.partyId,
         date,
@@ -1485,7 +1854,9 @@ export class Ledger {
     } else {
       const { total, subtotal, tax } = source ?? invoice;
       const direction = (sale ? 1 : -1) * (source ? -1 : 1);
-      line(sale ? "Receivables" : "Payables", direction * total);
+      const refund = source?.refund;
+      line(sale ? "Receivables" : "Payables", direction * (total - (refund?.amount ?? 0)));
+      if (refund) line(refund.method === "cash" ? "Cash" : "Bank", direction * refund.amount);
       line(sale ? "Sales" : "Purchases", -direction * subtotal);
       line(sale ? "Output tax" : "Input tax", -direction * tax);
     }

@@ -1,7 +1,7 @@
-import type { Party } from "./books";
+import type { Party } from "./books.ts";
 import { inspectGstin } from "./gstin.ts";
 
-type Contact = Omit<Party, "id">;
+type Contact = Omit<Party, "id" | "salesTerms">;
 export type Mapping = Record<keyof Contact, number>;
 export const fields = ["name", "role", "phone", "email", "taxId", "address"] as const;
 export const labels = {

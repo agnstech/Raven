@@ -277,3 +277,11 @@ export function gstr3bCsv(papers: Papers) {
   }
   return "\ufeff" + output.join("\r\n");
 }
+
+export function portalPaise(raw: string) {
+  if (!/^-?\d{1,13}(?:\.\d{1,2})?$/.test(raw)) return null;
+  const [whole, fraction = ""] = raw.replace("-", "").split(".");
+  return (
+    (raw.startsWith("-") ? -1n : 1n) * (BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0")))
+  );
+}

@@ -6,8 +6,14 @@ const groups = {
     saveParty: "Contact saved",
     importParties: "Contacts imported",
     saveStockItem: "Stock item saved",
+    transferStock: "Stock transferred",
+    saveWarehouse: "Warehouse saved",
+    importMigration: "Opening items imported or settled",
   },
   "Invoices & returns": {
+    setIssueApproval: "Approval policy changed",
+    approveAndIssue: "Draft approved and issued",
+    returnDraft: "Draft returned",
     issueNote: "Return recorded",
     reverseNote: "Return reversed",
     saveInvoice: "Document saved",
@@ -20,6 +26,10 @@ const groups = {
     retirePortal: "Portal reference retired",
   },
   "Quotes & orders": {
+    startSalesOrder: "Sales order started",
+    voidFulfillment: "Delivery or receipt cancelled",
+    recordFulfillment: "Delivery or receipt recorded",
+    billFulfillment: "Delivery or receipt billed",
     saveQuotation: "Quotation saved",
     setQuotationStatus: "Quotation status updated",
     convertQuotation: "Quotation converted",
@@ -48,6 +58,7 @@ const groups = {
     importOpenings: "Opening balances imported",
   },
   "Locks & year-end": {
+    closeMonth: "Month closed",
     closeYear: "Financial year closed",
     setPeriodLock: "Date lock changed",
   },

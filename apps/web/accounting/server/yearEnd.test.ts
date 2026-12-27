@@ -184,3 +184,51 @@ NodeTest.test(
     reject(damaged, close, /trial balance/i);
   },
 );
+
+NodeTest.test(
+  "month close requires an owner, review, a completed month, and the reviewed revision",
+  (t) => {
+    const { ledger, save, reject, funded, record } = setup(t);
+    const command = {
+      type: "closeMonth",
+      through: "2024-03-31",
+      reviewed: true,
+      reason: "Checked ledger and advances",
+    } as const;
+    reject(funded, { ...command, through: "2024-03-30" }, /completed month/);
+    reject(funded, { ...command, through: "2026-03-31" }, /completed month/);
+    reject(funded, { ...command, reason: " " });
+    NodeAssert.throws(
+      () =>
+        ledger.execute(
+          { ...request(funded, command), command: { ...command, reviewed: false } },
+          false,
+        ),
+      /monthly review/,
+    );
+    NodeAssert.throws(
+      () =>
+        ledger.execute(request(funded, command), false, {
+          id: "a",
+          role: "accountant",
+          companyId: funded.company!.id,
+          username: "Accountant",
+        }),
+      /cannot make/,
+    );
+    const closed = save(funded, command);
+    NodeAssert.equal(closed.company!.lockedThrough, command.through);
+    NodeAssert.deepEqual(closed.postings, funded.postings);
+    NodeAssert.equal(closed.audit.at(-1)?.action, "closeMonth");
+    NodeAssert.match(closed.audit.at(-1)!.detail!, /Checked ledger/);
+    NodeAssert.throws(() => save(funded, command), /Books changed/);
+    reject(closed, command, /already locked/);
+    reject(closed, record, /locked/);
+    const reopened = save(closed, {
+      type: "setPeriodLock",
+      through: "",
+      reason: "Review correction",
+    });
+    NodeAssert.ok(!reopened.company!.lockedThrough);
+  },
+);

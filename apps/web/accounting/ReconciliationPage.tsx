@@ -30,7 +30,7 @@ export function ReconciliationPage(p: ScreenProps) {
   return <Workspace key={p.books.company.id} {...p} />;
 }
 
-function Workspace({ books, save, busy, go, member }: ScreenProps) {
+function Workspace({ books, save, busy, go, member, route }: ScreenProps) {
   const [showInfo, setShowInfo] = useState(false);
   const [allocationEntry, setAllocationEntry] = useState<BankEntry>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -61,8 +61,8 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     answer.current = undefined;
   }
   const [statement, setStatement] = useState<{ name: string; rows: StatementRow[] }>();
-  const [tab, setTab] = useState<Tab>("Statement");
-  const [page, setPage] = useState(0);
+  const target = route.page === "banking" ? route.postingId : undefined;
+  const [tab, setTab] = useState<Tab>(target ? "Unmatched in books" : "Statement");
   const [reading, setReading] = useState(false);
   const [hideMatched, setHideMatched] = useState(false);
   const [error, setError] = useState("");
@@ -77,9 +77,15 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   }>();
   const review = useMemo(() => reviewStatement(books, statement?.rows ?? []), [books, statement]);
   const { byId, open } = review;
+  const [page, setPage] = useState(() => {
+    const index = target ? open.findIndex((row) => row.id === target) : -1;
+    return index < 0 ? 0 : Math.floor((open.length - 1 - index) / pageSize);
+  });
   const references = useMemo(() => {
     const references = new Map(books.payments.map((p) => [p.id, p.reference]));
     for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
+    for (const note of books.notes)
+      if (note.refund && !note.reversed) references.set(note.id, note.refund.reference);
     for (const advance of books.advances ?? []) {
       references.set(advance.id, advance.reference);
       for (const event of advance.events) {
@@ -102,10 +108,12 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     };
   }, [books, references]);
   const matched = books.reconciliations;
-  const { preview, suggestions } = useMemo(
+  const { preview, suggestions: allSuggestions } = useMemo(
     () => reviewBankReferences(review, references, matched),
     [review, references, matched],
   );
+  const lockedThrough = books.company.lockedThrough ?? "";
+  const suggestions = allSuggestions.filter((r) => r.date > lockedThrough);
   const counts = {
     Statement: preview.length,
     "Unmatched in books": open.length,
@@ -186,6 +194,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     }
   }
   function undo(match: Reconciliation) {
+    if (match.date <= lockedThrough) return <small>Period locked</small>;
     return (
       <button
         className="ac-link"
@@ -595,6 +604,8 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
                       <td>
                         {match ? (
                           <span className="ac-tag Received">Matched</span>
+                        ) : row.date <= lockedThrough ? (
+                          <small>Period locked</small>
                         ) : choice ? (
                           <button
                             className="ac-btn"
@@ -622,7 +633,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
                   .slice(length - end, length - start)
                   .reverse()
                   .map((p) => (
-                    <tr key={p.id}>
+                    <tr key={p.id} className={target === p.id ? "bg-quiet" : undefined}>
                       <td>{displayDate(p.date)}</td>
                       {amount(p.debit - p.credit)}
                       <td className="ac-memo">{entry(p)}</td>

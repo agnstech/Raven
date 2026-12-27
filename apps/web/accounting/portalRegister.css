@@ -214,3 +214,18 @@
   gap: 10px;
   margin-top: 8px;
 }
+
+.irn-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+.irn-review pre {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--muted);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}

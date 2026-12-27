@@ -8,6 +8,7 @@ import { cashData } from "./cashMovement";
 import { ageingReport, reminder } from "./ageing";
 import { stockBalances } from "./inventory";
 import { ravenGuide } from "./ravenGuide";
+import { localReport } from "./localReports";
 import { dailyBrief } from "./dailyBrief";
 import { gstChatAnswer } from "./gstChat";
 
@@ -100,6 +101,8 @@ function conversion(
   const eligible = matches.filter(
     (row) =>
       !row.invoiceId &&
+      !row.fulfillments?.length &&
+      !("salesOrder" in row && row.salesOrder) &&
       row.date <= day &&
       (row.status === "confirmed" ||
         (row.status === "accepted" && "validUntil" in row && row.validUntil >= day)),
@@ -137,6 +140,11 @@ function conversion(
       id: row.invoiceId,
     });
   }
+  if (row.fulfillments?.length || ("salesOrder" in row && row.salesOrder))
+    return view("Open the order to bill delivered or received quantities.", "Open order", {
+      page,
+      id: row.id,
+    });
   if (!eligible.length) {
     const status = "validUntil" in row ? quotationStatus(row, day) : row.status;
     return view(
@@ -697,6 +705,8 @@ function readBooks(q: string, books: Books, day: string): Reply | undefined {
   if (brief) return brief;
   const gst = gstChatAnswer(q, books, day);
   if (gst) return gst;
+  const report = localReport(q, books, day);
+  if (report) return report;
   q = q.trim().replace(/^please\s+/i, "");
   if (
     /^(?:(?:show|review) )?(?:cash (?:flow|movement)|how much cash (?:came in|went out))\??$/i.test(

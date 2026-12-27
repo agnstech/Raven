@@ -5,6 +5,7 @@ import { idleMinutes, type AccessStatus } from "../idleLock.ts";
 import type { Member } from "../members.ts";
 import type { WorkspaceSession } from "../ownerSessions.ts";
 import { Problem } from "./ledger.ts";
+import { windowsProtection } from "./windowsProtection.ts";
 
 const fresh = () => NodeCrypto.randomBytes(32).toString("base64url");
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -61,8 +62,13 @@ export class LocalAccess {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS clients (company TEXT PRIMARY KEY, digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS gst_keys (company TEXT PRIMARY KEY, wrapped BLOB NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS draft_keys (
+        company TEXT NOT NULL, operator TEXT NOT NULL, wrapped BLOB NOT NULL,
+        PRIMARY KEY (company, operator)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS gst_dispatch (identity TEXT PRIMARY KEY, receipt BLOB) STRICT;
       CREATE TABLE IF NOT EXISTS backup_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS backup_mirror (id INTEGER PRIMARY KEY CHECK(id=1), drive TEXT NOT NULL, volume TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS live_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL, state TEXT NOT NULL, fingerprint TEXT) STRICT;
       CREATE TABLE IF NOT EXISTS idle_policy (id INTEGER PRIMARY KEY CHECK(id=1), minutes INTEGER NOT NULL);`);
     this.minutes = Number(
@@ -74,6 +80,41 @@ export class LocalAccess {
   }
   get enabled() {
     return !!this.db.prepare("SELECT 1 FROM owner").get();
+  }
+  async draftKey(company: string, operator: string, cookie?: string) {
+    const check = () => {
+      const member = this.member(cookie);
+      if (
+        !this.allowed(cookie) ||
+        (member?.id ?? "owner") !== operator ||
+        (member && (member.companyId !== company || member.role === "viewer"))
+      )
+        throw new Problem("Sign in again to recover drafts.", 403);
+    };
+    check();
+    if (!windowsProtection.supported) throw new Problem("Windows protection unavailable.", 503);
+    const read = () =>
+      this.db
+        .prepare("SELECT wrapped FROM draft_keys WHERE company=? AND operator=?")
+        .get(company, operator)?.wrapped;
+    let wrapped = read();
+    if (!wrapped) {
+      const key = NodeCrypto.randomBytes(32).toString("hex");
+      const protectedKey = await windowsProtection.protect(key);
+      check();
+      // Two tabs may open the same company for the first time together.
+      if (
+        this.db
+          .prepare("INSERT OR IGNORE INTO draft_keys VALUES(?,?,?)")
+          .run(company, operator, protectedKey).changes
+      )
+        return key;
+      wrapped = read();
+    }
+    if (!(wrapped instanceof Uint8Array)) throw new Problem("Draft recovery unavailable.", 503);
+    const key = await windowsProtection.unprotect(wrapped);
+    check();
+    return key;
   }
   gstKey(company: string) {
     const key = this.db
@@ -93,6 +134,34 @@ export class LocalAccess {
   }
   recordDispatch(irn: string, receipt: Uint8Array | null) {
     this.db.prepare("INSERT OR REPLACE INTO gst_dispatch VALUES(?,?)").run(digest(irn), receipt);
+  }
+  backupMirror() {
+    const row = this.db.prepare("SELECT drive,volume FROM backup_mirror WHERE id=1").get();
+    if (!row) return;
+    const { drive, volume } = row;
+    if (
+      typeof drive !== "string" ||
+      !/^[A-Z]$/.test(drive) ||
+      typeof volume !== "string" ||
+      !/^\d+$/.test(volume)
+    )
+      throw new Problem("Invalid backup drive setting.", 503);
+    return { drive, volume };
+  }
+  saveBackupMirror(
+    setting: { drive: string; volume: string } | undefined,
+    cookie: string | undefined,
+  ) {
+    this.requireOwner(cookie);
+    if (!setting) {
+      this.db.exec("DELETE FROM backup_mirror");
+      return;
+    }
+    if (!/^[A-Z]$/.test(setting.drive) || !/^\d+$/.test(setting.volume))
+      throw new Problem("Invalid backup drive setting.");
+    this.db
+      .prepare("INSERT OR REPLACE INTO backup_mirror VALUES(1,?,?)")
+      .run(setting.drive, setting.volume);
   }
   backupProtection(): BackupProtection | undefined {
     const row = this.db
@@ -196,6 +265,7 @@ export class LocalAccess {
     if (action === "remove") {
       if (!this.db.prepare("DELETE FROM members WHERE id=?").run(memberId).changes)
         throw new Problem("Member no longer exists.", 404);
+      this.db.prepare("DELETE FROM draft_keys WHERE operator=?").run(memberId);
     } else {
       if (role !== "accountant" && role !== "clerk" && role !== "viewer")
         throw new Problem("Choose a member role.");

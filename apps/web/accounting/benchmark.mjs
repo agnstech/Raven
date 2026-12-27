@@ -18,6 +18,8 @@ import { Ledger } from "./server/ledger.ts";
 import { applyVoucher } from "./server/vouchers.ts";
 
 const count = 100_000;
+// node benchmark.mjs --journal streams persisted rows without loading entire books.
+const journalOnly = process.argv.includes("--journal");
 const seeded = count - 100;
 const batchSize = 1_000;
 const period = { from: "2024-04-01", to: "2025-03-31" };
@@ -62,6 +64,60 @@ function seed(file, initial) {
       update.run(initial.revision + end - 1, id);
       db.exec("COMMIT");
     }
+  } finally {
+    db.close();
+  }
+}
+
+function checkJournal(file, initial) {
+  const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+  const id = initial.company.id;
+  try {
+    const entries = (collection) =>
+      db
+        .prepare("SELECT id,data FROM entries WHERE company=? AND collection=? ORDER BY rowid")
+        .iterate(id, collection);
+    const vouchers = entries("vouchers");
+    const postings = entries("postings");
+    const audit = db
+      .prepare("SELECT revision,action,target FROM audit WHERE company=? ORDER BY revision")
+      .iterate(id);
+    NodeAssert.equal(audit.next().value.revision, initial.revision);
+    let debit = 0;
+    let credit = 0;
+    for (let i = 1; i <= count; i++) {
+      const expected = command(i).voucher;
+      const row = vouchers.next().value;
+      NodeAssert.ok(row, "Missing voucher " + i);
+      NodeAssert.deepEqual(JSON.parse(row.data), { id: row.id, ...expected });
+      const event = audit.next().value;
+      NodeAssert.ok(event, "Missing audit event " + i);
+      NodeAssert.equal(event.revision, initial.revision + i);
+      NodeAssert.equal(event.action, "postVoucher");
+      NodeAssert.equal(event.target, row.id);
+      for (const line of expected.lines) {
+        const stored = postings.next().value;
+        NodeAssert.ok(stored, "Missing posting for voucher " + i);
+        const posting = JSON.parse(stored.data);
+        NodeAssert.equal(posting.id, stored.id);
+        NodeAssert.equal(posting.voucherId, row.id);
+        NodeAssert.equal(posting.groupId, row.id);
+        NodeAssert.equal(posting.date, expected.date);
+        NodeAssert.equal(posting.account, line.account);
+        NodeAssert.equal(posting.debit, line.debit);
+        NodeAssert.equal(posting.credit, line.credit);
+        debit += posting.debit;
+        credit += posting.credit;
+      }
+      NodeAssert.equal(debit, credit, "Unbalanced voucher " + i);
+    }
+    for (const rows of [vouchers, postings, audit]) NodeAssert.ok(rows.next().done);
+    NodeAssert.equal(
+      db.prepare("SELECT revision FROM companies WHERE id=?").get(id).revision,
+      initial.revision + count,
+    );
+    NodeAssert.equal(debit, 5_009_950_000);
+    console.log(count, "balanced vouchers,", count * 2, "postings,", debit, "paise per side");
   } finally {
     db.close();
   }
@@ -212,7 +268,9 @@ async function run(file) {
     measure("Seed " + seeded + " vouchers in SQLite batches of up to " + batchSize, () =>
       seed(file, initial),
     );
-    let client = measure("Load seeded company", () => ledger.read(companyId));
+    let client = journalOnly
+      ? { revision: initial.revision + seeded }
+      : measure("Load seeded company", () => ledger.read(companyId));
     server.listen(0, "127.0.0.1");
     await NodeEvents.once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}/api/command`;
@@ -242,12 +300,13 @@ async function run(file) {
       saves.push(performance.now() - before);
       largest = Math.max(largest, Buffer.byteLength(json));
       const received = performance.now();
-      client = mergeVoucher(client, JSON.parse(json));
+      const result = JSON.parse(json);
+      client = journalOnly ? { revision: result.revision } : mergeVoucher(client, result);
       merges.push(performance.now() - received);
     }
     for (const [label, times] of [
       ["Commit and receive over loopback HTTP", saves],
-      ["Parse and merge", merges],
+      [journalOnly ? "Parse and advance revision" : "Parse and merge", merges],
     ]) {
       times.sort((a, b) => a - b);
       console.log(
@@ -262,6 +321,10 @@ async function run(file) {
     }
     NodeAssert.ok(largest < 4096);
     console.log("Largest uncompressed voucher JSON", largest, "bytes");
+    if (journalOnly) {
+      measure("Stream and verify persisted journal and audit", () => checkJournal(file, initial));
+      return;
+    }
     const books = measure("Ledger.read full company (warm)", () => ledger.read(companyId));
     NodeAssert.equal(books.revision, initial.revision + count);
     for (const key of ["audit", "companies", "postings", "vouchers"]) {
@@ -288,9 +351,9 @@ async function run(file) {
       await closed;
     }
     ledger.close();
+    console.log("Run including setup and checks", (performance.now() - start).toFixed(1), "ms");
+    console.log("Process peak RSS", (process.resourceUsage().maxRSS / 1024).toFixed(1), "MiB");
   }
-  console.log("Run including setup and checks", (performance.now() - start).toFixed(1), "ms");
-  console.log("Process peak RSS", (process.resourceUsage().maxRSS / 1024).toFixed(1), "MiB");
 }
 
 if (NodeWorkerThreads.isMainThread) {
@@ -299,12 +362,13 @@ if (NodeWorkerThreads.isMainThread) {
   const worker = new NodeWorkerThreads.Worker(new URL(import.meta.url), {
     argv: process.argv.slice(2),
     workerData: NodePath.join(directory, "synthetic.sqlite"),
-    resourceLimits: { maxOldGenerationSizeMb: 768 },
+    resourceLimits: { maxOldGenerationSizeMb: journalOnly ? 128 : 768 },
   });
   const start = performance.now();
+  const rssLimit = journalOnly ? 384 : 1200;
   const watchdog = setInterval(() => {
-    if (performance.now() - start > 80_000 || process.memoryUsage.rss() > 1200 * 1024 ** 2) {
-      console.error("Benchmark stopped at the 80 s or 1200 MiB RSS safety threshold.");
+    if (performance.now() - start > 80_000 || process.memoryUsage.rss() > rssLimit * 1024 ** 2) {
+      console.error("Benchmark stopped at the 80 s or " + rssLimit + " MiB RSS safety threshold.");
       clearInterval(watchdog);
       void worker.terminate();
     }

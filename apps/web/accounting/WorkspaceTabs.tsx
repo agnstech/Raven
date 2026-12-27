@@ -1,12 +1,43 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { LayoutDashboard, RotateCcw, X } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import type { Route } from "./books";
-import { tabDestination } from "./tabDestination";
+import type { Member } from "./members";
+import {
+  restoreWorkspace,
+  tabDestination,
+  workspaceKey,
+  workspaceSection,
+  workspaceSnapshot,
+  type Tab,
+  type WorkspaceNavigation,
+} from "./tabDestination";
 import "./workspaceTabs.css";
 
-type Tab = { active: Route["page"]; label: string; route: Route };
 type Tabs = { open: Tab[]; closed: Tab[] };
+
+function loadWorkspace(key: string, member: Member | undefined, navigation: WorkspaceNavigation) {
+  try {
+    return restoreWorkspace(localStorage.getItem(key), member, navigation);
+  } catch {
+    return restoreWorkspace(null, member, navigation);
+  }
+}
+
+export function initialWorkspaceRoute(
+  companyId: string,
+  member: Member | undefined,
+  navigation: WorkspaceNavigation,
+) {
+  return loadWorkspace(workspaceKey(companyId, member), member, navigation).current;
+}
 
 function visit(tabs: Tabs, tab: Tab): Tabs {
   const current = tabs.open.findIndex((t) => t.active === tab.active);
@@ -18,14 +49,49 @@ function visit(tabs: Tabs, tab: Tab): Tabs {
   };
 }
 
-export function WorkspaceTabs({ route, active, label, go }: Tab & { go: (route: Route) => void }) {
+type WorkspaceProps = Tab & {
+  go: (route: Route) => void;
+  companyId: string;
+  member: Member | undefined;
+  navigation: WorkspaceNavigation;
+  paused: boolean;
+  hasOrigin: boolean;
+};
+
+export function WorkspaceTabs({
+  route,
+  active,
+  label,
+  go,
+  companyId,
+  member,
+  navigation,
+  paused,
+  hasOrigin,
+}: WorkspaceProps) {
+  const key = workspaceKey(companyId, member);
   const [tabs, setTabs] = useState(() => ({
-    ...visit({ open: [], closed: [] }, { route, active, label }),
+    ...visit(
+      { open: loadWorkspace(key, member, navigation).open, closed: [] },
+      { route, active, label },
+    ),
     current: route,
   }));
-  if (route !== tabs.current) setTabs({ ...visit(tabs, { route, active, label }), current: route });
+  const [closing, setClosing] = useState<Tabs>();
+  // A capture review can cancel navigation. Only close the current tab if the route changed.
+  if (route !== tabs.current)
+    setTabs({ ...visit(closing ?? tabs, { route, active, label }), current: route });
+  if (closing) setClosing(undefined);
 
   const { open, closed } = tabs;
+  const snapshot = workspaceSnapshot(open, active);
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, snapshot);
+    } catch {
+      // Keep the live tabs usable when this device blocks storage.
+    }
+  }, [key, snapshot]);
   const last = closed.at(-1);
   const strip = useRef<HTMLDivElement>(null);
   const focusTab = useRef(false);
@@ -62,10 +128,52 @@ export function WorkspaceTabs({ route, active, label, go }: Tab & { go: (route: 
     const neighbor = remaining[index] ?? remaining.at(-1);
     if (!neighbor) return;
     focusTab.current = true;
-    setTabs({ ...tabs, open: remaining, closed: [...closed, tab] });
-    if (tab.active === active) select(neighbor);
+    const destination = workspaceSection(tab.active);
+    const next = {
+      open: remaining,
+      closed: destination ? [...closed, { ...tab, route: destination }] : closed,
+    };
+    if (tab.active === active) {
+      setClosing(next);
+      select(neighbor);
+    } else {
+      setTabs({ ...next, current: route });
+    }
   }
-  function keyboard(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const shortcut = useStableCallback((event: KeyboardEvent) => {
+    if (
+      paused ||
+      !event.altKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      open.length < 2 ||
+      strip.current?.closest("[inert]") ||
+      document.querySelector("dialog[open]") ||
+      (event.target instanceof Element &&
+        event.target.closest(
+          "#raven-chat,input,textarea,select,[contenteditable],[role=combobox],[role=listbox],[role=menu]",
+        ))
+    )
+      return;
+    const index = open.findIndex((tab) => tab.active === active);
+    let next: Tab | undefined;
+    if (event.key === "ArrowLeft" && !hasOrigin)
+      next = open[(index + open.length - 1) % open.length];
+    else if (event.key === "ArrowRight") next = open[(index + 1) % open.length];
+    else if (/^[1-9]$/.test(event.key)) next = open[Number(event.key) - 1];
+    if (!next) return;
+    event.preventDefault();
+    if (!event.repeat) select(next);
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [shortcut]);
+
+  function keyboard(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
     if (
       event.altKey ||
       event.ctrlKey ||
@@ -92,7 +200,11 @@ export function WorkspaceTabs({ route, active, label, go }: Tab & { go: (route: 
   }
   if (open.length === 1 && !last) return null;
   return (
-    <nav className="rv-workspace-tabs" aria-label="Workspace tabs">
+    <nav
+      className="rv-workspace-tabs"
+      aria-label="Workspace tabs"
+      aria-description="Use Alt and a number from 1 to 9 to switch tabs."
+    >
       <div className="rv-tab-strip" ref={strip}>
         {open.map((tab, index) => {
           const current = active === tab.active;
@@ -104,6 +216,7 @@ export function WorkspaceTabs({ route, active, label, go }: Tab & { go: (route: 
                 className="rv-tab-link"
                 aria-current={current ? "page" : undefined}
                 aria-label={"Switch to " + tab.label}
+                aria-keyshortcuts={index < 9 ? "Alt+" + (index + 1) : undefined}
                 aria-description={
                   home
                     ? "Use arrow keys to switch tabs."
@@ -114,6 +227,7 @@ export function WorkspaceTabs({ route, active, label, go }: Tab & { go: (route: 
                 onClick={() => select(tab)}
               >
                 {home ? <LayoutDashboard size={14} aria-hidden /> : tab.label}
+                {index < 9 && <kbd aria-hidden>Alt {index + 1}</kbd>}
               </button>
               {!home && (
                 <button

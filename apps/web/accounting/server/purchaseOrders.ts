@@ -45,6 +45,8 @@ export function applyPurchaseOrder(
   }
 
   if (!previous) throw new Problem("Purchase order not found.", 404);
+  if (previous.fulfillments?.length)
+    throw new Problem("Bill received goods from the receipt register.");
   if (previous.invoiceId || previous.status === "converted")
     throw new Problem("This purchase order already has a linked bill.");
   if (previous.status === "cancelled") throw new Problem("This purchase order was cancelled.");

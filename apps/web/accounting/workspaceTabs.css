@@ -40,7 +40,18 @@
   height: 30px;
 }
 .rv-tab-link {
+  grid-auto-flow: column;
+  gap: 7px;
   padding-inline: 11px 5px;
+}
+.rv-tab-link kbd {
+  font: inherit;
+  font-size: 10px;
+  color: #90909b;
+  font-variant-numeric: tabular-nums;
+}
+.rv-tab[data-current] kbd {
+  color: #b8b8c2;
 }
 .rv-tab-link:only-child {
   padding-inline: 10px;

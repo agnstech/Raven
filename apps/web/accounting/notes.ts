@@ -5,7 +5,14 @@ export interface NoteLineInput {
   quantity: number;
 }
 
+export interface Refund {
+  method: "cash" | "bank";
+  amount: number;
+  reference: string;
+}
+
 export interface Note {
+  refund?: Refund;
   id: string;
   invoiceId: string;
   number: string;
@@ -23,6 +30,7 @@ export interface Note {
 export type NoteCommand =
   | {
       type: "issueNote";
+      refund?: Refund;
       invoiceId: string;
       date: string;
       reason: string;
@@ -86,8 +94,8 @@ export function previewNote(
   const total = subtotal + tax;
   if (!Number.isSafeInteger(total) || total <= 0)
     throw new Error("The return must have a positive total.");
-  if (total > invoice.total - invoice.paid - (invoice.credited ?? 0))
-    throw new Error("The return exceeds the unpaid balance. Refunds are not supported.");
+  if (total > invoice.total - (invoice.credited ?? 0))
+    throw new Error("The return exceeds the remaining document value.");
   if (invoice.taxMode === "local") {
     // The two components together must unwind the original split even when
     // several separate returns each have an odd number of paise in tax.

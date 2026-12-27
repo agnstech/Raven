@@ -9,6 +9,8 @@ import type { LocalAccess, BackupProtection } from "./access.ts";
 import { windowsProtection } from "./windowsProtection.ts";
 import { decryptBackup, encryptSnapshot, validatePassphrase } from "./backupCipher.ts";
 
+import { backupMirror, windowsDrive } from "./backupMirror.ts";
+
 function validate(file: string) {
   const db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
   try {
@@ -36,7 +38,7 @@ function validateSnapshot(db: NodeSqlite.DatabaseSync) {
   if (
     db
       .prepare(
-        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','quotations','orders','notes','customAccounts','advances','portalRecords')",
+        "SELECT company,collection,id FROM entries WHERE NOT json_valid(data) OR collection NOT IN ('parties','invoices','payments','postings','logos','vouchers','reconciliations','stockItems','warehouses','quotations','orders','notes','customAccounts','advances','portalRecords')",
       )
       .get() ||
     db
@@ -77,9 +79,11 @@ export function inspectSnapshot(data: Buffer) {
 }
 
 async function verifyEncrypted(path: string, passphrase: string) {
-  const data = await decryptBackup(NodeFS.readFileSync(path), passphrase);
+  const bytes = NodeFS.readFileSync(path);
+  const data = await decryptBackup(bytes, passphrase);
   try {
     inspectSnapshot(data);
+    return NodeCrypto.hash("sha256", bytes);
   } finally {
     data.fill(0);
   }
@@ -98,9 +102,10 @@ export async function encryptedSnapshot(
   try {
     const file = NodePath.join(stage, "snapshot.raven");
     NodeFS.writeFileSync(file, bytes, { flag: "wx", mode: 0o600, flush: true });
-    await verifyEncrypted(file, passphrase);
+    const digest = await verifyEncrypted(file, passphrase);
     beforePublish?.();
     NodeFS.linkSync(file, NodePath.join(folder, name));
+    return digest;
   } finally {
     NodeFS.rmSync(stage, { recursive: true, force: true });
   }
@@ -156,6 +161,11 @@ export async function backupBeforeUpgrade(
         .get() &&
       reader
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='portal_number'")
+        .get() &&
+      reader
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='invoice_fiscal_sequence'",
+        )
         .get()
     )
       return;
@@ -198,7 +208,13 @@ export function dailyBackups(
   access?: LocalAccess,
   secrets = windowsProtection,
   liveKey?: string,
+  resolveDrive = windowsDrive,
 ) {
+  const mirror = backupMirror(directory, resolveDrive);
+  let destination = access?.backupMirror();
+  let mirrored: { checked: number; name: string } | undefined;
+  let mirrorFailed = false;
+  let digest: string | undefined;
   const folder = NodePath.join(directory, "backups");
   let protection = access?.backupProtection();
   const liveSupported = !!access && secrets.supported && liveEncryptionAvailable();
@@ -239,23 +255,37 @@ export function dailyBackups(
       if (!file.isFile()) throw new Error("Unexpected daily backup file type");
       if (protection) {
         const passphrase = await secrets.unprotect(protection.wrapped);
-        await verifyEncrypted(path, passphrase);
+        digest = await verifyEncrypted(path, passphrase);
         const after = NodeFS.lstatSync(path);
         if (file.mtimeMs !== after.mtimeMs || file.size !== after.size || file.ino !== after.ino)
           throw new Error("Daily backup changed during verification");
       } else validate(path);
     } else if (protection) {
       const passphrase = await secrets.unprotect(protection.wrapped);
-      await encryptedSnapshot(reader, folder, name, passphrase);
+      digest = await encryptedSnapshot(reader, folder, name, passphrase);
     } else await snapshot(folder, name, (target) => ledger.backup(target));
     record(name);
   }
+  async function syncMirror(force: boolean) {
+    if (!destination) return;
+    try {
+      if (!protection || !verified || !digest || failed) throw new Error("No verified backup");
+      const name = verified.name;
+      const checked = await mirror.copy(destination, name, digest, force || mirrorFailed);
+      mirrored = { checked, name };
+      mirrorFailed = false;
+    } catch {
+      mirrorFailed = true;
+    }
+  }
   function attempt(now: Date, recheck: boolean) {
-    return check(now, recheck).catch(() => {
-      failed = true;
-      verified = undefined;
-      console.error("Raven daily backup failed. Check backup settings and disk space.");
-    });
+    return check(now, recheck)
+      .catch(() => {
+        failed = true;
+        verified = undefined;
+        console.error("Raven daily backup failed. Check backup settings and disk space.");
+      })
+      .then(() => syncMirror(recheck));
   }
   function run(now = new Date(), recheck = false) {
     return (pending ??= attempt(now, recheck).finally(() => {
@@ -271,7 +301,34 @@ export function dailyBackups(
       throw new Problem("Invalid backup settings version.");
     if (input.generation !== (protection?.generation ?? null))
       throw new Problem("Backup settings changed. Refresh Raven.", 409);
+    if (input.action === "mirror") {
+      if (!protection || !secrets.supported || !("drive" in input))
+        throw new Problem("Enable Windows automatic backup encryption first.");
+      if (!("previous" in input) || input.previous !== (destination?.drive ?? null))
+        throw new Problem("Mirror settings changed. Refresh Raven.", 409);
+      const drive = input.drive;
+      if (drive !== null && (typeof drive !== "string" || !/^[A-Z]$/.test(drive)))
+        throw new Problem("Choose a drive letter.");
+      const next =
+        drive === null
+          ? undefined
+          : {
+              drive,
+              volume: (
+                await mirror.locate(drive).catch(() => {
+                  throw new Problem("Connect a separate drive and check the drive letter.");
+                })
+              ).volume,
+            };
+      access.saveBackupMirror(next, cookie);
+      destination = next;
+      mirrored = undefined;
+      mirrorFailed = false;
+      if (next) await attempt(new Date(), true);
+      return;
+    }
     if (input.action === "disable" && protection) {
+      if (destination) throw new Problem("Stop the backup mirror first.", 409);
       access.saveBackupProtection(undefined, cookie);
       protection = undefined;
       verified = undefined;
@@ -294,10 +351,14 @@ export function dailyBackups(
       const next = { generation, wrapped };
       const name = dailyName(new Date(), next);
       NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
-      await encryptedSnapshot(reader, folder, name, passphrase, () => access.requireOwner(cookie));
+      const nextDigest = await encryptedSnapshot(reader, folder, name, passphrase, () =>
+        access.requireOwner(cookie),
+      );
       access.saveBackupProtection(next, cookie);
       protection = next;
+      digest = nextDigest;
       record(name);
+      await syncMirror(true);
     } catch (error) {
       if (error instanceof Problem) throw error;
       throw new Problem(
@@ -367,6 +428,9 @@ export function dailyBackups(
       unreadable,
       supported: !!access && secrets.supported,
       generation: protection?.generation ?? null,
+      ...(destination && {
+        mirror: { drive: destination.drive, failed: mirrorFailed, verified: mirrored },
+      }),
       ...(liveSupported && {
         live: {
           state: access?.liveProtection()?.state ?? "off",

@@ -162,3 +162,20 @@
 .capture-chat .bl-root {
   padding-bottom: 0;
 }
+
+.capture-batch {
+  margin: 0 auto 1rem;
+  padding: 1rem;
+  max-width: 64rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+.capture-batch ol {
+  margin-block: 0.75rem;
+  font-size: 0.875rem;
+}
+.capture-batch .bl-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}

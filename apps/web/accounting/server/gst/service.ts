@@ -1,3 +1,7 @@
+import { seal, unseal } from "./receipt.ts";
+import { generateIrn, changeEway } from "./gstinApi.ts";
+import { prepareIrn } from "../../irnRequest.ts";
+import { operations, changeRequest, type Operation } from "../../ewayChange.ts";
 import { inspectGstin } from "../../gstin.ts";
 import { indiaDate } from "../../portal.ts";
 import type { LocalAccess } from "../access.ts";
@@ -28,6 +32,7 @@ export function gstService(
   protection = windowsProtection,
   api = { verifyKey, lookup, generateFromIrn },
   cancel = cancelEway,
+  live = { generateIrn, changeEway },
 ) {
   const submitting = new Set<string>();
   function status(company: string) {
@@ -117,13 +122,136 @@ export function gstService(
       return result;
     }
     const cancelling = action === "cancelStatus" || action === "cancelEway";
-    if (!cancelling && action !== "ewayStatus" && action !== "generate")
-      throw new Problem("Unknown GST action.");
+
     const books = ledger.read(company);
     const invoice = books.invoices.find((i) => i.id === data.invoiceId);
     const records = (books.portalRecords ?? []).filter(
       (r) => r.invoiceId === data.invoiceId && !r.inactive,
     );
+    if (
+      action === "irnStatus" ||
+      action === "generateIrn" ||
+      action === "changeEway" ||
+      action === "changeStatus"
+    ) {
+      if (
+        !books.company ||
+        !invoice ||
+        invoice.status !== "issued" ||
+        invoice.kind !== "sale" ||
+        invoice.company.taxId !== books.company.taxId ||
+        inspectGstin(books.company.taxId).kind !== "standard"
+      )
+        throw new Problem("Check the issued sale and seller GSTIN.");
+      const gstin = books.company.taxId;
+      const changing = action === "changeEway" || action === "changeStatus";
+      const op = data.operation as Operation;
+      const number = String(data.number ?? "");
+      const today = indiaDate();
+      let change: Record<string, unknown> = {};
+      if (changing) {
+        if (
+          typeof op !== "string" ||
+          !Object.hasOwn(operations, op) ||
+          !records.some((r) => r.kind === "eway" && r.number === number)
+        )
+          throw new Problem("Choose a recorded bill.");
+        try {
+          change = changeRequest(op, number, fields(data.details));
+        } catch {
+          throw new Problem("Check the e-way bill fields.");
+        }
+        const numbers = Array.isArray(change.ewaybill_nos) ? change.ewaybill_nos : [number];
+        for (const n of numbers) {
+          const record = books.portalRecords?.find(
+            (r) => r.kind === "eway" && !r.inactive && r.number === n,
+          );
+          if (
+            !record ||
+            !record.validThrough ||
+            record.date > today ||
+            !books.invoices.some(
+              (i) =>
+                i.id === record.invoiceId &&
+                i.kind === "sale" &&
+                i.status === "issued" &&
+                i.company.taxId === gstin,
+            )
+          )
+            throw new Problem("Check bill ownership and validity.");
+          const days = (Date.parse(today) - Date.parse(record.validThrough)) / 86400000;
+          if (op === "extend-validity" ? days < 0 || days > 1 : days > 0)
+            throw new Problem("Check the validity window on the portal.");
+        }
+      }
+      const fy = Number(invoice.date.slice(0, 4)) - (invoice.date.slice(5, 7) < "04" ? 1 : 0);
+      const id = JSON.stringify(
+        changing ? [gstin, op, change] : [gstin, "INV", fy, invoice.number.toUpperCase()],
+      );
+      const binding = JSON.stringify([company, changing ? "" : invoice.id, id]);
+      const old = access.dispatch(id);
+      const enabled = !!wrapped && protection.supported;
+      if (old) {
+        const receipt = await unseal(protection, binding, old).catch(() => {
+          throw new Problem("Receipt unavailable. Check the portal.", 409);
+        });
+        recheck();
+        return { enabled, pending: false, receipt };
+      }
+      if (old === null || action === "irnStatus" || action === "changeStatus")
+        return { enabled, pending: old === null };
+      if (!enabled || approved !== true || data.gstin !== gstin || data.revision !== books.revision)
+        throw new Problem("Refresh and approve the reviewed request.", 409);
+      const { username, password } = data;
+      if (
+        typeof username !== "string" ||
+        typeof password !== "string" ||
+        !/^[!-~]{1,128}$/.test(username) ||
+        !/^[!-~]{1,256}$/.test(password)
+      )
+        throw new Problem("Check API credentials.");
+      if (
+        !changing &&
+        (invoice.date > today ||
+          books.portalRecords?.some((r) => r.invoiceId === invoice.id && r.kind === "irn"))
+      )
+        throw new Problem("Check invoice date and IRN history.");
+      const prepared = changing
+        ? undefined
+        : (() => {
+            try {
+              return prepareIrn(
+                invoice,
+                gstin,
+                String(data.sellerCity ?? ""),
+                String(data.buyerCity ?? ""),
+              );
+            } catch {
+              throw new Problem("Check the invoice and localities.");
+            }
+          })();
+      const token = await key();
+      if (ledger.revision(company) !== books.revision || access.dispatch(id) !== undefined)
+        throw new Problem("Refresh and check the portal.", 409);
+      const deadline = beginDispatch(id);
+      try {
+        const receipt = prepared
+          ? await live.generateIrn(token, { ...prepared, username, password }, deadline)
+          : await live.changeEway(
+              token,
+              op,
+              { ...change, gstin, gstin_username: username, password },
+              deadline,
+            );
+        access.recordDispatch(id, await seal(protection, binding, receipt));
+        owner();
+        return { enabled, pending: false, receipt };
+      } catch {
+        throw new Problem("Result uncertain. Check the portal before taking further action.", 502);
+      }
+    }
+    if (!cancelling && action !== "ewayStatus" && action !== "generate")
+      throw new Problem("Unknown GST action.");
     if (cancelling) {
       const record = records.find((r) => r.kind === "eway" && r.number === data.number);
       if (!invoice || invoice.kind !== "sale" || invoice.status !== "issued" || !record)

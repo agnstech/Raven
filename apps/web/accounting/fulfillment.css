@@ -1,0 +1,41 @@
+﻿.fulfillment {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-block: 1rem;
+}
+.fulfillment article {
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+  margin-top: 1rem;
+}
+.fulfillment summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 0.6rem;
+}
+.fulfillment p {
+  font-size: 0.875rem;
+  margin-block: 0.5rem;
+}
+.fulfillment label {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.6rem;
+}
+.fulfillment input {
+  width: 7rem;
+  border: 1px solid var(--border);
+  padding: 0.45rem;
+  border-radius: 6px;
+}
+@media print {
+  body:has(> .fulfillment-print) > .qt-print:not(.fulfillment-print) {
+    display: none !important;
+  }
+  .fulfillment-print footer {
+    margin-top: 4rem;
+  }
+}

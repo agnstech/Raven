@@ -32,6 +32,7 @@ import { stockMatches, type StockItem } from "./inventory";
 import { parseCsvTable } from "./contactImport";
 import { billSheetHeaders, captureFromSheet } from "./billSheet";
 import { useLineEntry } from "./useLineEntry";
+import { checkPurchaseFiles } from "./purchaseBatch";
 import "./billing.css";
 import "./purchaseCapture.css";
 
@@ -143,7 +144,82 @@ function LocalImage({ file, alt }: { file: Blob; alt: string }) {
 }
 
 export function PurchaseCapture(p: ScreenProps) {
-  return p.member?.role === "viewer" ? null : <CaptureBill {...p} />;
+  return p.member?.role === "viewer" ? null : <DesktopCapture {...p} />;
+}
+
+type Batch = {
+  file: File;
+  position: number;
+  count: number;
+  saved: number;
+  finish: (saved: boolean) => void;
+};
+
+function DesktopCapture(p: ScreenProps) {
+  const [entries, setEntries] = useState<Awaited<ReturnType<typeof checkPurchaseFiles>>>([]);
+  const [results, setResults] = useState<boolean[]>([]);
+  const ready = entries.filter((entry) => !entry.problem);
+  const current = ready[results.length];
+  const saved = results.filter(Boolean).length;
+  if (!entries.length) return <CaptureBill {...p} onBatch={setEntries} />;
+  return (
+    <>
+      {entries.length !== ready.length && (
+        <details className="capture-batch" open>
+          <summary>{entries.length - ready.length} files excluded during local checks</summary>
+          <ol className="max-h-32 overflow-auto">
+            {entries.map(
+              ({ id, file, problem }) =>
+                problem && (
+                  <li key={id}>
+                    {id}. <bdi>{file.name}</bdi> · {problem}
+                  </li>
+                ),
+            )}
+          </ol>
+        </details>
+      )}
+      {current ? (
+        <CaptureBill
+          key={results.length}
+          {...p}
+          batch={{
+            file: current.file,
+            position: results.length + 1,
+            count: ready.length,
+            saved,
+            finish: (ok) => setResults([...results, ok]),
+          }}
+        />
+      ) : (
+        <section className="capture-batch">
+          <h2 role="status">
+            Batch complete · {saved} drafts saved · {results.length - saved} skipped ·{" "}
+            {entries.length - ready.length} excluded
+          </h2>
+          <ol>
+            {ready.map(({ id, file }, i) => (
+              <li key={id}>
+                <bdi>{file.name}</bdi> · {results[i] ? "Draft saved" : "Skipped"}
+              </li>
+            ))}
+          </ol>
+          <div className="bl-row">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setEntries([]);
+                setResults([]);
+              }}
+            >
+              Choose more bills
+            </Button>
+            <Button onClick={() => p.go({ page: "purchases" })}>View purchases</Button>
+          </div>
+        </section>
+      )}
+    </>
+  );
 }
 
 type ChatUpload = {
@@ -158,7 +234,14 @@ type ChatUpload = {
     elapsed: number,
   ) => void;
 };
-export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
+export function CaptureBill(
+  p: ScreenProps & {
+    chatUpload?: ChatUpload;
+    batch?: Batch;
+    onBatch?: (entries: Awaited<ReturnType<typeof checkPurchaseFiles>>) => void;
+  },
+) {
+  const batch = p.batch;
   const chat = p.chatUpload;
   const processing = useRef(0);
   const started = useRef(0);
@@ -175,6 +258,7 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
   const job = useRef<AbortController | null>(null);
   const startUpload = useEffectEvent(() => {
     if (chat) void open(chat.file, true);
+    else if (batch) void open(batch.file);
   });
   useEffect(() => {
     startUpload();
@@ -190,6 +274,7 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
   const [generating, setGenerating] = useState(false);
   const [error, fail] = useState("");
   const [bill, setBill] = useState<Capture>();
+  const [skip, setSkip] = useState(false);
   const [discard, setDiscard] = useState(false);
 
   function clear() {
@@ -332,7 +417,7 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
           <button
             className="bl-link"
             disabled={p.busy || generating}
-            onClick={() => (bill ? setDiscard(true) : back())}
+            onClick={() => (bill || batch ? setDiscard(true) : back())}
           >
             <ArrowLeft size={14} /> Purchases
           </button>
@@ -341,14 +426,42 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
             {p.books.company.name} ·{" "}
             {bill
               ? "Check every field against the supplier bill before saving."
-              : "Prepare a purchase draft from one INR invoice with up to 50 lines."}
+              : "Choose up to 50 files. Use one INR bill per file, up to 50 lines each."}
           </p>
         </header>
+      )}
+      {batch && (
+        <section className="capture-batch">
+          <div className="bl-row">
+            <strong role="status">
+              Bill {batch.position} of {batch.count} · <bdi>{batch.file.name}</bdi>
+            </strong>
+            <Button
+              variant="outline"
+              disabled={reading || generating || p.busy}
+              onClick={() => (bill ? setSkip(true) : batch.finish(false))}
+            >
+              Skip file
+            </Button>
+          </div>
+          <p className="bl-hint">
+            {batch.saved} drafts saved · {batch.position - 1 - batch.saved} skipped. Review each
+            file separately. Leaving clears the remaining queue.
+          </p>
+        </section>
+      )}
+      {skip && batch && (
+        <CapturePanel title="Skip this file?" close={() => setSkip(false)}>
+          <p>Your edits to this bill will be lost.</p>
+          <Button onClick={() => batch.finish(false)}>Discard edits and skip</Button>
+        </CapturePanel>
       )}
       {discard && (
         <CapturePanel title="Discard this review?" close={() => setDiscard(false)}>
           <p className="mb-4">
-            The file and your edits will be cleared from this review. No bill has been saved.
+            {batch
+              ? "Unsaved edits and remaining files will be cleared. Saved drafts will remain in Purchases."
+              : "The file and your edits will be cleared from this review. No bill has been saved."}
           </p>
           <div className="bl-row">
             <Button variant="outline" onClick={() => setDiscard(false)}>
@@ -370,7 +483,9 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
               chat
                 ? (next, invoice, elapsed) =>
                     chat.saved(next, invoice, source, false, processing.current + elapsed)
-                : undefined
+                : batch
+                  ? () => batch.finish(true)
+                  : undefined
             }
           />
         ) : (
@@ -394,17 +509,30 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
               <>
                 {chat ? (
                   reading && <p role="status">Reading file on this device&hellip;</p>
+                ) : batch ? (
+                  reading ? (
+                    <p role="status">Reading file on this device…</p>
+                  ) : image && !pdf ? (
+                    <img className="max-h-64 mx-auto" src={image.url} alt="Selected bill" />
+                  ) : null
                 ) : (
                   <label className="bl-upload">
                     <input
                       type="file"
+                      multiple={!!p.onBatch}
                       className="sr-only"
                       accept="application/pdf,.pdf,image/png,image/jpeg,.xlsx,.csv"
                       disabled={reading}
                       onChange={(e) => {
-                        const file = e.target.files?.[0];
+                        const files = Array.from(e.target.files ?? []);
                         e.target.value = "";
-                        if (file) void open(file);
+                        if (files.length > 1 && p.onBatch) {
+                          clear();
+                          void prepare(async (signal) => {
+                            const entries = await checkPurchaseFiles(files, signal);
+                            if (!signal.aborted) p.onBatch?.(entries);
+                          });
+                        } else if (files[0]) void open(files[0]);
                       }}
                     />
                     {image && !pdf ? (
@@ -419,13 +547,13 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
                           : "Reading file on this device…"
                         : image || pdf || sheet
                           ? "Replace file"
-                          : "Choose a bill"}
+                          : "Choose bills"}
                     </span>
                     <span className="bl-hint">PDF, PNG or JPEG · Up to 12 MB</span>
                     <span className="bl-hint">Excel (.xlsx) or CSV · Up to 2 MB</span>
                   </label>
                 )}
-                {!image && !pdf && !reading && !sheet && (
+                {!batch && !image && !pdf && !reading && !sheet && (
                   <div className="grid gap-2">
                     <p className="bl-hint">
                       For spreadsheets, use one bill per sheet with Description, Qty and Rate
@@ -525,11 +653,13 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
                       job.current?.abort();
                       job.current = null;
                       setReading(false);
+                      if (batch) batch.finish(false);
                     }}
                   >
-                    Cancel
+                    {batch ? "Cancel and skip" : "Cancel"}
                   </Button>
                 ) : (
+                  !batch &&
                   (image || pdf || sheet) && (
                     <button type="button" className="bl-link" onClick={chat ? leave : clear}>
                       Remove file
@@ -1186,7 +1316,9 @@ function Review({
           <div className="bl-row">
             <span className="bl-hint">No stock or ledger changes until posted.</span>
             <Button type="submit" disabled={p.busy || !!gstError}>
-              Save draft
+              {p.member && p.books.company.requireIssueApproval
+                ? "Send for approval"
+                : "Save draft"}
             </Button>
           </div>
         </fieldset>

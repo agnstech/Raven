@@ -1,3 +1,4 @@
+import type { MigrationCommand } from "./migration.ts";
 import type { PortalCommand, PortalRecord } from "./portal.ts";
 import type { Advance, AdvanceCommand } from "./advances.ts";
 import type {
@@ -38,13 +39,20 @@ export interface Details {
   taxId: string;
 }
 export interface Company extends Details {
+  requireIssueApproval?: boolean;
   id: string;
   prefix: string;
   salesPaymentDays?: number;
+  resetNumbersByFY?: boolean;
   lockedThrough?: string;
   template: Template;
 }
 export interface Party extends Details {
+  salesTerms?: {
+    creditLimit?: number; // paise, including a zero limit
+    discountBps?: number;
+    prices: { itemId: string; unit: string; rate: number }[];
+  };
   id: string;
   role: "customer" | "supplier" | "both";
 }
@@ -70,9 +78,14 @@ export interface DocumentInput {
   items: Item[];
 }
 export interface Invoice extends DocumentInput {
+  approval?: { revision: number; submittedBy: string; returned?: string };
+  fiscalStart?: number;
+  fiscalSequence?: number;
+  issueSequence?: number;
   recurring?: { anchorDate: string; nextDate: string };
   lastRecurringDate?: string; // Retained across cancellation and draft deletion.
   recurringSourceId?: string;
+  fulfillment?: { orderId: string; movementId: string; quantities: number[] };
   purchaseOrderId?: string;
   quotationId?: string;
   quotationTerms?: string;
@@ -128,6 +141,7 @@ export interface Books {
   advances?: Advance[];
   audit: AuditEvent[];
   stockItems: StockItem[];
+  warehouses?: import("./inventory.ts").Warehouse[];
   customAccounts?: CustomAccount[];
   vouchers: Voucher[];
   reconciliations: Reconciliation[];
@@ -145,8 +159,13 @@ export interface Books {
   postings: Posting[]; // oldest insertion first
 }
 export type Command =
+  | { type: "setIssueApproval"; enabled: boolean }
+  | { type: "approveAndIssue"; id: string; draftRevision: number }
+  | { type: "returnDraft"; id: string; draftRevision: number; reason: string }
+  | MigrationCommand
   | PortalCommand
   | AdvanceCommand
+  | import("./fulfillment.ts").FulfillmentCommand
   | PurchaseOrderCommand
   | {
       type: "allocatePayment";
@@ -164,6 +183,7 @@ export type Command =
   | { type: "createAccount"; name: string; group: AccountGroup }
   | { type: "setAccountArchived"; id: string; archived: boolean }
   | InventoryCommand
+  | import("./inventory.ts").WarehouseCommand
   | ReconciliationCommand
   | {
       type: "importOpenings";
@@ -171,10 +191,17 @@ export type Command =
       rows: { account: string; debit: number; credit: number }[];
     }
   | { type: "closeYear"; through: string; reason: string }
+  | { type: "closeMonth"; through: string; reason: string; reviewed: true }
   | { type: "setPeriodLock"; through: string; reason: string }
   | { type: "importParties"; parties: Omit<Party, "id">[] }
   | { type: "createCompany"; details: Details; prefix: string }
-  | { type: "updateCompany"; details: Details; prefix: string; salesPaymentDays?: number }
+  | {
+      type: "updateCompany";
+      details: Details;
+      prefix: string;
+      salesPaymentDays?: number;
+      resetNumbersByFY?: boolean;
+    }
   | { type: "saveTemplate"; template: Template }
   | { type: "saveParty"; id?: string; party: Omit<Party, "id"> }
   | { type: "saveInvoice"; id?: string; invoice: DocumentInput; issue: boolean }
@@ -266,13 +293,11 @@ export type Route =
       create?: boolean;
       invoiceId?: string;
     }
-  | { page: "capture" }
-  | { page: "daybook" }
-  | { page: "gstrmatch"; month?: string }
+  | { page: "capture" | "daybook" }
+  | { page: "gstrmatch" | "gst" | "control"; month?: string }
   | { page: "allocate"; partyId?: string; kind?: "sale" | "purchase" }
   | { page: "orders"; id?: string; create?: boolean }
   | { page: "notes"; id?: string; invoiceId?: string; create?: boolean }
-  | { page: "gst"; month?: string }
   | {
       page: "settings";
       section?:
@@ -294,7 +319,8 @@ export type Route =
       suggestion?: { customer: string; item: Item };
       partyId?: string;
     }
-  | { page: "banking" | "ageing" | "audit" | "yearEnd" | "openings" | "import" }
+  | { page: "banking"; postingId?: string }
+  | { page: "ageing" | "audit" | "yearEnd" | "openings" | "import" }
   | {
       page: "vouchers";
       id?: string;
@@ -317,6 +343,11 @@ export type Route =
       partyId?: string;
       suggestion?: { item: Item; customer: string };
     };
+export type Section = Exclude<Route["page"], "party" | "invoice" | "compose" | "allocate">;
+export function sectionRoute(page: Section): Route {
+  if (page === "control" || page === "gst" || page === "gstrmatch") return { page };
+  return { page };
+}
 export interface ScreenProps {
   member?: import("./members.ts").Member;
   books: Books & { company: Company };

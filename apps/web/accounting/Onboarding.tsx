@@ -177,6 +177,7 @@ function BusinessForm({
     const { name, address, email, phone, taxId } = company ?? emptyDetails;
     return { name, address, email, phone, taxId, prefix: company?.prefix ?? "INV" };
   });
+  const [annual, setAnnual] = useState(company?.resetNumbersByFY ?? false);
   const [terms, setTerms] = useState(String(company?.salesPaymentDays ?? 0));
   const [review, setReview] = useState(false);
   const [issues, setIssues] = useState<Issues>({});
@@ -205,6 +206,8 @@ function BusinessForm({
     for (const { name } of fields) clean[name] = clean[name].trim();
     clean.taxId = gstin.taxId;
     const errors = validate(clean);
+    if (annual && clean.prefix.length > 5)
+      errors.prefix = "Use up to 5 prefix characters for financial year numbering.";
     if (gstin.kind === "invalid" || (gstinRequired && gstin.kind === "empty"))
       errors.taxId = gstin.message;
     setIssues(errors);
@@ -231,6 +234,7 @@ function BusinessForm({
               type: "updateCompany",
               details,
               prefix,
+              ...(annual !== !!company.resetNumbersByFY && { resetNumbersByFY: annual }),
               ...(Number(terms) !== (company.salesPaymentDays ?? 0) && {
                 salesPaymentDays: Number(terms),
               }),
@@ -337,12 +341,30 @@ function BusinessForm({
                   </span>
                 ) : name === "prefix" && profile.prefix.trim() ? (
                   <small>
-                    {company ? "Example" : "First invoice"} · {profile.prefix.trim()}-00001
+                    {company ? "Example" : "First invoice"} · {profile.prefix.trim()}
+                    {annual ? "-2526" : ""}-00001
                   </small>
                 ) : null}
               </label>
             );
           })}
+          {company && (
+            <label className={labelClass}>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={annual}
+                  disabled={busy}
+                  onChange={(event) => setAnnual(event.target.checked)}
+                />{" "}
+                Restart numbering each financial year
+              </span>
+              <small>
+                Sales and purchases each start at 00001 from 1 April, using the document date. For
+                example, 2526 means April 2025 through March 2026. Existing numbers stay unchanged.
+              </small>
+            </label>
+          )}
           {company && (
             <label className={labelClass}>
               Sales payment terms (days)

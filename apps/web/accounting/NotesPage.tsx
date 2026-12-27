@@ -209,7 +209,7 @@ function Register({ books, go, member }: ScreenProps) {
               <h2>Record a return</h2>
               <p>
                 Issue a credit note for a sales return or a debit note for a purchase return. Each
-                note reduces the unpaid balance of the original document.
+                note reduces the unpaid balance first. Record any excess as a completed refund.
               </p>
             </>
           )}
@@ -293,10 +293,12 @@ function ReturnLines({ invoice, amount }: { invoice: Invoice; amount: Amounts })
 function BalanceChange({
   invoice,
   amount,
+  refund,
   reverse = false,
 }: {
   invoice: Invoice;
   amount: Amounts;
+  refund?: Note["refund"];
   reverse?: boolean;
 }) {
   const before = outstanding(invoice);
@@ -308,7 +310,9 @@ function BalanceChange({
         <span>{invoice.kind === "sale" ? "To receive" : "To pay"}</span>
         <div className="ac-tools">
           {money(before)} <ArrowRight size={14} />
-          <strong>{money(before + (reverse ? amount.total : -amount.total))}</strong>
+          <strong>
+            {money(before + (reverse ? 1 : -1) * (amount.total - (refund?.amount ?? 0)))}
+          </strong>
         </div>
       </div>
       <p>
@@ -316,7 +320,19 @@ function BalanceChange({
           (addsStock
             ? "Tracked items will go back into stock. "
             : "Tracked items will leave stock. ")}
-        No money moves.
+        {refund ? (
+          <strong>
+            {reverse
+              ? "Undo recorded refund"
+              : invoice.kind === "sale"
+                ? "Refund paid to customer"
+                : "Refund received from supplier"}{" "}
+            / {money(refund.amount)} / {refund.method} / {refund.reference}. This records a
+            completed transfer only.
+          </strong>
+        ) : (
+          "No money moves."
+        )}
       </p>
     </div>
   );
@@ -339,7 +355,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
   const { books, go, busy, save } = p;
   const now = today();
   const eligible = books.invoices
-    .filter((doc) => doc.status === "issued" && doc.date <= now && outstanding(doc) > 0)
+    .filter((doc) => doc.status === "issued" && doc.date <= now && doc.total > (doc.credited ?? 0))
     .reverse();
   const companyId = books.company.id;
   function load(invoiceId: string): ReturnDraft {
@@ -393,7 +409,18 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
         : lock && date <= lock
           ? "Books are locked through " + displayDate(lock) + "."
           : "";
-  const ready = !!amount && !dateError && !!reason.trim();
+  const [method, setMethod] = useState<"cash" | "bank" | "">("");
+  const [reference, setReference] = useState("");
+  const [revision, setRevision] = useState(books.revision);
+  const excess = invoice && amount ? Math.max(0, amount.total - outstanding(invoice)) : 0;
+  const refund =
+    excess && method ? { method, amount: excess, reference: reference.trim() } : undefined;
+  const ready =
+    !!amount &&
+    !dateError &&
+    !!reason.trim() &&
+    (!excess || !!refund?.reference) &&
+    (!review || revision === books.revision);
 
   function discard(next: () => void) {
     if (!drafts.has(key)) return next();
@@ -422,6 +449,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
     try {
       const next = await save({
         type: "issueNote",
+        ...(refund ? { refund } : {}),
         invoiceId: invoice.id,
         date,
         reason: reason.trim(),
@@ -454,10 +482,14 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
               disabled={busy}
               onChange={(event) => {
                 const next = event.target.value;
-                discard(() => setForm(load(next)));
+                discard(() => {
+                  setMethod("");
+                  setReference("");
+                  setForm(load(next));
+                });
               }}
             >
-              <option value="">Select an unpaid document</option>
+              <option value="">Select an issued document</option>
               {eligible.map((doc) => (
                 <option key={doc.id} value={doc.id}>
                   {doc.number} · {doc.party.name} · {doc.kind === "sale" ? "Sale" : "Purchase"} ·{" "}
@@ -500,18 +532,15 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
             <small className="nt-wide">
               {invoiceId && "The selected document is no longer available for a return. "}
               Sales returns create credit notes. Purchase returns create debit notes. Only issued
-              documents with an unpaid balance are available.
+              documents with returnable value are available.
             </small>
           )}
         </div>
       ) : (
         <div className="ac-empty">
           <FileMinus2 />
-          <h2>No unpaid invoices or bills</h2>
-          <p>
-            Returns need an issued document with an outstanding balance. Notes cannot refund
-            payments.
-          </p>
+          <h2>No returnable invoices or bills</h2>
+          <p>Choose an issued document that has not been fully returned.</p>
           <div className="ac-tools">
             <Button variant="outline" onClick={() => go({ page: "sales" })}>
               View sales
@@ -542,7 +571,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
                     Clear quantities
                   </InlineButton>
                 )}
-                {invoice.paid === 0 && (
+                {remaining.some((quantity) => quantity > 0) && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -625,14 +654,43 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
             </div>
             {problem && <p role="alert">{problem}</p>}
           </section>
+          {excess > 0 && (
+            <section className="nt-card grid gap-3">
+              <strong>
+                {kind === "credit" ? "Refund paid to customer" : "Refund received from supplier"} /{" "}
+                {money(excess)}
+              </strong>
+              <p>Record only a completed transfer on the note date. Raven does not send money.</p>
+              <label>
+                Refund method
+                <ControlSelect
+                  value={method}
+                  onChange={(e) => setMethod(e.target.value as typeof method)}
+                >
+                  <option value="">Choose method</option>
+                  <option value="cash">Cash</option>
+                  <option value="bank">Bank</option>
+                </ControlSelect>
+              </label>
+              <label>
+                Unique transfer or cash receipt reference
+                <Input
+                  value={reference}
+                  maxLength={100}
+                  onChange={(e) => setReference(e.target.value)}
+                />
+              </label>
+            </section>
+          )}
           <div className="nt-card nt-summary" aria-live="polite">
             <div>
               <small>Unpaid balance</small>
               <strong>{money(outstanding(invoice))}</strong>
               <small>
                 {amount
-                  ? money(outstanding(invoice) - amount.total) + " remaining after this note"
-                  : "Enter whole quantities up to the available units. No refunds."}
+                  ? money(outstanding(invoice) - amount.total + excess) +
+                    " remaining after this note"
+                  : "Enter whole quantities up to the available units."}
               </small>
             </div>
             {amount ? (
@@ -659,7 +717,13 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
               <Button variant="outline" onClick={back} disabled={busy}>
                 Cancel
               </Button>
-              <Button disabled={!ready || busy} onClick={() => setReview(true)}>
+              <Button
+                disabled={!ready || busy}
+                onClick={() => {
+                  setRevision(books.revision);
+                  setReview(true);
+                }}
+              >
                 Review {name} <ArrowRight />
               </Button>
             </div>
@@ -676,7 +740,10 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
                 </div>
                 <ReturnLines invoice={invoice} amount={amount} />
                 <Totals amount={amount} mode={invoice.taxMode} />
-                <BalanceChange invoice={invoice} amount={amount} />
+                <BalanceChange invoice={invoice} amount={amount} refund={refund} />
+                {revision !== books.revision && (
+                  <p role="alert">Books changed. Edit and review again.</p>
+                )}
                 {error && <p role="alert">{error}</p>}
                 <div className="ac-tools justify-end">
                   <Button variant="outline" disabled={busy} onClick={close}>
@@ -768,6 +835,12 @@ function Paper({ note, invoice }: { note: Note; invoice: Invoice }) {
       <section>
         <small>Reason for return</small>
         <p>{note.reason}</p>
+        {note.refund && (
+          <p>
+            {note.reversed ? "Reversed refund" : sale ? "Refund paid" : "Refund received"} /{" "}
+            {money(note.refund.amount)} / {note.refund.method} / {note.refund.reference}
+          </p>
+        )}
       </section>
       <footer>
         {note.reversed
@@ -852,10 +925,11 @@ function Detail({ p, note, invoice }: { p: ScreenProps; note: Note; invoice: Inv
         <Modal title={"Reverse " + note.number + "?"} close={close}>
           <div className="nt-review">
             <p>
-              This will add {money(note.total)} back to {invoice.number} for {invoice.party.name} on{" "}
-              {displayDate(note.date)}. The reversal cannot be undone.
+              This will add {money(note.total - (note.refund?.amount ?? 0))} back to{" "}
+              {invoice.number} for {invoice.party.name} on {displayDate(note.date)}. The reversal
+              cannot be undone.
             </p>
-            <BalanceChange invoice={invoice} amount={note} reverse />
+            <BalanceChange invoice={invoice} amount={note} refund={note.refund} reverse />
             {error && <p role="alert">{error}</p>}
             <div className="ac-tools justify-end">
               <Button variant="outline" disabled={busy} onClick={close}>

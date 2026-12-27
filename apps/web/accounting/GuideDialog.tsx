@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ArrowUpRight, BookOpenText } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import type { Route } from "./books";
+import { sectionRoute, type Route } from "./books";
 import { Modal } from "./Common";
 import { ravenGuide } from "./ravenGuide";
 
@@ -54,7 +54,7 @@ export function GuideDialog({ go, close }: { go: (route: Route) => void; close: 
                   close();
                   if (entry.page === "settings")
                     go({ page: "settings", section: entry.section ?? "general" });
-                  else go({ page: entry.page });
+                  else go(sectionRoute(entry.page));
                 }}
               >
                 Open {entry.page === "settings" ? "Settings" : "page"}

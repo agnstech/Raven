@@ -1,3 +1,4 @@
+import { SalesTerms } from "./billingTerms";
 import { canPost } from "./members";
 import { LedgerExport as Export } from "./LedgerExport";
 import { DateField } from "./DateField";
@@ -418,6 +419,7 @@ function Contacts(p: ScreenProps) {
 }
 function Profile({ p, party }: { p: ScreenProps; party: Party }) {
   const [tab, change] = useState("Invoices");
+  const [pricing, showPricing] = useState(false);
   const period = usePeriod(undefined, p.books.postings);
   const invoices = p.books.invoices.filter((i) => i.partyId === party.id);
   const rows = invoices.filter(period.includes).sort(byDate).reverse();
@@ -439,7 +441,15 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
         <ArrowLeft size={14} />
         Contacts
       </button>
+      {pricing && canPost(p.member) && party.role !== "supplier" && (
+        <SalesTerms key={party.id} p={p} party={party} close={() => showPricing(false)} />
+      )}
       <Heading title={party.name}>
+        {party.role !== "supplier" && canPost(p.member) && (
+          <button className="ac-btn" onClick={() => showPricing(true)}>
+            Pricing &amp; credit
+          </button>
+        )}
         <button className="ac-btn" disabled={!canPost(p.member)} onClick={() => p.editParty(party)}>
           <Pencil size={14} />
           Edit contact

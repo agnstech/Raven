@@ -435,3 +435,43 @@ p.gst-warning svg {
     font-size: 11px;
   }
 }
+
+.gst-preflight {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.gst-preflight :is(h3, p) {
+  margin: 4px 0;
+}
+.gst-preflight p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.gst-preflight summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.gst-track,
+.gst-category {
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+}
+.gst-track {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gst-preflight input[list],
+.gst-track input,
+.gst-track select {
+  background: var(--background);
+  color: inherit;
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.gst-track button:not([type="submit"]) {
+  text-decoration: underline;
+}

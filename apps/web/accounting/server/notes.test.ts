@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import { emptyDetails, type Books, type Command, type DocumentInput } from "../books.ts";
 import { previewNote, remainingQuantities } from "../notes.ts";
+import { bankEntries } from "../reconciliation.ts";
 import { gstReport } from "../gst.ts";
 import { restore } from "./backup.ts";
 import { Ledger, Problem } from "./ledger.ts";
@@ -195,7 +196,7 @@ NodeTest.test("partial returns cannot depend on rounding in a later accounting p
   NodeAssert.deepEqual(corrected.notes[1], april.notes[1]);
 });
 
-NodeTest.test("payments and returns share the unpaid balance and cannot generate refunds", (t) => {
+NodeTest.test("payments and returns share the unpaid balance without implicit refunds", (t) => {
   const { ledger, save, company } = setup(t);
   const original = company("Shop", "purchase");
   const id = original.invoices[0]!.id;
@@ -347,3 +348,57 @@ NodeTest.test(
     NodeAssert.equal(again.notes[2]!.cgst, 26);
   },
 );
+
+for (const kind of ["sale", "purchase"] as const) {
+  NodeTest.test(kind + " settled refund is exact, reconciliable and reversible only once", (t) => {
+    const { save, company } = setup(t);
+    const initial = company("Refund test", kind);
+    const doc = initial.invoices[0]!;
+    const paid = save(initial, pay(doc.id, doc.total));
+    const refund = { amount: 148, method: "bank" as const, reference: "RF-01" };
+    const command = { ...issue(doc.id), refund };
+    NodeAssert.throws(
+      () => save(paid, { ...command, refund: { ...refund, amount: 147 } }),
+      /exact refund/,
+    );
+    const result = save(paid, command);
+    const note = result.notes[0]!;
+    NodeAssert.equal(result.invoices[0]!.paid, doc.total - 148);
+    NodeAssert.equal(result.invoices[0]!.credited, 148);
+    NodeAssert.throws(() => save(result, { ...issue(doc.id, [second]), refund }), /already used/);
+    NodeAssert.throws(
+      () => save(result, { type: "reversePayment", id: paid.payments[0]!.id }),
+      /cannot be reversed/,
+    );
+    const bank = result.postings.find((p) => p.groupId === note.id && p.account === "Bank")!;
+    const amount = kind === "sale" ? -148 : 148;
+    NodeAssert.equal(bank.debit - bank.credit, amount);
+    const matched = save(result, {
+      type: "reconcileBank",
+      matches: [
+        { postingId: bank.id, date: returned, description: "Refund", reference: "RF-01", amount },
+      ],
+    });
+    const reverse = { type: "reverseNote" as const, id: note.id };
+    NodeAssert.throws(() => save(matched, reverse), /bank match/);
+    const undone = save(matched, { type: "unreconcileBank", id: matched.reconciliations[0]!.id });
+    const reversed = save(undone, reverse);
+    NodeAssert.equal(reversed.invoices[0]!.paid, doc.total);
+    NodeAssert.equal(bankEntries(reversed).has(bank.id), false);
+    NodeAssert.throws(() => save(reversed, reverse), /already been reversed/);
+  });
+}
+NodeTest.test("mixed return credits the unpaid part and refunds only the excess in cash", (t) => {
+  const { save, company } = setup(t);
+  const initial = company("Mixed");
+  const doc = initial.invoices[0]!;
+  const paid = save(initial, pay(doc.id, doc.total - 100));
+  const result = save(paid, {
+    ...issue(doc.id),
+    refund: { method: "cash", amount: 48, reference: "Cash-01" },
+  });
+  const lines = result.postings.filter((p) => p.groupId === result.notes[0]!.id);
+  NodeAssert.equal(lines.find((p) => p.account === "Cash")?.credit, 48);
+  NodeAssert.equal(lines.find((p) => p.account === "Receivables")?.credit, 100);
+  NodeAssert.equal(result.invoices[0]!.paid, doc.total - 148);
+});

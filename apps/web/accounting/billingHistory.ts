@@ -10,17 +10,17 @@ export function billingHistory(
   kind: Invoice["kind"],
   date: string,
 ) {
-  let outstanding = 0;
+  let exactOutstanding = 0n;
   let advance = 0;
   const prices = new Map<string, Map<string, Candidate>>();
   // Current open balances include all settlements. Only prices use the entry date.
   if (partyId) {
     for (const bill of books.invoices) {
       if (bill.status !== "issued" || bill.partyId !== partyId || bill.kind !== kind) continue;
-      outstanding += bill.total - bill.paid - (bill.credited ?? 0);
+      exactOutstanding += BigInt(bill.total - bill.paid - (bill.credited ?? 0));
       if (!date || bill.date > date) continue;
       // The ledger keeps a counter per kind across company prefix changes.
-      const sequence = Number(bill.number.match(/\d+$/)?.[0] ?? 0);
+      const sequence = bill.issueSequence ?? Number(bill.number.match(/\d+$/)?.[0] ?? 0);
       for (const item of bill.items) {
         if (!item.itemId) continue;
         const units = prices.get(item.itemId) ?? new Map<string, Candidate>();
@@ -50,7 +50,8 @@ export function billingHistory(
     }
   }
   return {
-    outstanding,
+    outstanding: Number(exactOutstanding),
+    exactOutstanding,
     advance,
     lastPrice: (id: string, unit: string) => prices.get(id)?.get(unit.trim())?.price,
   };

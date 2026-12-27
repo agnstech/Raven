@@ -1,3 +1,4 @@
+import { MigrationPanel } from "./MigrationPanel";
 import { MigrationHelp } from "./MigrationHelp";
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
@@ -141,6 +142,7 @@ function ImportForm(p: ScreenProps) {
           Download sample
         </a>
       </header>
+      {!p.member && <MigrationPanel {...p} />}
       {saved && (
         <div className="ac-row oi-panel" role="status">
           <div>

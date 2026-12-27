@@ -1,3 +1,6 @@
+import { skuIndex as indexSkus } from "./inventoryBarcode";
+import { formatPaise } from "./financialStatements";
+import { customerRate, scanStock, stockLine } from "./billingPricing";
 import { PaymentDays } from "./PaymentDays";
 import { RecurringSales } from "./RecurringSales";
 import { useLineEntry } from "./useLineEntry";
@@ -519,9 +522,14 @@ function Compose({
     role = sale ? "customer" : "supplier",
     noun = sale ? "invoice" : "purchase bill";
   const canPost = !p.member || p.member.role === "accountant";
-  const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
+  const needsApproval = !!p.member && books.company.requireIssueApproval;
+  const canIssue = canPost && !needsApproval;
+  const quote =
+    d?.quotationId || (sale && d?.fulfillment)
+      ? books.quotations.find((q) => q.id === (d.quotationId ?? d.fulfillment?.orderId))
+      : undefined;
   const source = quote ?? linkedOrder(books, d);
-  const partyLocked = !!(d?.quotationId || d?.purchaseOrderId);
+  const partyLocked = !!(d?.quotationId || d?.purchaseOrderId || d?.fulfillment);
   const defaultDays = sale ? (books.company.salesPaymentDays ?? 0) : 0;
   const editor = useEditor(
     cacheKey,
@@ -541,9 +549,24 @@ function Compose({
   const f = editor.value;
   const deliveryByCustomer = useRef(new Map<string, string>());
   function chooseParty(partyId: string) {
-    if (!sale || !f.partyId) return update({ partyId });
-    deliveryByCustomer.current.set(f.partyId, f.shipTo);
-    return update({ partyId, shipTo: deliveryByCustomer.current.get(partyId) ?? "" });
+    if (!sale || partyId === f.partyId) return update({ partyId });
+    if (f.partyId) deliveryByCustomer.current.set(f.partyId, f.shipTo);
+    const nextParty = books.parties.find((customer) => customer.id === partyId);
+    const items = f.items.map((row) => {
+      const item = stock.get(row.itemId)?.item;
+      if (
+        !item ||
+        row.unit !== item.unit ||
+        row.rate !== rateText(customerRate(item, party?.salesTerms).rate)
+      )
+        return row;
+      return { ...row, rate: rateText(customerRate(item, nextParty?.salesTerms).rate) };
+    });
+    return update({
+      partyId,
+      items,
+      shipTo: deliveryByCustomer.current.get(partyId) ?? (f.partyId ? "" : f.shipTo),
+    });
   }
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [sourceId, selectSource] = useState("");
@@ -552,8 +575,8 @@ function Compose({
   const candidates = useMemo(() => {
     if (d || r.suggestion || !canPost) return [];
     const records = sale
-      ? books.quotations.filter((q) => quotationStatus(q, day) === "accepted")
-      : books.orders.filter((order) => order.status === "confirmed");
+      ? books.quotations.filter((q) => !q.salesOrder && quotationStatus(q, day) === "accepted")
+      : books.orders.filter((order) => !order.fulfillments?.length && order.status === "confirmed");
     return records
       .filter(
         (record) =>
@@ -619,7 +642,7 @@ function Compose({
   }
   const [error, fail] = useState(""),
     [reviewing, show] = useState(false);
-  const review = canPost && reviewing;
+  const review = canIssue && reviewing;
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
     party = parties.find((x) => x.id === f.partyId);
   const stock = useMemo(() => stockBalances(books), [books]);
@@ -697,22 +720,19 @@ function Compose({
       items: f.items.map((row, i) => {
         if (i !== index) return row;
         if (!selected) return { ...row, itemId: "" };
-        return {
-          ...row,
-          itemId,
-          description: selected.name,
-          unit: selected.unit,
-          hsn: selected.hsn ?? "",
-          rate: rateText(selected.rate),
-          tax: String(selected.taxBps / 100),
-        };
+        return stockLine(row, selected, sale ? party?.salesTerms : undefined);
       }),
     });
   }
   const convert = (row: Line) => parseLine(row, f.taxMode === "none");
   const input: DocumentInput = { ...f, kind: r.kind, items: f.items.map(convert) },
     amount = calculate(input.items);
-  const changes = review && amount ? stockQuantities(input.items) : undefined;
+  const terms = sale ? party?.salesTerms : undefined;
+  const limit = terms?.creditLimit;
+  const exposure = history.exactOutstanding + BigInt(amount?.total ?? 0);
+  const [scanMessage, scanned] = useState("");
+  const skuIndex = useMemo(() => indexSkus(books.stockItems ?? []), [books.stockItems]);
+  const changes = review && amount && !d?.fulfillment ? stockQuantities(input.items) : undefined;
   function validate(issue: boolean) {
     if (!party && partyLocked) return "Check the linked contact’s " + role + " role in Contacts.";
     if (!party) return "Select a " + role + (canPost ? " or add a contact." : ".");
@@ -731,7 +751,7 @@ function Compose({
     return "";
   }
   async function submit(issue: boolean) {
-    if (converting.current || (issue && !canPost)) return;
+    if (converting.current || (issue && !canIssue)) return;
     const reason = validate(issue);
     fail(reason);
     if (reason || busy) return;
@@ -766,10 +786,10 @@ function Compose({
     <>
       {!review && (
         <Button variant="outline" disabled={busy} onClick={() => void submit(false)}>
-          Save draft
+          {needsApproval ? "Send for approval" : "Save draft"}
         </Button>
       )}
-      {canPost && (
+      {canIssue && (
         <Button disabled={busy} onClick={() => void submit(true)}>
           {review ? "Issue " + noun : "Review & issue"}
           <ArrowRight />
@@ -794,6 +814,17 @@ function Compose({
         {review ? <span>Confirm below after review</span> : actions}
       </Header>
       <Problem error={error} />
+      {limit !== undefined && exposure > limit && (
+        <div role="alert" className="bl-notice">
+          <TriangleAlert size={16} />
+          <span>
+            Credit limit {money(limit)} exceeded by {formatPaise(exposure - BigInt(limit))}. Unpaid
+            sales {formatPaise(history.exactOutstanding)}
+            {amount && " plus this invoice " + money(amount.total)}. Unallocated advances are
+            excluded.
+          </span>
+        </div>
+      )}
       {review && party && amount ? (
         <>
           <div className="bl-notice">
@@ -834,9 +865,11 @@ function Compose({
       ) : (
         <fieldset disabled={busy} className="bl-form">
           <p className="mb-3 text-sm text-muted-foreground">
-            {canPost
-              ? "Save a draft to finish later. Review the document before issuing it. Issuing locks the details."
-              : "Save a draft for someone with posting access to review and issue."}
+            {needsApproval
+              ? "Send this draft to the owner for review. Each change requires a new approval."
+              : canPost
+                ? "Save a draft to finish later. Review the document before issuing it. Issuing locks the details."
+                : "Save a draft for someone with posting access to review and issue."}
           </p>
           {candidates.length > 0 && (
             <div className="bl-source">
@@ -928,7 +961,7 @@ function Compose({
               </ControlSelect>
               {party && (
                 <small className="bl-party-balance">
-                  {sale ? "To receive" : "To pay"} now · {money(history.outstanding)}
+                  {sale ? "To receive" : "To pay"} now · {formatPaise(history.exactOutstanding)}
                   {history.advance > 0 && <> · Available advance {money(history.advance)}</>}
                 </small>
               )}
@@ -986,6 +1019,7 @@ function Compose({
             <label>
               GST treatment
               <ControlSelect
+                disabled={!!d?.fulfillment}
                 value={f.taxMode}
                 onChange={(e) =>
                   update({ taxMode: e.target.value as NonNullable<DocumentInput["taxMode"]> })
@@ -1037,13 +1071,49 @@ function Compose({
               </label>
             )}
           </div>
-          <div {...entry.container} className="bl-section">
+          {d?.fulfillment && (
+            <p className="bl-notice">
+              Stock moved on delivery or receipt. To change quantities, delete this draft and bill
+              the movement again.
+            </p>
+          )}
+          <div {...entry.container} inert={!!d?.fulfillment} className="bl-section">
             <div className="bl-row mb-4">
               <h2 className="!mb-0">Line items</h2>
               <button type="button" className="bl-link" onClick={() => setShowShortcuts(true)}>
                 Shortcuts
               </button>
             </div>
+            {!d?.fulfillment && skuIndex.size > 0 && (
+              <label className="mb-3 block">
+                Scan or enter SKU
+                <Input
+                  autoComplete="off"
+                  disabled={busy}
+                  placeholder="Press Enter to add one unit"
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.repeat) return;
+                    const field = event.currentTarget;
+                    const id = skuIndex.get(field.value.trim().toLowerCase());
+                    const item = id && stock.get(id)?.item;
+                    field.select();
+                    if (id === null) return scanned("Duplicate SKU. Choose the item manually.");
+                    if (!item) return scanned("SKU not found. Check the code and try again.");
+                    const items = scanStock(f.items, item, terms);
+                    if (!items) return scanned("This document already has 500 lines.");
+                    update({ items });
+                    field.value = "";
+                    scanned(
+                      "Added one " + item.unit + " \u00b7 " + item.sku + " \u00b7 " + item.name,
+                    );
+                  }}
+                />
+                <small role="status">{scanMessage}</small>
+              </label>
+            )}
             {showShortcuts && (
               <Modal
                 title="Keyboard and spreadsheet shortcuts"
@@ -1060,6 +1130,11 @@ function Compose({
               const result = calculate([convert(row)]);
               const balance = stock.get(row.itemId);
               const price = balance && history.lastPrice(row.itemId, row.unit);
+              const suggested =
+                sale &&
+                balance &&
+                balance.item.unit === row.unit &&
+                customerRate(balance.item, terms);
               return (
                 <div
                   key={row.key}
@@ -1091,6 +1166,23 @@ function Compose({
                           On hand · {balance.onHand.toLocaleString("en-IN")} {balance.item.unit}
                         </small>
                       )}
+                      {suggested &&
+                        (suggested.label !== "List rate" ||
+                          suggested.rate !== input.items[i]?.rate) && (
+                          <small className="bl-last-price">
+                            {suggested.label} · {money(suggested.rate)}
+                            {suggested.rate !== input.items[i]?.rate && (
+                              <button
+                                type="button"
+                                className="bl-link"
+                                disabled={busy}
+                                onClick={() => changeLine(i, "rate", rateText(suggested.rate))}
+                              >
+                                Use rate
+                              </button>
+                            )}
+                          </small>
+                        )}
                       {price && (
                         <small className="bl-last-price">
                           Last price · {money(price.rate)}
@@ -1338,6 +1430,22 @@ function Detail({ p, d }: { p: BillingProps; d: Invoice }) {
         )}
       </Header>
       <Problem error={error} />
+      {draft && d.approval && (
+        <div className="bl-notice">
+          <div>
+            <strong>
+              {d.approval.returned ? "Returned for changes" : "Awaiting owner approval"}
+            </strong>
+            <p>
+              {d.approval.returned ??
+                "Submitted by " + d.approval.submittedBy + " · Revision " + d.approval.revision}
+            </p>
+          </div>
+          <Button variant="outline" onClick={() => go({ page: "control" })}>
+            Control centre
+          </Button>
+        </div>
+      )}
       <div className="bl-detail">
         {paper}
         <aside>

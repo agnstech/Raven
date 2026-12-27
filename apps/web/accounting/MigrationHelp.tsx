@@ -65,8 +65,9 @@ export function MigrationHelp() {
               </li>
             </ol>
             <p className="mt-2">
-              These imports do not support historical vouchers, stock and bill-wise dues. Contacts
-              do not create ledger accounts. Keep the old books for history.
+              For BUSY or Tally stock and unpaid documents, use the separate templates in Opening
+              balances. Exclude these dues from general openings. Historical vouchers stay in the
+              source. Contacts do not create ledger accounts. Keep the old books for history.
             </p>
           </div>
         </Modal>

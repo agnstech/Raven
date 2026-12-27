@@ -48,6 +48,14 @@ function recordLinks(books: ScreenProps["books"]) {
       case "issueNote":
       case "reverseNote":
         return { route: { page: "notes", id }, label: notes.get(id) ?? "Return" };
+      case "setIssueApproval":
+        return { route: { page: "control" }, label: "Approvals" };
+      case "voidFulfillment":
+      case "recordFulfillment":
+        return quotations.has(id)
+          ? { route: { page: "quotations", id }, label: quotations.get(id)! }
+          : { route: { page: "orders", id }, label: orders.get(id) ?? "Order" };
+      case "startSalesOrder":
       case "saveQuotation":
       case "setQuotationStatus":
       case "convertQuotation": {
@@ -85,6 +93,9 @@ function recordLinks(books: ScreenProps["books"]) {
       case "setRecurring":
       case "cancelRecurring":
       case "generateRecurring":
+      case "billFulfillment":
+      case "approveAndIssue":
+      case "returnDraft":
       case "saveInvoice":
       case "voidInvoice": {
         const payment = action === "pay" || action === "reversePayment";
@@ -108,6 +119,7 @@ function recordLinks(books: ScreenProps["books"]) {
           route: { page: "ledger", chart: true },
           label: accounts.get(id) ?? "Chart of accounts",
         };
+      case "transferStock":
       case "saveStockItem":
         return { route: { page: "inventory", id }, label: stock.get(id) || "Stock item" };
       case "reconcileBank":

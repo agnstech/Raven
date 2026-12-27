@@ -313,7 +313,8 @@ NodeTest.test(
         },
       });
       const date = "2025-12-31";
-      const posted = execute(stock, {
+      const withWarehouse = execute(stock, { type: "saveWarehouse", name: "North" });
+      const posted = execute(withWarehouse, {
         type: "postVoucher",
         voucher: {
           kind: "transfer",
@@ -383,6 +384,7 @@ NodeTest.test(
       const recovered = restored.read(null);
       NodeAssert.deepEqual(recovered, snapshot);
       NodeAssert.equal(recovered.stockItems[0]!.sku, "CB-01");
+      NodeAssert.equal(recovered.warehouses?.[0]?.name, "North");
       const match = recovered.reconciliations[0]!;
       const posting = recovered.postings.find((line) => line.id === match.postingId);
       NodeAssert.equal(posting?.voucherId, recovered.vouchers[0]!.id);
@@ -396,5 +398,109 @@ NodeTest.test(
     const bad = NodePath.join(dir, "bad");
     await NodeAssert.rejects(restore(other, bad));
     NodeAssert.deepEqual(NodeFS.readdirSync(bad), []);
+  },
+);
+
+NodeTest.test(
+  "encrypted mirror pins the volume, retries and preserves conflicting files",
+  async (t) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "raven-mirror-"));
+    const root = NodePath.join(dir, "simulated-drive");
+    NodeFS.mkdirSync(root);
+    const ledger = new Ledger(NodePath.join(dir, "books.sqlite"));
+    const access = new LocalAccess(NodePath.join(dir, "access.sqlite"));
+    const secrets = {
+      supported: true,
+      async protect(value: string) {
+        return Buffer.from(value);
+      },
+      async unprotect(value: Uint8Array) {
+        return Buffer.from(value).toString();
+      },
+    };
+    const local = String(NodeFS.statSync(dir, { bigint: true }).dev);
+    let volume = local;
+    const resolve = async () => {
+      if (!volume) throw new Error("Disconnected");
+      return { root, volume };
+    };
+    const start = () => dailyBackups(dir, ledger, access, secrets, undefined, resolve);
+    let backups = start();
+    t.after(async () => {
+      await backups.stop();
+      ledger.close();
+      access.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    });
+    const cookie =
+      "raven_session=" + (await access.authenticate("enable", undefined, NodeCrypto.randomUUID()));
+    ledger.execute({
+      companyId: null,
+      revision: 0,
+      requestId: "initial",
+      command: {
+        type: "createCompany",
+        prefix: "ABC",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Mirror test" },
+      },
+    });
+    const setting = { action: "mirror", generation: null, previous: null, drive: "E" };
+    await NodeAssert.rejects(backups.configure(setting, cookie), /encryption/);
+    const passphrase = NodeCrypto.randomUUID();
+    await backups.configure(
+      { action: "enable", generation: null, passphrase, confirmation: passphrase },
+      cookie,
+    );
+    const generation = backups.status().generation;
+    const input = { ...setting, generation };
+    await NodeAssert.rejects(backups.configure(input, undefined));
+    await NodeAssert.rejects(backups.configure(input, cookie), /separate drive/);
+    await NodeAssert.rejects(backups.configure({ ...input, drive: "../" }, cookie));
+    const serial = String(BigInt(local) + 1n);
+    volume = serial;
+    await backups.configure(input, cookie);
+    const name = backups.status().verified!.name;
+    const target = NodePath.join(root, "Raven Backups", name);
+    const bytes = NodeFS.readFileSync(NodePath.join(dir, "backups", name));
+    NodeAssert.deepEqual(NodeFS.readFileSync(target), bytes);
+    NodeAssert.equal(backups.status().mirror?.verified?.name, name);
+    await NodeAssert.rejects(
+      backups.configure({ action: "disable", generation }, cookie),
+      /mirror/,
+    );
+    await backups.stop();
+    backups = start();
+    volume = "";
+    await backups.run();
+    NodeAssert.equal(backups.status().mirror?.failed, true);
+    NodeAssert.equal(backups.status().failed, false);
+    NodeFS.unlinkSync(target);
+    volume = String(BigInt(serial) + 1n);
+    await backups.run();
+    NodeAssert.equal(NodeFS.existsSync(target), false);
+    volume = serial;
+    await backups.run();
+    NodeAssert.deepEqual(NodeFS.readFileSync(target), bytes);
+    NodeAssert.equal(backups.status().mirror?.failed, false);
+    NodeFS.writeFileSync(target, "damaged");
+    await backups.run(undefined, true);
+    NodeAssert.equal(backups.status().mirror?.failed, true);
+    NodeAssert.equal(NodeFS.readFileSync(target, "utf8"), "damaged");
+    const rotated = NodeCrypto.randomUUID();
+    await backups.configure(
+      { action: "enable", generation, passphrase: rotated, confirmation: rotated },
+      cookie,
+    );
+    const newName = backups.status().verified!.name;
+    NodeAssert.notEqual(newName, name);
+    NodeAssert.equal(backups.status().mirror?.verified?.name, newName);
+    const copy = NodeFS.readFileSync(NodePath.join(root, "Raven Backups", newName));
+    NodeAssert.equal((await verifyProtectedBackup(copy, rotated)).companies, 1);
+    await backups.configure(
+      { ...input, generation: backups.status().generation, previous: "E", drive: null },
+      cookie,
+    );
+    NodeAssert.equal(backups.status().mirror, undefined);
+    NodeAssert.equal(NodeFS.readFileSync(target, "utf8"), "damaged");
   },
 );

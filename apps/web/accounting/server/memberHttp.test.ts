@@ -1,3 +1,4 @@
+import { windowsProtection } from "./windowsProtection.ts";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTest from "node:test";
@@ -85,6 +86,25 @@ NodeTest.test("service enforces staff permissions through the HTTP API", async (
   const target = sessions.find((session) => session.member?.id === member.id);
   NodeAssert.ok(target);
   const staff = await login();
+  const draftPath = "draft-key?companyId=" + companyId;
+  await api("", draftPath, 401, undefined, "owner");
+  await api(staff, draftPath, 403);
+  await api(staff, draftPath, 409, undefined, "owner");
+  await api(staff, "draft-key?companyId=" + foreign, 403, undefined, member.id);
+  if (windowsProtection.supported) {
+    async function key(cookie: string, user: string, path = draftPath) {
+      const response = await api(cookie, path, 200, undefined, user);
+      NodeAssert.equal(response.headers.get("cache-control"), "no-store");
+      const data = await response.json();
+      NodeAssert.match(data.key, /^[a-f0-9]{64}$/);
+      return data.key as string;
+    }
+    const [a, b] = await Promise.all([key(first, member.id), key(staff, member.id)]);
+    NodeAssert.equal(a, b);
+    const master = await key(owner, "owner");
+    NodeAssert.notEqual(master, a);
+    NodeAssert.notEqual(master, await key(owner, "owner", "draft-key?companyId=" + foreign));
+  }
   const gstPath = "gst?companyId=" + companyId;
   for (const action of ["status", "connect", "disconnect", "lookup", "ewayStatus", "generate"])
     await api(staff, gstPath, 403, { action });

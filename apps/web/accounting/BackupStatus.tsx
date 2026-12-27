@@ -6,6 +6,7 @@ import { ErrorNote, Modal } from "./Common";
 import { BackupPassphraseFields, readNewBackupPassphrase } from "./ProtectedBackup";
 
 type Status = {
+  mirror?: { drive: string; failed: boolean; verified?: { checked: number; name: string } };
   live?: { state: "off" | "encrypt" | "on" | "decrypt"; generation: string | null };
   failed: boolean;
   supported: boolean;
@@ -24,7 +25,7 @@ type Protection = {
   generation: Status["generation"];
 };
 
-async function loadStatus(method: "GET" | "POST", signal: AbortSignal): Promise<Status> {
+export async function loadStatus(method: "GET" | "POST", signal: AbortSignal): Promise<Status> {
   const response = await fetch("/api/daily-backup", {
     method,
     headers: { "X-Aara": "1" },
@@ -48,6 +49,7 @@ export function BackupStatus() {
   const busy = !!activity || loading;
   const file = status?.verified;
   const encrypted = status?.generation != null;
+  const mirror = status?.mirror;
   const live = status?.live;
   const active = live?.state === "on" || live?.state === "decrypt";
   const scheduled = live?.state === "encrypt" || live?.state === "decrypt";
@@ -98,6 +100,38 @@ export function BackupStatus() {
     }
   }
 
+  async function saveMirror(drive: string | null) {
+    if (!owner || !status || busy) return;
+    setActivity("saving");
+    setNotice("");
+    setError("");
+    try {
+      const response = await fetch("/api/daily-backup/protection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Aara": "1" },
+        body: JSON.stringify({
+          action: "mirror",
+          generation: status.generation,
+          previous: mirror?.drive ?? null,
+          drive,
+        }),
+        signal: AbortSignal.timeout(30000),
+        cache: "no-store",
+        redirect: "error",
+      });
+      const next: Status | { error: string } = await response.json();
+      if ("error" in next) return setError(next.error);
+      if (!response.ok) throw new Error();
+      setStatus(next);
+      if (!drive) setNotice("Mirror stopped. Existing copies remain on the drive.");
+      window.dispatchEvent(new Event("raven-backup-check"));
+    } catch {
+      setError("Could not confirm mirror settings. Check the backup status.");
+    } finally {
+      setActivity(undefined);
+    }
+  }
+
   function openProtection(action: Protection["action"]) {
     if (!owner || !status || busy) return;
     setError("");
@@ -112,7 +146,10 @@ export function BackupStatus() {
   }
 
   function closeProtection() {
-    if (activity !== "saving") setProtection(undefined);
+    if (activity !== "saving") {
+      setProtection(undefined);
+      setError("");
+    }
   }
 
   async function saveProtection(event: FormEvent<HTMLFormElement>) {
@@ -251,7 +288,7 @@ export function BackupStatus() {
                     {enableLabel}
                   </Button>
                 )}
-                {encrypted && !active && !scheduled && (
+                {encrypted && !active && !scheduled && !mirror && (
                   <Button
                     type="button"
                     variant="outline"
@@ -275,6 +312,80 @@ export function BackupStatus() {
               </p>
             )}
           </div>
+        </div>
+      )}
+      {owner && status?.supported && encrypted && (
+        <div className="grid gap-2 p-3">
+          <strong role="status" className="font-medium">
+            {mirror
+              ? mirror.failed
+                ? "Backup mirror failed"
+                : mirror.verified
+                  ? "Backup mirror verified"
+                  : "Backup mirror pending"
+              : "Mirror encrypted daily backups"}
+          </strong>
+          <p className="break-words text-xs leading-5 text-muted-foreground">
+            {mirror ? (
+              <>
+                {mirror.drive}:&#92;Raven Backups
+                {mirror.verified && (
+                  <>
+                    {" "}
+                    ? Last verified {new Date(mirror.verified.checked).toLocaleString("en-IN")} (
+                    {mirror.verified.name})
+                  </>
+                )}
+                {mirror.failed && (
+                  <span className="block text-destructive">
+                    Check the local backup, reconnect the original drive and check free space and
+                    permissions. Move any damaged copy aside. Raven retries every minute.
+                  </span>
+                )}
+              </>
+            ) : (
+              "Connect a separate NTFS drive. Raven copies the current encrypted daily snapshot into Raven Backups and verifies it. Earlier days are excluded."
+            )}
+          </p>
+          {mirror ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="justify-self-start"
+              disabled={busy}
+              onClick={() => saveMirror(null)}
+            >
+              Stop mirroring
+            </Button>
+          ) : (
+            <form
+              className="flex flex-wrap items-center gap-2 text-sm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveMirror(
+                  String(new FormData(event.currentTarget).get("drive")).toUpperCase(),
+                );
+              }}
+            >
+              <label>
+                Drive letter{" "}
+                <input
+                  name="drive"
+                  required
+                  maxLength={1}
+                  pattern="[A-Za-z]"
+                  placeholder="E"
+                  className="w-12 rounded border bg-transparent p-1 uppercase"
+                  disabled={busy}
+                />
+              </label>
+              <Button type="submit" variant="outline" size="sm" disabled={busy}>
+                Start mirroring
+              </Button>
+            </form>
+          )}
+          {!protection && <ErrorNote text={error} />}
         </div>
       )}
       {live && (

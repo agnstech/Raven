@@ -1,3 +1,5 @@
+import { LiveRequest, BillChanges } from "./LiveRequest";
+import { IrnExport } from "./IrnExport";
 import { CancelEway } from "./CancelEway";
 import { EwayBill } from "./EwayBill";
 import { MovementSummary, fullAddress } from "./EwayMovement";
@@ -768,6 +770,15 @@ function InvoiceDetails({ p, invoice }: Details) {
                     {kind === "irn" ? "No active IRN recorded." : "No active e-way bills recorded."}
                   </p>
                 )}
+                {kind === "irn" && !records.some((r) => r.kind === "irn") && canPost(p.member) && (
+                  <IrnExport
+                    p={p}
+                    key={p.books.revision}
+                    invoice={invoice}
+                    seller={p.books.company.taxId}
+                    disabled={p.busy || future}
+                  />
+                )}
                 {kind === "eway" && !active.length && activeIrn && !future && (
                   <EwayBill
                     key={JSON.stringify([p.books.company.id, activeIrn.number, p.books.revision])}
@@ -779,6 +790,16 @@ function InvoiceDetails({ p, invoice }: Details) {
                 {active.map((record) => (
                   <div key={record.id} className="portal-entry">
                     <ReferenceData record={record} invoice={invoice} />
+                    {kind === "irn" ? (
+                      <LiveRequest p={p} invoice={invoice} recorded={record.number} />
+                    ) : (
+                      <BillChanges
+                        key={p.books.revision}
+                        p={p}
+                        invoice={invoice}
+                        number={record.number}
+                      />
+                    )}
                     <div className="ac-row mt-3">
                       <Copy value={record.number} />
                       <Button

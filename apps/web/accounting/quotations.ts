@@ -16,6 +16,8 @@ export interface Quotation extends QuotationInput {
   tax: number;
   total: number;
   status: "draft" | "sent" | "accepted" | "declined" | "converted";
+  fulfillments?: import("./fulfillment.ts").Fulfillment[];
+  salesOrder?: { number: string; date: string };
   invoiceId?: string;
 }
 
@@ -26,7 +28,8 @@ export type QuotationCommand =
   | { type: "convertQuotation"; id: string };
 
 export function quotationStatus(q: Quotation, asOf = today()) {
-  if (q.status !== "converted" && q.status !== "declined" && q.validUntil < asOf) return "expired";
+  if (!q.salesOrder && q.status !== "converted" && q.status !== "declined" && q.validUntil < asOf)
+    return "expired";
   return q.status;
 }
 

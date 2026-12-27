@@ -15,6 +15,49 @@ export type RavenGuideEntry = {
 
 export const ravenGuide: readonly RavenGuideEntry[] = [
   {
+    title: "Restore unfinished drafts",
+    page: "control",
+    keywords: "crash recovery unsaved restart encryption",
+    steps:
+      "After reopening the same company in the same browser profile and operator account, review the recovery banner. Check each draft before resuming it. Recovery covers invoices, bills, quotations and purchase orders for up to seven days. Save important drafts in the books.",
+  },
+  {
+    title: "Enable a second backup copy",
+    page: "settings",
+    section: "protection",
+    keywords: "mirror drive offsite encrypted",
+    steps:
+      "Enable automatic backup encryption and keep the passphrase elsewhere. Choose a separate volume and check the mirror status after copying. Reconnect the original drive if a copy fails. Periodically restore a copy into a separate workspace.",
+  },
+  {
+    title: "Daily control centre and owner approvals",
+    page: "control",
+    keywords: "follow up cash projection stock low due credit authorise drafts permission",
+    steps:
+      "Choose a category to open its entries. Select a forecast amount for the supporting documents. Below the list, the owner can require approval for staff billing. Staff save and submit the draft. The owner can approve and issue it or return it with a reason.",
+  },
+  {
+    title: "Review and close a month",
+    page: "control",
+    keywords: "reconcile bank GST close lock journal",
+    steps:
+      "Choose Month-end and a completed month. Review journal checks, drafts, unbilled movements, bank entries and GST exceptions. Only the owner can confirm a close. The lock covers earlier dates too. Use Audit & locks to reopen a period with a reason.",
+  },
+  {
+    title: "Record partial deliveries and receipts",
+    page: "quotations",
+    keywords: "goods receipt purchase order sales order challan partial invoice",
+    steps:
+      "Start a sales order from an accepted quotation or confirm a purchase order. Record the quantities delivered or received. Stock moves immediately. Create a draft from each movement for all or part of the quantity. To correct a mistaken movement, remove linked drafts and void issued bills first. The owner can then cancel the movement in an open period.",
+  },
+  {
+    title: "Plan collections and check the cash forecast",
+    page: "control",
+    keywords: "chat AI comparison profit spending overdue",
+    steps:
+      "Open Chat and try “Show invoices 30 days overdue”, “Compare profit this month” or “Forecast cash for 30 days”. Open the supporting records and refresh the answer after saving changes. No reminders are sent automatically.",
+  },
+  {
     title: "Create or update a company",
     keywords:
       "business profile setup switch firm GSTIN address invoice prefix default payment terms days",
@@ -237,7 +280,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "GST review GSTR-1 GSTR-3B HSN SAC GSTIN e-invoice IRP IRN CGST SGST IGST",
     page: "gst",
     steps:
-      "Ask Chat “Check GST last month” or choose a posting month in GST review. Compare ledger totals. Register → Flagged or a specific check. CSV covers all matches. Select a GSTR-1 or GSTR-3B section to inspect its documents. Expand an HSN by rate or export the filtered HSN CSV. Check Advances and GSTR-2B. Export GSTR-1 or GSTR-3B workpapers. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
+      "Ask Chat “Check GST last month” or choose a posting month in GST review. Compare ledger totals. Register → Flagged or a specific check. CSV covers all matches. Select a GSTR-1 or GSTR-3B section to inspect its documents. Expand an HSN by rate or export the filtered HSN CSV. Check Advances and GSTR-2B. Export GSTR-1 or GSTR-3B workpapers. Check ITC eligibility independently. Return filing stays on the portal. For eligible sales, open Prepare e-invoice in the register. Live provider validation is pending.",
   },
   {
     title: "Generate or cancel an e-way bill",

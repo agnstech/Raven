@@ -15,6 +15,7 @@ export interface PurchaseOrder extends PurchaseOrderInput {
   tax: number;
   total: number;
   status: "draft" | "confirmed" | "cancelled" | "converted";
+  fulfillments?: import("./fulfillment.ts").Fulfillment[];
   invoiceId?: string;
 }
 
