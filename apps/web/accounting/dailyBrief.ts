@@ -1,5 +1,5 @@
 ﻿import { ageingReport } from "./ageing";
-import type { Reply } from "./answers";
+import { briefFollowUp, type Reply } from "./answers";
 import { displayDate, money, type Books } from "./books";
 
 export function dailyBrief(q: string, books: Books, day: string): Reply | undefined {
@@ -21,18 +21,25 @@ export function dailyBrief(q: string, books: Books, day: string): Reply | undefi
     invoices: books.invoices.filter((invoice) => invoice.dueDate && invoice.dueDate <= day),
   };
   const lines = [`Daily briefing · ${displayDate(day)}`];
+  const links: Reply["links"] = [];
   for (const kind of ["sale", "purchase"] as const) {
     const { overdue, total, rows } = ageingReport(due, kind, day);
     const action = kind === "sale" ? "Collect" : "Pay";
-    lines.push(`${action}: ${money(overdue)} overdue, ${money(total - overdue)} due today.`);
+    lines.push("", `${action}: ${money(overdue)} overdue, ${money(total - overdue)} due today.`);
     if (rows.length) {
       const parties = rows.slice(0, 3).map(({ party, total }) => `${party.name} ${money(total)}`);
-      lines.push(`Top follow-ups (combined): ${parties.join(", ")}.`);
+      if (rows.length > 1 || rows[0]!.lines.length > 1) lines.push(parties.join(", "));
+      const next = briefFollowUp(rows, day);
+      if (next) {
+        lines.push(next.text);
+        links.push(...next.links);
+      }
     }
   }
   return {
     text: lines.join("\n"),
     links: [
+      ...links,
       { label: "Open invoices", route: { page: "sales", filter: "Open" } },
       { label: "Open bills", route: { page: "purchases", filter: "Open" } },
     ],

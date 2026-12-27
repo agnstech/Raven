@@ -46,7 +46,9 @@ export interface Store {
   current: string;
   threads: Thread[];
 }
-function chatId() {
+export function chatId() {
+  if (typeof crypto.randomUUID !== "function")
+    return crypto.getRandomValues(new Uint32Array(4)).join("-");
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- This identifier stays in the local browser.
   return crypto.randomUUID();
 }

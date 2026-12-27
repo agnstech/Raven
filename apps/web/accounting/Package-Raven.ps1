@@ -83,12 +83,17 @@ function Add-WebAsset([string]$Name) {
     Add-PackageFile $entry "$dist\$Name"
     if ($Name.EndsWith('.woff2')) { return }
     $content = [Text.Encoding]::UTF8.GetString($files[$entry])
-    $pattern = '["''(]\./(?:assets/)?([a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.(?:js|css|woff2))["'')]'
+    $pattern = '["''`(](?:\./(?:assets/)?|(?=imageCompression\.worker-))([a-zA-Z0-9_.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css|woff2))["''`)]'
     foreach ($ref in [regex]::Matches($content, $pattern)) {
         Add-WebAsset "assets/$($ref.Groups[1].Value)"
     }
 }
 Add-WebAsset 'index.html'
+foreach ($chunk in 'Assistant', 'ComposerImageThumbnail', 'markdownPipeline', 'imageCompression.worker') {
+    if (!($files.Keys -like "dist/accounting/assets/$chunk-*.js")) {
+        throw "Missing Chat asset $chunk. Check the build before packaging Raven."
+    }
+}
 # Font maps, standard fonts and decoders are loaded by name inside the PDF worker.
 foreach ($file in Get-ChildItem -LiteralPath "$dist\assets" -File) {
     if ($file.Name -cmatch '^(pdf\.worker\.min\.mjs|[\w-]+\.(bcmap|pfb|ttf)|(?:jbig2|openjpeg)_nowasm_fallback\.js)$') {

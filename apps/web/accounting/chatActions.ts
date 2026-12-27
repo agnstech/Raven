@@ -688,6 +688,11 @@ function viewReply(text: string, label: string, route: Route): Reply {
 }
 
 export function localAnswer(q: string, books: Books, day: string): Reply | undefined {
+  const answer = readBooks(q, books, day);
+  return answer && { ...answer, reportDate: day };
+}
+
+function readBooks(q: string, books: Books, day: string): Reply | undefined {
   const brief = dailyBrief(q, books, day);
   if (brief) return brief;
   const gst = gstChatAnswer(q, books, day);

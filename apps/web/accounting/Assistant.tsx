@@ -73,6 +73,7 @@ import { ChatGuide } from "./GuideDialog";
 import { questions, draftReply, type Reply } from "./answers";
 import { today, money, type ScreenProps, type Route } from "./books";
 import {
+  chatId,
   contextFor,
   promptFor,
   scopes,
@@ -184,6 +185,25 @@ const starters = [
   { icon: ChartNoAxesCombined, name: "Cash movement", q: questions[3]! },
   { icon: ReceiptText, name: "Payment reminder", q: questions[4]! },
 ];
+function pageQuestion(page: Route["page"]) {
+  switch (page) {
+    case "purchases":
+    case "orders":
+      return { icon: Wallet, name: "Bills to pay", q: questions[1]! };
+    case "inventory":
+      return { icon: ScrollText, name: "Check low stock", q: "Show low stock" };
+    case "banking":
+    case "daybook":
+    case "reports":
+      return { icon: ChartNoAxesCombined, name: "Cash movement", q: questions[3]! };
+    case "gst":
+    case "gstrmatch":
+    case "portal":
+      return { icon: FileCheck2, name: "Check GST this month", q: "Check GST this month" };
+    default:
+      return { icon: Wallet, name: "Money to collect", q: questions[0]! };
+  }
+}
 export function Assistant(inputProps: Omit<Props, "chats">) {
   const props = { ...inputProps, chats: useConversations(inputProps.p.books.company.id) };
   const catalog = useAiProviders(props.visible);
@@ -255,6 +275,7 @@ function Chat({
   input: RefObject<HTMLTextAreaElement | null>;
 }) {
   const thread = chats.current;
+  const suggestion = pageQuestion(p.route.page);
   const { request, dialog } = useConfirmation();
   const threadActions = useRef<HTMLButtonElement>(null);
   const { turns } = thread;
@@ -478,6 +499,8 @@ function Chat({
     draft,
   ]);
   const working = !!waiting || savingLocal;
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const attachment = !!billFile || (!draft && !!(file || pick));
   const prompt = (q: string) =>
     billFile
@@ -507,15 +530,16 @@ function Chat({
   useLayoutEffect(() => {
     if (
       visible &&
-      !working &&
       (document.activeElement === document.body ||
         document.activeElement?.closest(".chat-pane, .assistant-toggle")) &&
       matchMedia("(pointer: fine)").matches &&
       !document.querySelector("dialog[open]") &&
       !document.activeElement?.closest(".rt-sidebar input")
     )
-      input.current?.focus({ preventScroll: true });
-  }, [visible, working, input]);
+      (confirming || pending ? reviewButton : working ? stopButton : input).current?.focus({
+        preventScroll: true,
+      });
+  }, [visible, working, confirming, pending]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (typeof menu !== "string") return;
@@ -631,8 +655,7 @@ function Chat({
     keepDraft = false,
     attachmentName?: string,
   ) {
-    // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local chat message identity.
-    const id = crypto.randomUUID();
+    const id = chatId();
     if (attachmentName && billFile) remember(id, billFile);
     chats.append({
       id,
@@ -654,6 +677,29 @@ function Chat({
     show(undefined);
   }
   const requestStart = useRef(0);
+  const readyForQuestion =
+    !working &&
+    !pending &&
+    !lookup &&
+    !confirming &&
+    !file &&
+    !pick &&
+    !billFile &&
+    !text &&
+    activeScope === "none" &&
+    !p.busy;
+  function askBooks(question: string) {
+    if (!readyForQuestion) return;
+    requestStart.current = Date.now();
+    try {
+      const answer = localAnswer(question, p.books, today());
+      if (answer) appendLocal(question, answer);
+      else report("This question is no longer available. Try a new question.");
+    } catch {
+      report("Couldn’t calculate this report. Check your books and try again.");
+    }
+    input.current?.focus();
+  }
   function cancelAction() {
     if (!pending) return;
     appendLocal(
@@ -875,8 +921,7 @@ function Chat({
     controller.current = ctrl;
     const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(125000)]);
     const meta = {
-      // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Unique local chat message ID.
-      id: crypto.randomUUID(),
+      id: chatId(),
       revision: p.books.revision,
       question: q,
       createdAt: Date.now(),
@@ -1021,6 +1066,21 @@ function Chat({
         (!turns.length && !working && !billFile && !confirming && !lookup && !pending) || undefined
       }
       aria-label="Chat workspace"
+      onKeyDown={(event) => {
+        if (
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented ||
+          document.querySelector("dialog[open]")
+        )
+          return;
+        if (event.key === "Escape") {
+          if (confirming) show(undefined);
+          else if (pending) cancelAction();
+          else if (controller.current) controller.current.abort();
+          else return;
+          event.preventDefault();
+        }
+      }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
@@ -1167,19 +1227,33 @@ function Chat({
           <div className="chat-context">{p.books.company.name}</div>
           <h2>How can I help?</h2>
           <div className="chat-ideas">
+            {readyForQuestion && (
+              <>
+                <button
+                  className="chat-brief"
+                  onClick={() => askBooks("What needs attention today?")}
+                >
+                  <CalendarCheck />
+                  <span>
+                    Daily briefing<small>Overdue balances and today’s payments</small>
+                  </span>
+                  <ArrowUpRight />
+                </button>
+                <button onClick={() => askBooks(suggestion.q)}>
+                  <suggestion.icon /> {suggestion.name} <ArrowUpRight />
+                </button>
+              </>
+            )}
             <button onClick={chooseBill} disabled={p.busy}>
               <FileUp /> Attach a file <ArrowUpRight />
             </button>
             <button onClick={startDraft}>
               <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
             </button>
-            {!p.member && (
-              <button onClick={() => openInvoiceDesigner()}>
-                <Palette /> Design an invoice with AI <ArrowUpRight />
-              </button>
-            )}
           </div>
-          <p>Paste or drop an image to get started</p>
+          <p>
+            Paste or drop a file, or type <kbd>/</kbd> for shortcuts.
+          </p>
         </div>
       )}
       <ChatTimeline
@@ -1213,6 +1287,7 @@ function Chat({
           !!pending || !!submitted || !!confirming || !!lookup || (attachmentSent && !working)
         }
         follow={review}
+        refresh={readyForQuestion ? askBooks : undefined}
         revision={p.books.revision}
         edit={(t) => {
           const replace = () => {
@@ -1377,7 +1452,7 @@ function Chat({
         )}
       </ChatTimeline>
       {confirming && (
-        <ComposerBanner.Root detached className="max-h-[48vh] overflow-auto p-4">
+        <ComposerBanner.Root detached className="mx-3 mb-3 max-h-[48vh] overflow-auto p-4">
           <h3>{model && provider ? "Send to " + provider.name + "?" : "Model unavailable"}</h3>
           {model && (
             <p className="font-medium [overflow-wrap:anywhere]">
@@ -1398,7 +1473,7 @@ function Chat({
             {confirming.preview}
           </pre>
           <div className="mt-2 flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={() => show(undefined)}>
+            <Button ref={reviewButton} variant="outline" onClick={() => show(undefined)}>
               Cancel
             </Button>
             <Button
@@ -1412,7 +1487,7 @@ function Chat({
       )}
 
       {visible && pending && (
-        <ComposerBanner.Root detached className="max-h-[46vh] overflow-auto p-4">
+        <ComposerBanner.Root detached className="mx-3 mb-3 max-h-[46vh] overflow-auto p-4">
           <h3 className="mb-2 text-sm font-medium">{pending.action.title}</h3>
           <p className="mb-2 text-xs text-muted-foreground">
             {p.books.company.name} ·{" "}
@@ -1430,7 +1505,7 @@ function Chat({
             </p>
           )}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <Button variant="outline" data-initial-focus onClick={cancelAction}>
+            <Button ref={reviewButton} variant="outline" onClick={cancelAction}>
               Cancel
             </Button>
             <Button
@@ -1487,7 +1562,11 @@ function Chat({
                     <p className="text-sm">
                       What would you like to do with this {image ? "image" : "file"}?
                     </p>
-                    <div role="group" aria-label="Image options" className="-mx-1 mt-1">
+                    <div
+                      role="group"
+                      aria-label={image ? "Image options" : "File options"}
+                      className="-mx-1 mt-1"
+                    >
                       {(image || pdf
                         ? ["Extract text", "Prepare bill"]
                         : /\.txt$/i.test(billFile.name)
@@ -1713,7 +1792,7 @@ function Chat({
                       !billFile &&
                         !attachment &&
                         activeScope === "none" &&
-                        /^\/[a-z]*$/i.test(e.target.value)
+                        /^\/[a-z]+(?: [a-z]+)*$|^\/$/i.test(e.target.value)
                         ? "commands"
                         : undefined,
                     );
@@ -1721,6 +1800,7 @@ function Chat({
                   }}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Tab" && menu === "commands") show(undefined);
                     if (
                       attachmentSent &&
                       !collapsed &&
@@ -1926,7 +2006,9 @@ function Chat({
                   ) : working ? (
                     <button
                       className="aa-send"
+                      ref={stopButton}
                       aria-label="Stop response"
+                      aria-keyshortcuts="Escape"
                       onClick={() => controller.current?.abort()}
                     >
                       <Square size={12} fill="currentColor" />

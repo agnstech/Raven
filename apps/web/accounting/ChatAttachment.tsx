@@ -1,8 +1,31 @@
 ﻿import { FileText, ImageIcon, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
-import { ComposerImageThumbnail } from "~/components/chat/ComposerImageThumbnail";
 import { Modal } from "./Common";
+
+function ImagePlaceholder() {
+  return (
+    <span className="flex size-full items-center justify-center p-3 text-muted-foreground">
+      <ImageIcon className="size-4" />
+    </span>
+  );
+}
+type ThumbnailProps = ComponentProps<
+  typeof import("~/components/chat/ComposerImageThumbnail").ComposerImageThumbnail
+>;
+const Thumbnail = lazy<ComponentType<ThumbnailProps>>(() =>
+  import("~/components/chat/ComposerImageThumbnail")
+    .then(({ ComposerImageThumbnail }) => ({ default: ComposerImageThumbnail }))
+    .catch(() => ({ default: ImagePlaceholder })),
+);
 
 function sheet(rows: string[][]) {
   return (
@@ -174,18 +197,16 @@ export function ChatAttachment({
         onClick={() => setOpen(file)}
       >
         {image ? (
-          <ComposerImageThumbnail
-            file={file}
-            alt={file.name}
-            className={
-              compact ? "h-full w-full object-cover" : "max-h-64 max-w-full object-contain"
-            }
-            fallback={
-              <span className="flex size-full items-center justify-center p-3 text-muted-foreground">
-                <ImageIcon className="size-4" />
-              </span>
-            }
-          />
+          <Suspense fallback={<ImagePlaceholder />}>
+            <Thumbnail
+              file={file}
+              alt={file.name}
+              className={
+                compact ? "h-full w-full object-cover" : "max-h-64 max-w-full object-contain"
+              }
+              fallback={<ImagePlaceholder />}
+            />
+          </Suspense>
         ) : (
           <>
             <FileText className="size-5 shrink-0 text-muted-foreground" />

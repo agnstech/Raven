@@ -149,6 +149,32 @@ export function savePreferences(prefs: Preferences) {
     });
   }
 }
+export function parseProviders(items: unknown): Provider[] {
+  if (
+    !Array.isArray(items) ||
+    !items.every(
+      (p: Provider) =>
+        typeof p?.id === "string" &&
+        !!p.id &&
+        kinds.includes(p.kind) &&
+        typeof p.name === "string" &&
+        (p.account === undefined || typeof p.account === "string") &&
+        (p.setup === undefined || typeof p.setup === "string") &&
+        Array.isArray(p.models) &&
+        p.models.every(
+          (model) =>
+            typeof model?.id === "string" &&
+            !!model.id &&
+            typeof model.name === "string" &&
+            (model.efforts === undefined ||
+              (Array.isArray(model.efforts) &&
+                model.efforts.every((value) => typeof value === "string"))),
+        ),
+    )
+  )
+    throw new Error("Invalid model catalog");
+  return items;
+}
 async function discover() {
   const response = await fetch("/api/providers", {
     headers: { "X-Aara": "1" },
@@ -157,9 +183,7 @@ async function discover() {
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error();
-  const items: Provider[] = await response.json();
-  if (!Array.isArray(items) || !items.every((p) => Array.isArray(p?.models))) throw new Error();
-  return items;
+  return parseProviders(await response.json());
 }
 export async function refreshProviders() {
   if (state.loading) return;

@@ -1,5 +1,6 @@
+import type { AgeingGroup } from "./ageing";
 import type { suggestInvoice } from "./draft";
-import { money, type Books, type ScreenProps, type Route } from "./books";
+import { displayDate, money, type Books, type ScreenProps, type Route } from "./books";
 import { formatPaise } from "./financialStatements";
 import { cashData } from "./cashMovement";
 export const questions = [
@@ -11,9 +12,24 @@ export const questions = [
 ];
 export interface Reply {
   text: string;
+  reportDate?: string;
   links: { label: string; route: Route }[];
   reminder?: string;
 }
+// Ageing rows rank parties by overdue balance, then list oldest documents first.
+export function briefFollowUp(rows: AgeingGroup[], day: string): Reply | undefined {
+  const first = rows[0]?.lines[0];
+  if (!first || !first.invoice.dueDate || first.invoice.dueDate > day) return undefined;
+  const { invoice, balance } = first;
+  const sale = invoice.kind === "sale";
+  const document = (sale ? "invoice " : "bill ") + invoice.number;
+  const due = invoice.dueDate === day ? "due today" : "due " + displayDate(invoice.dueDate);
+  return {
+    text: `${rows[0]!.party.name} · ${document} · ${money(balance)} outstanding, ${due}.`,
+    links: [{ label: invoice.number, route: { page: "invoice", id: invoice.id } }],
+  };
+}
+
 export function cashContext(books: Books) {
   const { receipts, payments, advances } = cashData(books);
   const customer = advances.sale;

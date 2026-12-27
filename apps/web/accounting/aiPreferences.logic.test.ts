@@ -1,6 +1,12 @@
 import { expect, it } from "vite-plus/test";
 import type { Provider } from "./chat";
-import { modelsForChat, modelsForStyle, parsePreferences, resolveModel } from "./aiPreferences";
+import {
+  modelsForChat,
+  modelsForStyle,
+  parsePreferences,
+  parseProviders,
+  resolveModel,
+} from "./aiPreferences";
 
 const profile: Provider = {
   kind: "codex",
@@ -15,6 +21,12 @@ const defaultChoice = { provider: "work", model: "chat", effort: "high" };
 const prefs = parsePreferences(
   JSON.stringify({ profiles: { codex: "work" }, defaultChoice, hidden: [] }),
 );
+
+it("rejects damaged discovery results before they can crash Chat or change its destination", () => {
+  expect(parseProviders([profile, { ...local, models: [] }])).toHaveLength(2);
+  for (const invalid of [null, { name: "Invalid" }, { ...profile.models[0], efforts: [null] }])
+    expect(() => parseProviders([{ ...profile, models: [invalid] }, other])).toThrow();
+});
 
 it("keeps the chosen profile when accounts reorder and never redirects missing accounts", () => {
   expect(modelsForChat([other, profile, local], prefs)).toEqual({

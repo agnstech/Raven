@@ -155,7 +155,7 @@ function ThreadCard({
 export default function ChatSidebar(props: Props) {
   const { chats, company, working } = props;
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(-1);
   const q = query.trim().toLowerCase();
   const matches = chats.threads.flatMap((thread) => {
     const preview =
@@ -177,7 +177,7 @@ export default function ChatSidebar(props: Props) {
   const active = Math.min(index, matches.length - 1);
   function search(value: string) {
     setQuery(value);
-    setIndex(0);
+    setIndex(value.trim() ? 0 : -1);
   }
   function open(thread?: Thread) {
     if (working && thread?.id !== chats.current.id) return;
@@ -228,7 +228,7 @@ export default function ChatSidebar(props: Props) {
             aria-label="Search threads"
             aria-controls="thread-results"
             aria-activedescendant={
-              q && matches[active] ? "thread-" + matches[active].thread.id : undefined
+              matches[active] ? "thread-" + matches[active].thread.id : undefined
             }
             value={query}
             onChange={(event) => search(event.target.value)}
@@ -239,11 +239,15 @@ export default function ChatSidebar(props: Props) {
                 event.preventDefault();
                 search("");
               }
-              if (!q || !matches.length) return;
+              if (!matches.length) return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 setIndex(
-                  (active + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length,
+                  event.key === "ArrowDown"
+                    ? (active + 1) % matches.length
+                    : active <= 0
+                      ? matches.length - 1
+                      : active - 1,
                 );
               }
               if (event.key === "Enter" && matches[active]) open(matches[active].thread);
@@ -271,7 +275,7 @@ export default function ChatSidebar(props: Props) {
               preview={preview}
               working={working}
               chats={chats}
-              highlighted={!!q && i === active}
+              highlighted={i === active}
               select={() => open(thread)}
             />
           ))}

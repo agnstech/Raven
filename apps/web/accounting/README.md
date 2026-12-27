@@ -72,7 +72,9 @@ Choose **+ → Image / bill** or drop an image into Chat. Click an attachment to
 
 Choose **Prepare bill** to open bill capture inline. For other bill files, use **Image / bill** or `/bill`. A single CSV or single-sheet workbook opens for review on this PC. In Auto and Full access it can save as a purchase draft when the supplier name and GSTIN match one supplier, dates and reference are present, the printed positive GST split matches the calculated tax, and the printed total agrees. Review exceptions such as missing GST or a repeated reference. An image or one-page PDF requires approval to share the preview. Auto and Full access offer a separate opt-in for the same draft checks on those images. Check extracted line items, tax treatment and stock links before posting. A balanced total cannot prove the transcription is correct.
 
-Ask **Daily briefing** for overdue and due-today collections and payments. Ask **Check GST last month** for the local monthly report. Open the activity above a reply to inspect multi-step work. Timers exclude waits for your approval. Activity is browser history. Use Audit & locks to verify accounting changes.
+Choose **Daily briefing** in a new chat to see overdue balances, today’s payments and links to priority documents. The next suggestion adapts to the page you’re on. These reports run on your PC. Ask **Check GST last month** for the local monthly report. When a report goes out of date, use **Refresh from books** with an empty composer to calculate a new answer. This does not repeat a payment, resend a file or contact an AI provider.
+
+Open Chat history and use the arrow keys and Enter to resume a conversation. Escape cancels a focused approval or stops an AI response. Open the activity above a reply to inspect multi-step work. Timers exclude waits for your approval. Activity is browser history. Use Audit & locks to verify accounting changes.
 
 Use **Help & shortcuts** or the book icon in Chat to search the offline Raven guide. Normal model requests include the same workflow instructions. Guide navigation works without an AI account.
 

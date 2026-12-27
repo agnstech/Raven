@@ -1,5 +1,7 @@
 import {
   Activity,
+  Component,
+  type ComponentProps,
   lazy,
   Suspense,
   StrictMode,
@@ -84,9 +86,51 @@ import {
 import "./theme.css";
 import "./workspace.css";
 
-const Assistant = lazy(() =>
-  import("./Assistant").then((module) => ({ default: module.Assistant })),
-);
+function loadChat() {
+  return lazy(() => import("./Assistant").then((module) => ({ default: module.Assistant })));
+}
+
+// A failed import is cached by React.lazy. Retry with a fresh loader without
+// reloading the books or losing an in-progress invoice.
+class ChatPanel extends Component<ComponentProps<typeof import("./Assistant").Assistant>> {
+  override state = { failed: false, panel: loadChat() };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (this.state.failed)
+      return (
+        <div className="flex h-full flex-col justify-center gap-3 p-6 text-sm" role="alert">
+          <MessagesSquare className="size-5 text-muted-foreground" />
+          <h2 className="text-base font-semibold">Chat couldn’t open</h2>
+          <p className="text-muted-foreground">
+            You can keep working in your books. If retrying fails, save your work and reload Raven
+            to pick up the latest version.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => this.setState({ failed: false, panel: loadChat() })}>
+              Retry chat
+            </Button>
+            <Button variant="outline" onClick={this.props.close}>
+              Close chat
+            </Button>
+          </div>
+        </div>
+      );
+    const Assistant = this.state.panel;
+    return (
+      <Suspense
+        fallback={
+          <div role="status" className="p-6 text-muted-foreground">
+            Opening chat…
+          </div>
+        }
+      >
+        <Assistant {...this.props} />
+      </Suspense>
+    );
+  }
+}
 const GstPage = lazy(() => import("./GstPage").then((m) => ({ default: m.GstPage })));
 const PurchaseCapture = lazy(() =>
   import("./PurchaseCapture.tsx").then((m) => ({ default: m.PurchaseCapture })),
@@ -585,6 +629,7 @@ function Shell({
       showDrawer(false);
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (e.target instanceof Element && e.target.closest("#raven-chat")) return;
       const destinations: Record<string, Route> = {
         n: { page: "compose", kind: "sale" },
         p: { page: "compose", kind: "purchase" },
@@ -956,30 +1001,28 @@ function Shell({
           />
         )}
         {!member && chat !== undefined && (
-          <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
-            <Assistant
-              applyInvoiceStyle={(style) => {
-                if (busy || !canLeaveReview()) return false;
-                const { id, template } = books.company;
-                const key = id + ":template";
-                const current = (billingDrafts.get(key) as typeof template | undefined) ?? template;
-                billingDrafts.set(key, { ...current, ...style }, undefined, {
-                  collection: "template",
-                  companyId: id,
-                  record: template,
-                });
-                setStyleRevision((n) => n + 1);
-                go({ page: "template" }, true);
-                showAsk(false);
-                return true;
-              }}
-              onPickingChange={setPicking}
-              close={toggleChat}
-              p={p}
-              visible={ask}
-              follow={go}
-            />
-          </Suspense>
+          <ChatPanel
+            applyInvoiceStyle={(style) => {
+              if (busy || !canLeaveReview()) return false;
+              const { id, template } = books.company;
+              const key = id + ":template";
+              const current = (billingDrafts.get(key) as typeof template | undefined) ?? template;
+              billingDrafts.set(key, { ...current, ...style }, undefined, {
+                collection: "template",
+                companyId: id,
+                record: template,
+              });
+              setStyleRevision((n) => n + 1);
+              go({ page: "template" }, true);
+              showAsk(false);
+              return true;
+            }}
+            onPickingChange={setPicking}
+            close={toggleChat}
+            p={p}
+            visible={ask}
+            follow={go}
+          />
         )}
       </aside>
       {denied && (
