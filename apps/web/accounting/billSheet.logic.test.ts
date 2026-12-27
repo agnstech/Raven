@@ -3,6 +3,34 @@ import { billSheetHeaders, captureFromSheet } from "./billSheet.ts";
 import { readCapture } from "./purchaseCapture.ts";
 
 describe("bill spreadsheet capture", () => {
+  it("checks printed bill-level GST, preserving zeros and rejecting conflicting totals", () => {
+    const heading = [
+      "Description",
+      "Qty",
+      "Rate",
+      "Bill CGST",
+      "Bill SGST",
+      "Total IGST",
+      "CGST %",
+    ];
+    const line = ["Tea", "1", "10", "₹1,234.50", "1234.50", "0", "9%"];
+    expect(captureFromSheet([["CGST total", "1234.5"], heading, line])).toMatchObject({
+      cgst: "1234.5",
+      sgst: "1234.50",
+      igst: "0",
+    });
+    expect(() => captureFromSheet([heading, line, ["Milk", "1", "10", "2"]])).toThrow(
+      /Row 3.*conflicting Bill CGST/,
+    );
+    expect(() => captureFromSheet([heading, ["Tea", "1", "10", "9%"]])).toThrow(/Bill CGST/);
+    expect(
+      captureFromSheet([
+        ["Description", "Qty", "Rate", "Bill IGST %"],
+        ["Tea", "2", "12", "18"],
+      ]),
+    ).not.toHaveProperty("igst");
+  });
+
   it("reads the template with sparse and repeated bill fields and keeps identifier zeros", () => {
     const rows = [
       billSheetHeaders,

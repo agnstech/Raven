@@ -188,6 +188,14 @@ export const defaultTemplate: Template = {
   showTax: true,
 };
 export const emptyDetails: Details = { name: "", phone: "", email: "", address: "", taxId: "" };
+export function gstComponents(mode: Invoice["taxMode"], tax: bigint, localShare?: bigint) {
+  // Match Raven's printed document, including the spare paise on local tax.
+  const cgst = mode === "local" ? (localShare ?? tax / 2n) : 0n;
+  const sgst = mode === "local" ? tax - cgst : 0n;
+  const igst = mode === "interstate" ? tax : 0n;
+  return { cgst, sgst, igst, unallocated: tax - cgst - sgst - igst };
+}
+
 // Half-up tax per line, fail closed on unsafe intermediate or aggregate values.
 export function totals(items: Item[]) {
   let subtotal = 0,

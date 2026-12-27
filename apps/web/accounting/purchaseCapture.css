@@ -80,6 +80,23 @@
   min-width: 0;
   container: capture / inline-size;
 }
+.capture-tax {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@container capture (max-width: 420px) {
+  .capture-tax {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .capture-tax > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr);
+    align-items: end;
+  }
+  .capture-tax span {
+    padding: 0 0 9px 8px;
+  }
+}
 .capture-fields {
   display: grid;
   gap: 14px;

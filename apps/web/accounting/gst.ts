@@ -1,5 +1,5 @@
 import type { Advance, AdvanceEvent } from "./advances.ts";
-import { totals, type Books, type Invoice, type Party } from "./books.ts";
+import { gstComponents, totals, type Books, type Invoice, type Party } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
 import { gstStateCode, inspectGstin } from "./gstin.ts";
 import { isHsnCode } from "./inventory.ts";
@@ -43,21 +43,13 @@ export function placeOfSupplyIssue(
   return "";
 }
 
-function split(mode: Invoice["taxMode"], tax: bigint, localShare?: bigint) {
-  // Match Raven's printed document, including the spare paise on local tax.
-  const cgst = mode === "local" ? (localShare ?? tax / 2n) : 0n;
-  const sgst = mode === "local" ? tax - cgst : 0n;
-  const igst = mode === "interstate" ? tax : 0n;
-  return { cgst, sgst, igst, unallocated: tax - cgst - sgst - igst };
-}
-
 function summary() {
   return {
     count: 0,
     notes: 0,
     subtotal: 0n,
     tax: 0n,
-    ...split(undefined, 0n),
+    ...gstComponents(undefined, 0n),
     ledgerBase: 0n,
     ledgerTax: 0n,
   };
@@ -181,7 +173,7 @@ function review(invoice: Invoice, note: Note | undefined, entry: Journal | undef
     place,
     subtotal,
     tax,
-    ...split(taxMode, tax, note?.cgst === undefined ? undefined : -BigInt(note.cgst)),
+    ...gstComponents(taxMode, tax, note?.cgst === undefined ? undefined : -BigInt(note.cgst)),
     total: sign * BigInt(doc.total),
     date: entry?.date ?? doc.date,
     posted: !!entry,

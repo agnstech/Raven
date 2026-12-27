@@ -10,6 +10,7 @@ import { ImageApproval, prepareReference, type Reference } from "./InvoiceStyleG
 import {
   captureAmounts,
   captureDraft,
+  checkPrintedGst,
   matchCaptureSupplier,
   type Capture,
 } from "./purchaseCapture.ts";
@@ -589,6 +590,12 @@ function Review({
   } catch {
     // Incomplete fields have no reliable total.
   }
+  const components = checkPrintedGst(bill, mode, amounts?.tax);
+  const gstError =
+    mode === "none" && amounts?.items.some((item) => item.taxBps)
+      ? "Check the GST treatment. Some lines include GST."
+      : components.find((row) => row.error)?.error;
+  const gstSupplied = components.some((row) => row.supplied);
   async function save() {
     if (p.busy) return;
     try {
@@ -902,6 +909,52 @@ function Review({
               <Plus /> Add line
             </Button>
           </div>
+          <section
+            aria-label="Printed GST amounts"
+            className="grid gap-2 border-t border-border pt-4"
+          >
+            <h2>GST on the bill</h2>
+            <p className="bl-hint">
+              Enter the rupee totals shown on the bill. Leave a field blank if the amount is
+              missing.
+            </p>
+            <div className="capture-tax">
+              {components.map(({ field, label, expected, error, supplied }) => (
+                <div key={field} className="grid min-w-0 gap-1">
+                  <label>
+                    Printed {label} (₹)
+                    <Input
+                      inputMode="decimal"
+                      maxLength={20}
+                      placeholder="Optional"
+                      value={bill[field] ?? ""}
+                      aria-invalid={!!error}
+                      aria-describedby={`capture-${field}`}
+                      onChange={(e) => update({ [field]: e.target.value })}
+                    />
+                  </label>
+                  <span
+                    id={`capture-${field}`}
+                    className={`text-xs tabular-nums wrap-anywhere ${error ? "text-destructive" : supplied && expected !== undefined ? "text-gain" : "text-muted-foreground"}`}
+                  >
+                    Raven {expected === undefined ? "—" : money(expected)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div role="status">
+              {gstError ? (
+                <p className="text-destructive">{gstError}</p>
+              ) : (
+                gstSupplied &&
+                (!mode ? (
+                  <p className="bl-hint">Select GST treatment to compare the printed amounts.</p>
+                ) : (
+                  amounts && <p className="text-gain">Entered GST amounts match Raven.</p>
+                ))
+              )}
+            </div>
+          </section>
           <div className="bl-summary border-t border-border pt-4" aria-live="polite">
             <div>
               <span>Subtotal</span>
@@ -916,7 +969,11 @@ function Review({
               <strong>{amounts ? money(amounts.total) : "—"}</strong>
             </div>
             {amounts && amounts.difference !== undefined && amounts.total > 0 && (
-              <p className={amounts.difference === 0 ? "text-gain" : "text-destructive"}>
+              <p
+                className={
+                  amounts.difference !== 0 ? "text-destructive" : gstError ? "bl-hint" : "text-gain"
+                }
+              >
                 {amounts.difference === 0
                   ? "Matches the printed total"
                   : money(Math.abs(amounts.difference)) +
@@ -932,7 +989,7 @@ function Review({
           )}
           <div className="bl-row">
             <span className="bl-hint">No stock or ledger changes until posted.</span>
-            <Button type="submit" disabled={p.busy}>
+            <Button type="submit" disabled={p.busy || !!gstError}>
               Save draft
             </Button>
           </div>

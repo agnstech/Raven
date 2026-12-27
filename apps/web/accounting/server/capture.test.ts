@@ -105,6 +105,9 @@ NodeTest.test("capture rejects truncated invoices even when the final JSON is va
     ...bill,
     reference: "PO-100",
     supplierGstin: "27ABCDE1234F1Z5",
+    cgst: "18.04",
+    sgst: "18.05",
+    igst: "",
     items: Array.from({ length: 50 }, () => ({ ...line, hsn: "001234", unit: "BOX" })),
   };
   const text = JSON.stringify(expected);

@@ -17,6 +17,9 @@ const billColumns = {
   date: ["Bill date", "Invoice date"],
   dueDate: ["Due date", "Payment due date"],
   total: ["Bill total", "Invoice total", "Grand total", "Printed total"],
+  cgst: ["Bill CGST", "Total CGST", "CGST total"],
+  sgst: ["Bill SGST", "Total SGST", "SGST total"],
+  igst: ["Bill IGST", "Total IGST", "IGST total"],
 };
 const columns = { ...lineColumns, ...billColumns };
 type BillField = keyof typeof billColumns;
@@ -25,6 +28,8 @@ type Column = keyof typeof columns;
 export const billSheetHeaders: string[] = Object.values(columns).map(([header]) => header!);
 
 function headerName(value: string) {
+  // A percentage heading cannot supply a bill-level amount.
+  if (value.includes("%") && /[csi]gst/i.test(value)) return "";
   return value
     .toLowerCase()
     .replaceAll("#", "number")
@@ -63,15 +68,12 @@ function sheetHundredths(value: string) {
 
 function setBillField(capture: Capture, field: BillField, value: string, index: number) {
   if (!value) return;
-  const incoming = field === "total" ? sheetNumber(value, "rate") : value;
-  if (field === "total" && !Number.isSafeInteger(sheetHundredths(incoming)))
-    rowError(index, "enter a non-negative Bill total with up to two decimal places.");
+  const amount = field === "total" || field === "cgst" || field === "sgst" || field === "igst";
+  const incoming = amount ? sheetNumber(value, "rate") : value;
+  if (amount && !Number.isSafeInteger(sheetHundredths(incoming)))
+    rowError(index, `enter a non-negative ${billColumns[field][0]} with up to two decimal places.`);
   const existing = capture[field];
-  if (
-    existing &&
-    existing !== incoming &&
-    (field !== "total" || decimal(existing) !== decimal(incoming))
-  )
+  if (existing && existing !== incoming && (!amount || decimal(existing) !== decimal(incoming)))
     rowError(index, `conflicting ${billColumns[field][0]} values. Import one bill at a time.`);
   if (!existing) capture[field] = incoming;
 }

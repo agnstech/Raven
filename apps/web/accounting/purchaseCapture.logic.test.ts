@@ -2,6 +2,7 @@
 import { emptyDetails, type Party } from "./books.ts";
 import {
   captureDraft,
+  checkPrintedGst,
   matchCaptureSupplier,
   readCapture,
   type Capture,
@@ -29,6 +30,35 @@ function draft(input: Capture, party = supplier) {
 }
 
 describe("purchase capture", () => {
+  it("checks each printed amount even when the grand total and combined GST agree", () => {
+    const local = { ...printed, cgst: "18.04", sgst: "18.05", igst: "0" };
+    const interstate = { ...printed, cgst: "0", sgst: "", igst: "36.09" };
+    expect(draft(local)).toEqual(draft(printed));
+    expect(draft({ ...printed, sgst: "18.05" })).toEqual(draft(printed));
+    expect(() => draft({ ...local, cgst: "18.05", sgst: "18.04" })).toThrow(/Printed CGST/);
+    expect(() => draft({ ...local, sgst: "0" })).toThrow(/Printed SGST/);
+    expect(() => draft({ ...printed, igst: "36.09" })).toThrow(/Printed IGST/);
+    const books = { parties: [supplier], invoices: [], stockItems: [] };
+    expect(captureDraft(books, interstate, supplier.id, "interstate").taxMode).toBe("interstate");
+    expect(() => captureDraft(books, local, supplier.id, "interstate")).toThrow(/Printed CGST/);
+    expect(
+      checkPrintedGst(local, "", 3609).every((row) => !row.error && row.expected === undefined),
+    ).toBe(true);
+    expect(checkPrintedGst({ ...local, igst: "12." }, "local", 3609)[2]?.error).toMatch(
+      /printed IGST/,
+    );
+    expect(() => draft({ ...local, cgst: "99999999999999999999" })).toThrow(/printed CGST/);
+    const exempt = {
+      ...bill,
+      total: "200.5",
+      cgst: "0",
+      sgst: "",
+      igst: "0.00",
+      items: [{ ...line, tax: "0" }],
+    };
+    expect(captureDraft(books, exempt, supplier.id, "none").items[0]?.taxBps).toBe(0);
+  });
+
   it("links only reviewed lines and preserves the supplier's amounts and classification", () => {
     const stock = {
       id: "green",
@@ -65,6 +95,9 @@ describe("purchase capture", () => {
     for (const value of [
       { ...bill, partyId: "s" },
       { ...bill, supplierGstin: null },
+      { ...bill, cgst: 10 },
+      { ...bill, sgst: "18%" },
+      { ...bill, igst: "-20" },
       { ...bill, items: [{ ...line, itemId: "x" }] },
       { ...bill, items: [{ ...line, hsn: 1234 }] },
       { ...bill, items: [{ ...line, unit: "KGS\n" }] },

@@ -1,4 +1,4 @@
-import { money, totals, type Books, type DocumentInput } from "./books.ts";
+import { gstComponents, money, totals, type Books, type DocumentInput } from "./books.ts";
 import { inspectGstin } from "./gstin.ts";
 import { isHsnCode } from "./inventory.ts";
 
@@ -17,6 +17,9 @@ export type Capture = {
   date: string;
   dueDate: string;
   total: string;
+  cgst?: string;
+  sgst?: string;
+  igst?: string;
   items: CaptureLine[];
 };
 
@@ -67,7 +70,7 @@ export function readCapture(value: unknown): Capture {
   const data = fields(
     value,
     ["supplier", "reference", "date", "dueDate", "total", "items"],
-    ["supplierGstin"],
+    ["supplierGstin", "cgst", "sgst", "igst"],
   );
   if (!Array.isArray(data.items) || !data.items.length || data.items.length > 50)
     throw new Error("Use 1 to 50 invoice lines.");
@@ -80,6 +83,9 @@ export function readCapture(value: unknown): Capture {
     date: date(data.date),
     dueDate: date(data.dueDate),
     total: decimal(data.total),
+    ...(Object.hasOwn(data, "cgst") ? { cgst: decimal(data.cgst) } : {}),
+    ...(Object.hasOwn(data, "sgst") ? { sgst: decimal(data.sgst) } : {}),
+    ...(Object.hasOwn(data, "igst") ? { igst: decimal(data.igst) } : {}),
     items: data.items.map((value: unknown) => {
       const row = fields(value, ["description", "quantity", "rate", "tax"], ["hsn", "unit"]);
       return {
@@ -129,6 +135,27 @@ export function captureAmounts(lines: CaptureLine[], printed?: string) {
     }
   }
   return { items, ...amounts, difference };
+}
+
+// Compare only values actually printed. A missing amount and a printed zero are different.
+export function checkPrintedGst(bill: Capture, mode: DocumentInput["taxMode"] | "", tax?: number) {
+  const amounts = mode && tax !== undefined ? gstComponents(mode, BigInt(tax)) : undefined;
+  return (["cgst", "sgst", "igst"] as const).map((field) => {
+    const label = field.toUpperCase();
+    const value = bill[field]?.trim() ?? "";
+    const expected = amounts ? Number(amounts[field]) : undefined;
+    let error = "";
+    if (value) {
+      try {
+        const printed = hundredths(value);
+        if (expected !== undefined && printed !== expected)
+          error = `Printed ${label} differs. Raven calculates ${money(expected)}. Check the amounts and GST treatment.`;
+      } catch {
+        error = `Enter printed ${label} in rupees with up to two decimal places.`;
+      }
+    }
+    return { field, label, expected, error, supplied: !!value };
+  });
 }
 
 function standardGstin(raw: string) {
@@ -182,7 +209,7 @@ export function captureDraft(
     throw new Error(
       "A bill or draft with this number already exists for this supplier this financial year.",
     );
-  const { items, total, difference } = captureAmounts(bill.items, bill.total);
+  const { items, tax, total, difference } = captureAmounts(bill.items, bill.total);
   const reviewed = items.map((item, i) => {
     if (item.hsn && !isHsnCode(item.hsn))
       throw new Error("Enter 4, 6 or 8 HSN/SAC digits on line " + (i + 1) + ".");
@@ -200,6 +227,8 @@ export function captureDraft(
     throw new Error("Enter a description for every line.");
   if (taxMode === "none" && items.some((item) => item.taxBps))
     throw new Error("Check the GST treatment. Some lines include GST.");
+  const issue = checkPrintedGst(bill, taxMode, tax).find((row) => row.error);
+  if (issue) throw new Error(issue.error);
   if (!total || difference !== 0)
     throw new Error(
       "Check the printed total and every line. The calculated bill total is " + money(total) + ".",
