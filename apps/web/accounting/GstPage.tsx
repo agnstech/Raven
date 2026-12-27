@@ -15,7 +15,15 @@ import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { PagedRegister } from "./PagedRegister";
 import { formatPaise as amount } from "./financialStatements.ts";
-import { checks, filterGst, gstAdvanceCsv, gstCsv, gstReport, type GstRow } from "./gst.ts";
+import {
+  checks,
+  filterGst,
+  gstAdvanceCsv,
+  gstCheckCounts,
+  gstCsv,
+  gstReport,
+  type GstRow,
+} from "./gst.ts";
 import { gstGuides, gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import "./accounts.css";
 import "./gst.css";
@@ -103,14 +111,15 @@ function GstGuide({ view }: { view: "Register" | Form | "Advances" }) {
           <div className="gst-guide">
             <p>
               Raven uses saved tax amounts and document tax modes. Local invoices assign any spare
-              paise to SGST. Returns use the saved split when available. Raven does not file,
-              generate IRNs or transmit documents.
+              paise to SGST. Returns use the saved split when available. This review runs locally
+              and does not submit anything to the GST portal.
             </p>
             {view === "Register" ? (
               <>
                 <p>
-                  CSV includes all matching documents. Period totals stay fixed. Open a row to check
-                  its saved details and tax split.
+                  Choose a check to see the affected documents. A document can appear under several
+                  checks. CSV includes all matching documents. Period totals stay fixed. GSTR-2B
+                  uses the statement month and e-way bills use the invoice month.
                 </p>
                 <b>IRP data readiness</b>
                 <p>
@@ -175,6 +184,17 @@ function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?
           {row.type} · <bdi>{doc.number}</bdi>
         </h2>
         <div className="ac-tools">
+          {!note && invoice.kind === "sale" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                go({ page: "portal", invoiceId: invoice.id, month: invoice.date.slice(0, 7) })
+              }
+            >
+              E-invoice &amp; e-way bills <ArrowUpRight />
+            </Button>
+          )}
           {note && (
             <Button size="sm" variant="outline" onClick={() => go({ page: "notes", id: note.id })}>
               Open note <ArrowUpRight />
@@ -231,6 +251,16 @@ function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?
             </dd>
           </div>
         ))}
+        {invoice.kind === "sale" &&
+          invoice.shipTo?.trim() &&
+          invoice.shipTo.trim() !== invoice.party.address.trim() && (
+            <div>
+              <dt>Ship to</dt>
+              <dd>
+                <bdi>{invoice.shipTo}</bdi>
+              </dd>
+            </div>
+          )}
       </dl>
       <table aria-label="Document lines">
         <thead>
@@ -268,7 +298,7 @@ function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?
   );
 }
 
-function Register({ rows, go }: { rows: GstRow[]; go: Go }) {
+function Register({ rows, check, go }: { rows: GstRow[]; check: string; go: Go }) {
   const [limit, setLimit] = useState(50);
   const [open, setOpen] = useState("");
   return (
@@ -317,6 +347,11 @@ function Register({ rows, go }: { rows: GstRow[]; go: Go }) {
               )}
             </span>
             <ChevronRight size={15} />
+            {check && open !== r.doc.id && (
+              <span className="gst-issue">
+                {r.flags.find((flag) => check === "any" || flag.check === check)?.message}
+              </span>
+            )}
           </button>
           {open === r.doc.id && <Detail row={r} go={go} />}
         </div>
@@ -348,8 +383,7 @@ function Documents({
   const [search, setSearch] = useState("");
   const [side, setSide] = useState("");
   const subset = useMemo(() => filterGst(report.rows, side, "", search), [report, side, search]);
-  const count = (key: string) =>
-    subset.filter((r) => r.flags.some((f) => key === "any" || f.check === key)).length;
+  const counts = useMemo(() => gstCheckCounts(subset), [subset]);
   const rows = check ? filterGst(subset, "", check, "") : subset;
   return (
     <>
@@ -357,7 +391,9 @@ function Documents({
         <h2>
           Documents{" "}
           <small aria-live="polite">
-            · {rows.length} of {report.rows.length}
+            · {rows.length}
+            {rows.length !== report.rows.length && " of " + report.rows.length}
+            {!counts.size && rows.length > 0 && " · No register flags"}
           </small>
         </h2>
         <Button
@@ -387,27 +423,8 @@ function Documents({
             aria-label="Search GST documents"
           />
         </label>
-        <ControlSelect
-          aria-label="Review checks"
-          value={check}
-          onChange={(e) => setCheck(e.target.value)}
-        >
-          <option value="">All checks</option>
-          <option value="any">Flagged ({count("any")})</option>
-          {checks.map((key) => (
-            <option key={key} value={key}>
-              {key} ({count(key)})
-            </option>
-          ))}
-        </ControlSelect>
-      </div>
-      {rows.length ? (
-        <Register rows={rows} go={go} />
-      ) : (
-        <div className="ac-empty">
-          <h2>No documents match</h2>
-          <Button
-            variant="outline"
+        {(search || side || check) && (
+          <InlineButton
             onClick={() => {
               setSearch("");
               setSide("");
@@ -415,7 +432,35 @@ function Documents({
             }}
           >
             Clear filters
-          </Button>
+          </InlineButton>
+        )}
+      </div>
+      {(counts.size > 0 || check) && (
+        <div className="gst-checks" role="group" aria-label="Review checks">
+          {(["any", ...checks] as const).map((key) => {
+            const count = counts.get(key) ?? 0;
+            if (!count && check !== key) return null;
+            return (
+              <Button
+                key={key}
+                size="compact"
+                variant={check === key ? "secondary" : "outline"}
+                aria-pressed={check === key}
+                onClick={() => setCheck(check === key ? "" : key)}
+              >
+                {key === "any" ? "Flagged" : key} {count}
+                {check === key && <Check />}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {rows.length ? (
+        <Register rows={rows} check={check} go={go} />
+      ) : (
+        <div className="ac-empty">
+          <h2>No documents match</h2>
+          <small>Clear filters or choose another check.</small>
         </div>
       )}
     </>
@@ -663,11 +708,19 @@ function Workpaper({
           GST Portal guide <ArrowUpRight size={14} />
         </a>
         {salesOnly ? (
-          <Button size="sm" variant="outline" onClick={() => go({ page: "portal" })}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => go({ page: "portal", month: report.month })}
+          >
             E-invoice &amp; e-way bills <ArrowUpRight />
           </Button>
         ) : (
-          <Button size="sm" variant="outline" onClick={() => go({ page: "gstrmatch" })}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => go({ page: "gstrmatch", month: report.month })}
+          >
             Review GSTR-2B <ArrowUpRight />
           </Button>
         )}
@@ -791,11 +844,7 @@ export function GstPage({ books, go, route }: ScreenProps) {
     .sort()
     .reverse();
   const [check, setCheck] = useState("");
-  const outward = report.rows.filter((row) => row.invoice.kind === "sale");
-  const missingAddress = outward.filter((row) =>
-    row.flags.some((flag) => flag.check === "Address"),
-  ).length;
-  const flagged = report.rows.filter((r) => r.flags.length).length;
+  const flagged = view === "Register" ? 0 : report.rows.filter((r) => r.flags.length).length;
   const advanceCount = report.advances.reduce((sum, group) => sum + group.rows.length, 0);
   const hasLedgerActivity = [report.sale, report.purchase].some(
     (side) => side.ledgerBase !== 0n || side.ledgerTax !== 0n,
@@ -805,7 +854,7 @@ export function GstPage({ books, go, route }: ScreenProps) {
       <header className="ac-row">
         <div>
           <h1>GST review</h1>
-          <small>India · Posting month · Offline review only</small>
+          <small>Posting month · Issued documents less active returns · Offline review</small>
         </div>
         <div className="ac-tools">
           <GstGuide view={view} />
@@ -833,27 +882,6 @@ export function GstPage({ books, go, route }: ScreenProps) {
         <Summary sales data={report.sale} go={go} />
         <Summary sales={false} data={report.purchase} go={go} />
       </div>
-      <div className="ac-row">
-        <small>Issued documents less active returns · {report.rows.length} documents</small>
-        <div className="ac-tools">
-          {view === "Register" && outward.length > 0 && (
-            <small className={missingAddress ? "gst-warning" : undefined}>
-              {missingAddress} of {outward.length} sales documents missing an address
-            </small>
-          )}
-          <button
-            className="ac-link"
-            disabled={!flagged}
-            aria-pressed={view === "Register" && check === "any"}
-            onClick={() => {
-              setCheck(view === "Register" && check === "any" ? "" : "any");
-              setView("Register");
-            }}
-          >
-            {flagged} flagged in register
-          </button>
-        </div>
-      </div>
       {report.rows.some((r) => !r.posted) && (
         <p className="gst-warning">
           * Missing postings use the document date. Check these rows against the ledger.
@@ -868,12 +896,30 @@ export function GstPage({ books, go, route }: ScreenProps) {
             </button>
           ))}
         </div>
+        {flagged > 0 && (
+          <InlineButton
+            onClick={() => {
+              setCheck("any");
+              setView("Register");
+            }}
+          >
+            Review {flagged} flagged in register <ChevronRight size={14} />
+          </InlineButton>
+        )}
         {view === "Register" && (
           <div className="ac-tools">
-            <Button size="sm" variant="outline" onClick={() => go({ page: "portal" })}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => go({ page: "portal", ...(month && { month }) })}
+            >
               E-invoice &amp; e-way bills <ArrowUpRight />
             </Button>
-            <Button size="sm" variant="outline" onClick={() => go({ page: "gstrmatch" })}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => go({ page: "gstrmatch", ...(month && { month }) })}
+            >
               Review GSTR-2B <ArrowUpRight />
             </Button>
           </div>

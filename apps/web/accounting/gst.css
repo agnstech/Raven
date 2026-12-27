@@ -148,8 +148,18 @@ button.gst-held[aria-expanded="true"] svg {
   min-width: 0;
   flex: 1;
 }
-.gst-filters .control-select {
-  width: 180px;
+.gst-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gst-columns > span.gst-issue {
+  grid-column: 1 / -1;
+  margin-top: -5px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 450;
+  text-align: start;
 }
 .gst-held-filters {
   margin-top: 10px;
@@ -175,7 +185,8 @@ button.gst-held[aria-expanded="true"] svg {
 .gst-columns > span {
   min-width: 0;
 }
-.gst-columns > span:nth-child(n + 4) {
+.gst-columns > span:nth-child(4),
+.gst-columns > span:nth-child(5) {
   text-align: right;
 }
 .gst-columns > span:nth-child(6) {
@@ -309,9 +320,6 @@ button.gst-columns:hover,
   }
   .gst-filters .ac-tabs button {
     padding-inline: 8px;
-  }
-  .gst-filters .control-select {
-    width: 162px;
   }
 }
 @container (max-width: 565px) {

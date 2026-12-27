@@ -2,7 +2,7 @@ import { inspectGstin } from "../../gstin.ts";
 import { indiaDate } from "../../portal.ts";
 import type { LocalAccess } from "../access.ts";
 import { gstConfigured, lookupGstin } from "../gstLookup.ts";
-import { Problem } from "../ledger.ts";
+import { Problem, shipmentAddresses } from "../ledger.ts";
 import type { Workspace } from "../workspace.ts";
 import { windowsProtection } from "../windowsProtection.ts";
 import { verifyKey, lookup, generateFromIrn, cancelEway } from "./gstinApi.ts";
@@ -31,6 +31,8 @@ function transport(data: Record<string, unknown>, invoiceDate: string, today: st
   if (transporterId && inspectGstin(transporterId).kind !== "standard")
     throw new Problem("Enter a valid transporter GSTIN.");
   const transporterName = optionalText(data.transporterName, 100);
+  if (transporterName && (transporterName.length < 3 || transporterName.includes('"')))
+    throw new Problem("Enter a transporter name of 3 to 100 characters without double quotes.");
   const documentNo = optionalText(data.documentNo, 15);
   const documentDate = optionalText(data.documentDate, 10);
   if ((mode !== "1" || documentNo || documentDate) && (!documentNo || !documentDate))
@@ -107,7 +109,9 @@ export function gstService(
       signal.throwIfAborted();
       // A reload cannot undo a live request. Keep listening for the receipt
       // within the provider deadline even if the original tab disconnects.
-      access.recordDispatch(identity, null);
+      // A previous receipt already blocks automatic retries. Keep it until
+      // a replacement has been confirmed and durably encrypted.
+      if (access.dispatch(identity) === undefined) access.recordDispatch(identity, null);
       return AbortSignal.timeout(30_000);
     }
     async function key() {
@@ -265,13 +269,26 @@ export function gstService(
       records.some((r) => r.kind === "eway")
     )
       throw new Problem("Choose an issued sale with an active IRN and no e-way bill.", 409);
+    if (data.irn !== irn)
+      throw new Problem(
+        "The invoice reference changed. Refresh the invoice before continuing.",
+        409,
+      );
+    function checkReference(number: unknown) {
+      if (ledger.revision(company) !== books.revision)
+        throw new Problem("Refresh and review this invoice again.", 409);
+      if (books.portalRecords?.some((r) => r.kind === "eway" && r.number === number && !r.inactive))
+        throw new Problem(
+          "This bill is already saved against another invoice. Check the number in the register and correct any entry mistake before continuing.",
+          409,
+        );
+    }
     const gstin = invoice.company.taxId;
     const today = indiaDate();
     const withinLimit = Date.parse(today) - Date.parse(invoice.date) <= 180 * 86_400_000;
     const enabled =
       !!wrapped &&
       protection.supported &&
-      (!invoice.shipTo?.trim() || invoice.shipTo.trim() === invoice.party.address.trim()) &&
       books.company?.taxId === gstin &&
       inspectGstin(gstin).kind === "standard" &&
       invoice.date <= today &&
@@ -298,6 +315,7 @@ export function gstService(
           409,
         );
       const { number, date } = fields(saved.receipt);
+      checkReference(number);
       pending = !canRecover(number, date);
       if (!pending && action === "ewayStatus")
         return { enabled, pending: false, receipt: saved.receipt };
@@ -306,7 +324,7 @@ export function gstService(
     if (!withinLimit) throw new Problem("The invoice is more than 180 days old.");
     if (!enabled || approved !== true)
       throw new Problem("Review the GSTIN and approve this live request.", 403);
-    if (data.irn !== irn || data.revision !== books.revision)
+    if (data.revision !== books.revision)
       throw new Problem("Refresh and review this invoice again.", 409);
     const { username, password, distance } = data;
     const shipment = transport(data, invoice.date, today);
@@ -321,6 +339,7 @@ export function gstService(
       distance > 4000
     )
       throw new Problem("Check your e-invoice API credentials and distance.");
+    const addresses = shipmentAddresses(data, invoice, distance);
     if (
       submitting.has(irn) ||
       (previous !== undefined && (!pending || data.checkedPortal !== true))
@@ -338,7 +357,7 @@ export function gstService(
       const result = await api
         .generateFromIrn(
           token,
-          { gstin, username, password, ...shipment, irn, distance },
+          { gstin, username, password, ...shipment, ...addresses, irn, distance },
           beginDispatch(irn),
         )
         .catch(() => {
@@ -351,6 +370,7 @@ export function gstService(
         );
       const receipt = {
         ...result,
+        ...(!result.existing && addresses),
         ...(!result.existing && shipment.vehicle && { vehicle: shipment.vehicle }),
       };
       const encrypted = await protection
@@ -363,6 +383,7 @@ export function gstService(
         });
       access.recordDispatch(irn, encrypted);
       owner();
+      checkReference(receipt.number);
       return { enabled, pending: false, receipt };
     } finally {
       submitting.delete(irn);

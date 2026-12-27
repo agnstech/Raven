@@ -114,6 +114,43 @@
   grid-template-columns: 1fr 1fr 1.4fr;
   margin-top: 20px;
 }
+.bl-bill-to {
+  grid-column: 1 / 3;
+  color: var(--color-muted-foreground);
+}
+.bl-bill-to strong {
+  color: var(--color-foreground);
+  margin-right: 10px;
+}
+.bl-delivery {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+.bl-delivery > textarea,
+.bl-recent-addresses {
+  margin-top: 6px;
+}
+.bl-recent-addresses {
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+}
+.bl-recent-addresses button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+}
+.bl-recent-addresses button + button {
+  border-top: 1px solid var(--color-border);
+}
+.bl-recent-addresses button:is(:hover, :focus-visible) {
+  background: var(--color-accent);
+}
+.bl-recent-addresses small {
+  color: var(--color-muted-foreground);
+}
 .bl-root label,
 .bl-studio fieldset {
   font-weight: 500;
@@ -666,6 +703,10 @@
   }
 }
 @container billing (max-width:620px) {
+  .bl-delivery,
+  .bl-bill-to {
+    grid-area: auto;
+  }
   .bl-supply,
   .bl-bottom {
     grid-template-columns: 1fr;

@@ -64,6 +64,8 @@ export function prepareTransport(data: FormData, mode: Mode, invoiceDate: string
     throw new Error("Enter a valid transporter GSTIN.");
   if (transporterId) details.transporterId = transporterId;
   const transporterName = field("transporterName", "transporter name", 100);
+  if (transporterName && (transporterName.length < 3 || transporterName.includes('"')))
+    throw new Error("Enter a transporter name of 3 to 100 characters without double quotes.");
   if (transporterName) details.transporterName = transporterName;
 
   if (mode !== "1" || data.has("documentNo") || data.has("documentDate")) {

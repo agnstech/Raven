@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import type { Advance } from "./advances.ts";
 import { defaultTemplate, emptyDetails, type Invoice, type Posting } from "./books.ts";
-import { filterGst, gstAdvanceCsv, gstCsv, gstReport } from "./gst.ts";
+import { filterGst, gstAdvanceCsv, gstCheckCounts, gstCsv, gstReport } from "./gst.ts";
 import { gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
 import type { Note } from "./notes.ts";
 
@@ -320,6 +320,12 @@ it("leaves legacy or contradictory tax unallocated and flags incomplete snapshot
   ]);
   expect(filterGst(result.rows, "sale", "GSTIN", "shop")).toHaveLength(1);
   expect(result.rows[1]?.flags.filter((f) => f.check === "Tax")).toHaveLength(2);
+  const checks = gstCheckCounts(result.rows);
+  expect(checks.get("any")).toBe(2);
+  expect(checks.get("Tax")).toBe(2);
+  for (const [key, count] of checks) {
+    expect(filterGst(result.rows, "", key, "")).toHaveLength(count);
+  }
 });
 
 it("holds saved GSTIN and state errors without rewriting booked tax or historical IDs", () => {

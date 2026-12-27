@@ -252,7 +252,12 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
-  | { page: "portal"; invoiceId?: string; generateFrom?: "invoice" | "register" }
+  | {
+      page: "portal";
+      invoiceId?: string;
+      generateFrom?: "invoice" | "register" | "list";
+      month?: string;
+    }
   | {
       page: "advances";
       id?: string;

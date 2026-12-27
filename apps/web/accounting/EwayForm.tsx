@@ -33,15 +33,19 @@ export function InvoiceSummary({ invoice, irn }: { invoice: Invoice; irn: string
       <div className="ew-stops">
         {[invoice.company, invoice.party].map((party, i) => (
           <div key={party.id}>
-            <small>{i ? "Deliver to" : "Dispatch from"}</small>
+            <small>{i ? "Bill to" : "Bill from"}</small>
             <strong>{party.name}</strong>
-            <p>
-              {(i && invoice.shipTo?.trim()) || party.address || "Address missing from invoice"}
-            </p>
+            <p>{party.address || "Address missing from invoice"}</p>
             {party.taxId && <p className="font-mono text-xs">{party.taxId}</p>}
           </div>
         ))}
       </div>
+      {invoice.shipTo?.trim() && invoice.shipTo.trim() !== invoice.party.address.trim() && (
+        <div>
+          <small>Ship to on invoice</small>
+          <p>{invoice.shipTo}</p>
+        </div>
+      )}
       <div className="ew-lines">
         <div className="ew-between">
           <small>Items ({invoice.items.length})</small>
@@ -311,7 +315,7 @@ export function ShipmentFields({
         ) : (
           <>
             <input type="hidden" name="distance" value="0" />
-            <p>The portal calculates distance from the PIN codes on the registered invoice.</p>
+            <p>The portal calculates distance using the dispatch and delivery PIN codes.</p>
           </>
         )}
       </div>

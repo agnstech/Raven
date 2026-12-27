@@ -1,4 +1,5 @@
 import { nextMonthlyDate, recurringDueDate } from "../recurring.ts";
+import { validateAddresses, validateMovementDistance } from "../ewayAddress.ts";
 import { inspectGstin } from "../gstin.ts";
 import { indiaDate, type PortalRecord } from "../portal.ts";
 import { yearEnd } from "../yearEnd.ts";
@@ -47,6 +48,20 @@ function check(condition: unknown, message = "Invalid command.", status = 400): 
 }
 function record(value: unknown): asserts value is Record<string, unknown> {
   check(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+export function shipmentAddresses(
+  value: unknown,
+  invoice: Pick<Invoice, "shipTo" | "party">,
+  distance?: number,
+) {
+  record(value);
+  try {
+    const addresses = validateAddresses(value, invoice.shipTo, invoice.party.address);
+    if (distance !== undefined) validateMovementDistance(addresses, distance);
+    return addresses;
+  } catch (error) {
+    throw new Problem(error instanceof Error ? error.message : "Check the shipment addresses.");
+  }
 }
 function field(value: string, max = 200, required = false) {
   check(
@@ -1130,6 +1145,9 @@ export class Ledger {
           );
         const ack = field(c.ack === undefined ? "" : c.ack, 15);
         const vehicle = field(c.vehicle === undefined ? "" : c.vehicle, 20).toUpperCase();
+        check(!irn || c.movement === undefined, "Shipment details belong to an e-way bill.");
+        const movement =
+          c.movement === undefined ? undefined : shipmentAddresses(c.movement, invoice);
         const validThrough = c.validThrough === undefined ? "" : c.validThrough;
         check(
           typeof validThrough === "string" &&
@@ -1170,6 +1188,7 @@ export class Ledger {
           ...(ack ? { ack } : {}),
           ...(validThrough ? { validThrough } : {}),
           ...(vehicle ? { vehicle } : {}),
+          ...(movement && { movement }),
         };
         describe(
           invoice.number + " - " + (irn ? "IRN" : "E-way bill") + " ending " + number.slice(-6),

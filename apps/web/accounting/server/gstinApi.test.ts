@@ -4,6 +4,7 @@ import { cancelEway, generateFromIrn, lookup, verifyKey } from "./gst/gstinApi.t
 import { Problem } from "./ledger.ts";
 import { LocalAccess } from "./access.ts";
 import { gstService } from "./gst/service.ts";
+import { windowsProtection } from "./windowsProtection.ts";
 import type { Books } from "../books.ts";
 
 const signal = new AbortController().signal;
@@ -24,6 +25,20 @@ const details = {
   vehicle: "TN01AB1234",
   distance: 0,
 };
+const dispatchFrom = {
+  name: "South warehouse",
+  address1: "27 Station Road",
+  address2: "Industrial Area",
+  location: "Bengaluru",
+  state: "29",
+  pin: "560001",
+};
+const shipTo = {
+  address1: "11 Market Street",
+  location: "Delhi",
+  state: "07",
+  pin: "110001",
+};
 const data = { gstin, legal_name: "Example Ltd", trade_name: "Example", status: "Active" };
 const bill = {
   already_existed: false,
@@ -37,6 +52,31 @@ const reply =
   (value: unknown): typeof fetch =>
   async () =>
     Response.json(value);
+
+NodeTest.test(
+  "Windows protection recovers receipts with full-length multilingual shipment addresses",
+  { skip: !windowsProtection.supported && "Requires Windows account protection" },
+  async () => {
+    const text = "क".repeat(100);
+    const lines = { address1: text, address2: text, location: text };
+    const payload = JSON.stringify({
+      company: "c".repeat(36),
+      invoiceId: "i".repeat(36),
+      irn: details.irn,
+      receipt: {
+        number: "12345678901234",
+        date: "2026-12-26",
+        validThrough: "2026-12-27",
+        existing: false,
+        vehicle: "KA0123456789012",
+        dispatchFrom: { ...dispatchFrom, ...lines, name: text },
+        shipTo: { ...shipTo, ...lines },
+      },
+    });
+    const wrapped = await windowsProtection.protect(payload);
+    NodeAssert.equal(await windowsProtection.unprotect(wrapped), payload);
+  },
+);
 
 NodeTest.test("lookup checks both identities and returns only registration fields", async () => {
   const result = await lookup("key", gstin, signal, async (url, init) => {
@@ -93,25 +133,54 @@ NodeTest.test("transport fields use provider names and road-only vehicle details
   }
 });
 
-NodeTest.test("road generation sends the e-invoice user and preserves Indian dates", async () => {
-  const result = await generateFromIrn("key", details, signal, async (url, init) => {
-    NodeAssert.equal(url, "https://www.gstinapi.in/v1/ewaybill/from-irn");
-    NodeAssert.equal(init?.method, "POST");
-    NodeAssert.equal(init?.redirect, "error");
-    NodeAssert.ok(init?.signal);
-    NodeAssert.deepEqual(JSON.parse(String(init.body)), {
-      gstin,
-      einv_username: "user",
-      password: "secret",
-      irn: details.irn,
-      distance: 0,
-      vehicle_no: details.vehicle,
-      trans_mode: "1",
-      vehicle_type: "R",
-      test_mode: false,
+NodeTest.test(
+  "IRN address additions use the NIC wire fields and preserve state codes",
+  async () => {
+    await generateFromIrn("key", { ...details, dispatchFrom, shipTo }, signal, async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      NodeAssert.deepEqual(body.disp_dtls, {
+        Nm: dispatchFrom.name,
+        Addr1: dispatchFrom.address1,
+        Addr2: dispatchFrom.address2,
+        Loc: dispatchFrom.location,
+        Pin: 560001,
+        Stcd: "29",
+      });
+      NodeAssert.deepEqual(body.exp_ship_dtls, {
+        Addr1: shipTo.address1,
+        Loc: shipTo.location,
+        Pin: 110001,
+        Stcd: "07",
+      });
+      return Response.json(bill);
     });
-    return Response.json({ ...bill, already_existed: true });
-  });
+  },
+);
+
+NodeTest.test("road generation sends the e-invoice user and preserves Indian dates", async () => {
+  const result = await generateFromIrn(
+    "key",
+    { ...details, shipToOnIrn: true },
+    signal,
+    async (url, init) => {
+      NodeAssert.equal(url, "https://www.gstinapi.in/v1/ewaybill/from-irn");
+      NodeAssert.equal(init?.method, "POST");
+      NodeAssert.equal(init?.redirect, "error");
+      NodeAssert.ok(init?.signal);
+      NodeAssert.deepEqual(JSON.parse(String(init.body)), {
+        gstin,
+        einv_username: "user",
+        password: "secret",
+        irn: details.irn,
+        distance: 0,
+        vehicle_no: details.vehicle,
+        trans_mode: "1",
+        vehicle_type: "R",
+        test_mode: false,
+      });
+      return Response.json({ ...bill, already_existed: true });
+    },
+  );
   NodeAssert.deepEqual(result, {
     number: bill.ewaybill_no,
     date: "2028-02-29",
@@ -242,7 +311,15 @@ NodeTest.test(
     const invoiceId = "sale";
     const indiaDay = (ago: number) =>
       new Date(epoch + 330 * 60_000 - ago * 86_400_000).toISOString().slice(0, 10);
-    const invoice = { id: invoiceId, status: "issued", kind: "sale", company, date: indiaDay(181) };
+    const invoice = {
+      id: invoiceId,
+      status: "issued",
+      kind: "sale",
+      company,
+      date: indiaDay(181),
+      party: { address: "1 Client Road" },
+      shipTo: "11 Market Street, Delhi 110001",
+    };
     const books = {
       company,
       revision: 3,
@@ -294,11 +371,30 @@ NodeTest.test(
     NodeAssert.equal(JSON.stringify(saved).includes(secret), false);
     NodeAssert.equal(access.gstKey("other"), undefined);
     await NodeAssert.rejects(run({ ...connect, key: "bad-test-key" }), { status: 502 });
-    const generate = { ...details, action: "generate", invoiceId, revision: 3, approved: true };
-    const status = { action: "ewayStatus", invoiceId };
+    const generate = {
+      ...details,
+      action: "generate",
+      invoiceId,
+      revision: 3,
+      approved: true,
+      shipToOnIrn: true,
+    };
+    const status = { action: "ewayStatus", invoiceId, irn: details.irn };
+    await NodeAssert.rejects(run({ ...status, irn: "b".repeat(64) }), /reference changed/);
     await NodeAssert.rejects(run(generate), /180 days/);
     invoice.date = indiaDay(180);
+    NodeAssert.deepEqual(await run(status), { enabled: true, pending: false });
     for (const update of [
+      { shipToOnIrn: undefined },
+      { shipToOnIrn: "true" },
+      { shipTo },
+      { shipToOnIrn: undefined, shipTo: { ...shipTo, pin: "123" } },
+      { dispatchFrom: { ...dispatchFrom, name: "" } },
+      {
+        shipToOnIrn: undefined,
+        dispatchFrom,
+        shipTo: { ...shipTo, pin: dispatchFrom.pin, state: dispatchFrom.state },
+      },
       { approved: false },
       { revision: 2 },
       { irn: "x" },
@@ -307,6 +403,8 @@ NodeTest.test(
       { mode: "5" },
       { vehicleType: "X" },
       { transporterId: "invalid" },
+      { transporterName: 'The "Quick" Transport Co.' },
+      { transporterName: "TC" },
       { mode: "2", vehicle: undefined },
       { mode: "3", documentNo: "123", documentDate: indiaDay(0) },
       { documentNo: "123" },
@@ -327,6 +425,7 @@ NodeTest.test(
         ...retry,
         vehicle: undefined,
         mode: "4",
+        dispatchFrom,
         documentNo: "BL-1",
         documentDate: indiaDay(0),
       },
@@ -334,7 +433,11 @@ NodeTest.test(
     );
     NodeAssert.equal(tab.signal.aborted, true);
     NodeAssert.deepEqual(await run(status), existing);
-    NodeAssert.equal(JSON.stringify(existing).includes(details.vehicle), false);
+    NodeAssert.deepEqual(existing, {
+      enabled: true,
+      pending: false,
+      receipt: { number: billNumber, date: billDate, validThrough: indiaDay(-1), existing: true },
+    });
     const cached = access.dispatch(details.irn);
     NodeAssert.ok(cached);
     const stale = {
@@ -367,6 +470,17 @@ NodeTest.test(
     await NodeAssert.rejects(run(retry), { status: 409 });
     NodeAssert.equal(submissions, 2);
     books.portalRecords?.pop();
+    books.portalRecords?.push({
+      kind: "eway",
+      id: "other",
+      number: billNumber,
+      invoiceId: "other",
+      date: billDate,
+    });
+    await NodeAssert.rejects(run(status), /another invoice/);
+    await NodeAssert.rejects(run(retry), /another invoice/);
+    books.portalRecords?.pop();
+    NodeAssert.deepEqual(await run(status), existing);
     books.portalRecords?.push({ ...retired, inactive: "cancelled" });
     NodeAssert.deepEqual(await run(status), { enabled: true, pending: true });
     await NodeAssert.rejects(run(generate), { status: 409 });
@@ -376,12 +490,24 @@ NodeTest.test(
       billDate = invalidDate;
       await NodeAssert.rejects(run(retry), /bill date/);
       NodeAssert.deepEqual(await run(status), { enabled: true, pending: true });
-      NodeAssert.equal(access.dispatch(details.irn), null);
+      NodeAssert.deepEqual(access.dispatch(details.irn), cached);
       await NodeAssert.rejects(run(generate), { status: 409 });
     }
     billDate = indiaDay(0);
-    const next = await run(retry);
-    NodeAssert.equal(JSON.stringify(next).includes(details.vehicle), true);
+    const next = await run({ ...retry, shipToOnIrn: undefined, dispatchFrom, shipTo });
+    NodeAssert.deepEqual(next, {
+      enabled: true,
+      pending: false,
+      receipt: {
+        number: billNumber,
+        date: billDate,
+        validThrough: indiaDay(-1),
+        existing: false,
+        vehicle: details.vehicle,
+        dispatchFrom,
+        shipTo,
+      },
+    });
     NodeAssert.deepEqual(await run(status), next);
     // A saved cancellation must survive an older register snapshot.
     access.recordDispatch("cancel:" + billNumber, Buffer.from("confirmed"));

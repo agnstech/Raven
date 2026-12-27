@@ -294,6 +294,19 @@ export function filterGst(rows: GstRow[], side: string, check: string, search: s
   );
 }
 
+export function gstCheckCounts(rows: readonly GstRow[]) {
+  const counts = new Map<Check | "any", number>();
+  for (const { flags } of rows) {
+    if (!flags.length) continue;
+    counts.set("any", (counts.get("any") ?? 0) + 1);
+    // Both parties can have a GSTIN issue, but the register shows the document once.
+    for (const check of new Set(flags.map((flag) => flag.check))) {
+      counts.set(check, (counts.get(check) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 export function gstCsvLine(cells: (string | bigint)[]) {
   return cells
     .map((cell) => {

@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { defaultTemplate, emptyDetails, type Invoice } from "./books.ts";
-import { portalChecks } from "./portalReview.ts";
+import { indiaDate, type PortalRecord } from "./portal.ts";
+import { dispatchReview, portalChecks } from "./portalReview.ts";
 
 const goods = {
   description: "Parts",
@@ -142,4 +143,79 @@ it("surfaces no-tax conflicts, inconsistent saved amounts and unusable lines wit
   expect(portalChecks({ ...invoice, items: [] })).toEqual([
     expect.stringMatching(/missing.*lines/i),
   ]);
+});
+
+const currentDate = indiaDate();
+const sale = { ...invoice, date: indiaDate(3) };
+const seller = sale.company.taxId;
+const irn: PortalRecord = {
+  invoiceId: sale.id,
+  id: "irn",
+  kind: "irn",
+  number: "a".repeat(64),
+  date: sale.date,
+};
+const bill: PortalRecord = {
+  invoiceId: sale.id,
+  id: "bill",
+  kind: "eway",
+  number: "123456789012",
+  date: indiaDate(2),
+  validThrough: currentDate,
+};
+
+it("keeps retired references in history and requires a live IRN for transport", () => {
+  const history: PortalRecord[] = [
+    { ...irn, id: "old", inactive: "mistake" },
+    { ...bill, inactive: "cancelled" },
+  ];
+  const review = dispatchReview(sale, history, seller, currentDate);
+  expect(review.history).toEqual(history);
+  expect(review.irn).toBeUndefined();
+  expect(review.bills).toEqual([]);
+  expect(review.stage).toBe("No IRN");
+  const restored = dispatchReview(sale, [...history, irn], seller, currentDate);
+  expect(restored.irn).toEqual(irn);
+  expect(restored.stage).toBe("Ready for transport");
+});
+
+it("blocks another bill even when the only recorded bill has expired", () => {
+  const expired = { ...bill, validThrough: indiaDate(1) };
+  const review = dispatchReview(sale, [irn, expired], seller, currentDate);
+  expect(review.expired).toEqual(expired);
+  expect(review.active).toBeUndefined();
+  expect(review.expiring).toBeUndefined();
+  expect(review.stage).toBeUndefined();
+});
+
+it("counts today as active and tracks validity independently of the latest bill", () => {
+  const expired = {
+    ...bill,
+    id: "later",
+    number: "123456789013",
+    date: indiaDate(1),
+    validThrough: indiaDate(1),
+  };
+  const review = dispatchReview(sale, [irn, expired, bill], seller, currentDate);
+  expect(review.latestBill).toEqual(expired);
+  expect(review.active).toEqual(bill);
+  expect(review.expiring).toEqual(bill);
+  expect(review.expired).toEqual(expired);
+  expect(review.stage).toBeUndefined();
+});
+
+it("requires delivery review only for a distinct ship-to address", () => {
+  const delivery = { ...sale, shipTo: "Warehouse, Pune 411001" };
+  expect(dispatchReview(delivery, [irn], seller, currentDate).stage).toBe("Review delivery");
+  const same = { ...sale, shipTo: ` ${sale.party.address} ` };
+  expect(dispatchReview(same, [irn], seller, currentDate).stage).toBe("Ready for transport");
+});
+
+it("flags a changed seller and a matching seller with an invalid GSTIN", () => {
+  const taxId = "27AAACA1234A1ZX";
+  const invalid = { ...sale, company: { ...sale.company, taxId } };
+  expect(dispatchReview(sale, [irn], sale.party.taxId, currentDate).stage).toBe(
+    "Check seller GSTIN",
+  );
+  expect(dispatchReview(invalid, [irn], taxId, currentDate).stage).toBe("Check seller GSTIN");
 });

@@ -1,6 +1,39 @@
 import { today, totals, type Invoice } from "./books.ts";
 import { gstStateCode, inspectGstin } from "./gstin.ts";
 import { isHsnCode } from "./inventory.ts";
+import { eligible } from "./ewayTransport.ts";
+import type { PortalRecord } from "./portal.ts";
+
+// A recorded number, even an expired one, rules out creating another bill here.
+// An invoice can have several consignments, each with its own validity.
+export function dispatchReview(
+  invoice: Invoice,
+  records: PortalRecord[],
+  sellerGstin: string,
+  currentDate: string,
+) {
+  const irn = records.find((r) => r.kind === "irn" && !r.inactive);
+  const bills = records.filter((r) => r.kind === "eway" && !r.inactive);
+  const history = records.filter((r) => r.inactive);
+  const latestBill = bills.reduce<PortalRecord | undefined>(
+    (latest, bill) => (!latest || bill.date >= latest.date ? bill : latest),
+    undefined,
+  );
+  const expiring = bills.find((bill) => bill.validThrough === currentDate);
+  const active = bills.find((bill) => bill.validThrough && bill.validThrough >= currentDate);
+  const expired = bills.find((bill) => bill.validThrough && bill.validThrough < currentDate);
+  function stage() {
+    if (invoice.kind !== "sale" || invoice.status !== "issued" || bills.length) return;
+    if (!irn) return "No IRN";
+    if (!eligible(invoice.date)) return "Check invoice date";
+    if (invoice.company.taxId !== sellerGstin || inspectGstin(sellerGstin).kind !== "standard")
+      return "Check seller GSTIN";
+    if (invoice.shipTo?.trim() && invoice.shipTo.trim() !== invoice.party.address.trim())
+      return "Review delivery";
+    return "Ready for transport";
+  }
+  return { irn, bills, history, latestBill, active, expiring, expired, stage: stage() };
+}
 
 // Addresses are free text. Look for a PIN without guessing the locality or state.
 function hasPin(address: string) {

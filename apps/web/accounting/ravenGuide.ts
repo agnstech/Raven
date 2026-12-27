@@ -63,10 +63,11 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
   },
   {
     title: "Issue a sales invoice",
-    keywords: "sale bill billing GST HSN SAC CGST SGST IGST customer draft",
+    keywords:
+      "sale bill billing GST HSN SAC CGST SGST IGST customer draft ship to delivery recent addresses",
     page: "sales",
     steps:
-      "Sales invoices → New invoice. Set customer, dates and GST treatment. Enter whole quantities, pre-tax rates and GST %. Save draft or Review & issue → Issue invoice.",
+      "Sales invoices → New invoice. Set customer and dates. For Ship to, type an address or choose Recent addresses or Use billing address. Check place of supply and GST treatment separately. Enter whole quantities, pre-tax rates and GST %. Save draft or Review & issue → Issue invoice.",
   },
   {
     title: "Paste spreadsheet lines",
@@ -236,14 +237,15 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "GST review GSTR-1 GSTR-3B HSN SAC GSTIN e-invoice IRP IRN CGST SGST IGST",
     page: "gst",
     steps:
-      "Ask Chat “Check GST this month” or “Check GST last month” for local figures and exceptions. Follow GST review to that period. Compare net sales and purchases to ledger. Export GSTR-1 or GSTR-3B workpaper CSV. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
+      "Ask Chat “Check GST last month” or choose a posting month in GST review. Compare ledger totals. Register → Flagged or a specific check. CSV covers all matches. Monthly totals stay fixed. Check Advances and GSTR-2B. Export GSTR-1 or GSTR-3B workpapers. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
   },
   {
     title: "Generate or cancel an e-way bill",
-    keywords: "eway live IRN transporter road rail air ship GST provider cancellation",
+    keywords:
+      "eway live IRN alternate address ship to dispatch from delivery transporter road rail air ship GST provider cancellation",
     page: "portal",
     steps:
-      "Open an issued sales invoice → Generate e-way bill. Record its IRN in E-invoice & e-way bills first. Check the invoice and registered addresses. Choose road, rail, air or ship, automatic or manual distance and an optional transporter. Verify the document date, which defaults to today in India. Review is local. Only the owner can approve live, chargeable generation with one-use e-invoice API credentials. Verify and save the receipt. Cancellation uses separate e-way credentials within 24 hours, subject to portal rules. Live validation is pending.",
+      "Issued sale → Generate e-way bill or register → Review delivery. Record the IRN first. Choose Bill To / Ship To for alternate delivery, Bill From / Dispatch From for pickup or Combination for both. Confirm delivery already on the IRN or supply missing addresses. Check PINs, transport date and distance → Review details (local). Owner approval and one-use e-invoice credentials allow chargeable generation. Verify receipt → Save reference. Cancellation needs separate e-way credentials within 24 hours, subject to portal rules. Live validation is pending.",
   },
   {
     title: "Record an IRN or e-way bill",
@@ -251,7 +253,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "e-invoice eway portal IRN GSTIN offline reference acknowledgement vehicle cancellation",
     page: "portal",
     steps:
-      "E-invoice & e-way bills → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Marking inactive does not cancel a bill on the portal.",
+      "E-invoice & e-way bills → filter by invoice month → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Marking inactive does not cancel a bill on the portal.",
   },
   {
     title: "Match GSTR-2B",

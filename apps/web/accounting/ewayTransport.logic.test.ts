@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { eligible, prepareTransport } from "./ewayTransport.ts";
 import { indiaDate } from "./portal.ts";
+import { addressDraft, prepareMovement } from "./movementDraft.ts";
 
 function form(values: Record<string, string>) {
   const data = new FormData();
@@ -48,6 +49,33 @@ it("normalizes road details and omits a disabled transport document, never a par
   expect(() => prepareTransport(data, "1", indiaDate())).toThrow(/number and date/i);
   data.set("documentDate", indiaDate());
   expect(() => prepareTransport(data, "1", indiaDate())).toThrow(/number and date/i);
+});
+
+it("does not submit previously entered addresses after the route changes", () => {
+  const party = { address: "14 Rose Street, Pune" };
+  const shipTo = "Gate 3, Mill Road\nBengaluru, Karnataka 560 001";
+  const address = addressDraft(shipTo);
+  expect(address).toEqual({
+    address1: "Gate 3, Mill Road",
+    location: "Bengaluru",
+    state: "29",
+    pin: "560001",
+  });
+  const data = form({ movement: "both", "dispatchFrom.name": "Main depot" });
+  for (const [key, value] of Object.entries(address)) {
+    data.set("dispatchFrom." + key, value);
+    data.set("shipTo." + key, value);
+  }
+  expect(prepareMovement(data, { party, shipTo })).toEqual({
+    dispatchFrom: { ...address, name: "Main depot" },
+    shipTo: address,
+  });
+  data.set("movement", "ship");
+  data.set("shipToOnIrn", "on");
+  expect(prepareMovement(data, { party, shipTo })).toEqual({ shipToOnIrn: true });
+  data.set("movement", "regular");
+  expect(() => prepareMovement(data, { party, shipTo })).toThrow(/ship-to/i);
+  expect(prepareMovement(data, { party })).toEqual({});
 });
 
 it("rejects invalid or missing distance instead of implicitly requesting automatic distance", () => {

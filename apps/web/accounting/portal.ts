@@ -1,3 +1,5 @@
+import type { ShipmentAddresses } from "./ewayAddress.ts";
+
 // The GST portal dates receipts in India regardless of the workstation's time zone.
 export function indiaDate(daysAgo = 0) {
   return new Date(Date.now() + 330 * 60_000 - daysAgo * 86_400_000).toISOString().slice(0, 10);
@@ -11,6 +13,7 @@ type Reference = {
   ack?: string;
   validThrough?: string;
   vehicle?: string;
+  movement?: ShipmentAddresses;
 };
 type Retired = { inactive: "cancelled" | "mistake"; reason: string };
 export type PortalRecord = Reference & { id: string } & Partial<Retired>;

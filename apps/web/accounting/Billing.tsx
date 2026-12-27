@@ -43,6 +43,7 @@ import {
   emptyDetails,
   type ScreenProps,
   type Invoice,
+  type Party,
   type Details,
   type DocumentInput,
   type Template,
@@ -406,6 +407,101 @@ function GstReview({
   );
 }
 
+function DeliveryAddress({
+  customer,
+  invoices,
+  value,
+  onChange,
+}: {
+  customer: Party | undefined;
+  invoices: readonly Invoice[];
+  value: string;
+  onChange: (address: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const recent = useMemo(() => {
+    if (!customer) return [];
+    const addresses = new Map<string, { address: string; date: string; number: string }>();
+    for (const invoice of invoices) {
+      if (invoice.kind !== "sale" || invoice.status !== "issued" || invoice.partyId !== customer.id)
+        continue;
+      const address = invoice.shipTo?.trim();
+      if (
+        !address ||
+        address === invoice.party.address.trim() ||
+        address === customer.address.trim()
+      )
+        continue;
+      const key = address.toLowerCase().replace(/\s+/g, " ");
+      const previous = addresses.get(key);
+      if (!previous || previous.date <= invoice.date)
+        addresses.set(key, { address, date: invoice.date, number: invoice.number });
+    }
+    return [...addresses.values()].toSorted((a, b) => b.date.localeCompare(a.date));
+  }, [customer, invoices]);
+  function applyAddress(address: string) {
+    onChange(address);
+    setOpen(false);
+    field.current?.focus();
+  }
+  return (
+    <div className="bl-delivery">
+      <div className="bl-row">
+        <label htmlFor="bl-ship-to">Ship to</label>
+        <div className="bl-actions">
+          {customer?.address.trim() && customer.address !== value && (
+            <button
+              type="button"
+              className="bl-link"
+              onClick={() => applyAddress(customer.address)}
+            >
+              Use billing address
+            </button>
+          )}
+          {recent.length > 0 && (
+            <button
+              type="button"
+              className="bl-link"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? "Close" : "Recent addresses"}
+            </button>
+          )}
+        </div>
+      </div>
+      {open && recent.length > 0 && (
+        <div className="bl-recent-addresses" role="group" aria-label="Recent delivery addresses">
+          {recent.map(({ address, date, number }) => (
+            <button key={address} type="button" onClick={() => applyAddress(address)}>
+              <span dir="auto">{address}</span>
+              <small>
+                {number} · {displayDate(date)}
+              </small>
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={field}
+        id="bl-ship-to"
+        dir="auto"
+        rows={3}
+        maxLength={2000}
+        value={value}
+        placeholder="Optional · Street, city, state, PIN"
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {value.trim() && value.trim() !== customer?.address.trim() && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Check the place of supply. Changing this address leaves GST unchanged.
+        </p>
+      )}
+    </div>
+  );
+}
+
 type BillingProps = ScreenProps & { origin?: { label: string; route: ScreenProps["route"] } };
 function Compose({
   p,
@@ -443,6 +539,12 @@ function Compose({
     d && { collection: "invoices", record: d },
   );
   const f = editor.value;
+  const deliveryByCustomer = useRef(new Map<string, string>());
+  function chooseParty(partyId: string) {
+    if (!sale || !f.partyId) return update({ partyId });
+    deliveryByCustomer.current.set(f.partyId, f.shipTo);
+    return update({ partyId, shipTo: deliveryByCustomer.current.get(partyId) ?? "" });
+  }
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [sourceId, selectSource] = useState("");
   const converting = useRef(false);
@@ -797,7 +899,7 @@ function Compose({
                 {canPost && !partyLocked && (
                   <button
                     className="bl-link"
-                    onClick={() => p.editParty(undefined, (x) => update({ partyId: x.id }), role)}
+                    onClick={() => p.editParty(undefined, (x) => chooseParty(x.id), role)}
                   >
                     <Plus size={13} />
                     Add contact
@@ -808,7 +910,7 @@ function Compose({
                 id="bl-party"
                 disabled={partyLocked || busy}
                 value={f.partyId}
-                onChange={(e) => update({ partyId: e.target.value })}
+                onChange={(e) => chooseParty(e.target.value)}
               >
                 <option value="">
                   {parties.length ? "Select a " + role : "No " + role + "s yet"}
@@ -903,29 +1005,37 @@ function Compose({
                 onChange={(e) => update({ placeOfSupply: e.target.value })}
               />
             </label>
-            <div>
-              <div className="bl-row">
-                <label htmlFor="bl-ship-to">Ship to</label>
-                {sale && party?.address.trim() && party.address !== f.shipTo && (
-                  <button
-                    type="button"
-                    className="bl-link"
-                    onClick={() => update({ shipTo: party.address })}
-                  >
-                    Use contact address
-                  </button>
+            {sale ? (
+              <>
+                {party && (
+                  <div className="bl-bill-to">
+                    <strong>Bill to · {party.name}</strong>
+                    {party.taxId && <span>{party.taxId}</span>}
+                    <p dir="auto">{party.address.trim() || "No billing address in Contacts"}</p>
+                  </div>
                 )}
-              </div>
-              <textarea
-                id="bl-ship-to"
-                dir="auto"
-                rows={2}
-                maxLength={2000}
-                value={f.shipTo}
-                placeholder="Optional delivery address"
-                onChange={(e) => update({ shipTo: e.target.value })}
-              />
-            </div>
+                <DeliveryAddress
+                  key={f.partyId}
+                  customer={party}
+                  invoices={books.invoices}
+                  value={f.shipTo}
+                  onChange={(shipTo) => update({ shipTo })}
+                />
+              </>
+            ) : (
+              <label>
+                Ship to
+                <textarea
+                  id="bl-ship-to"
+                  dir="auto"
+                  rows={2}
+                  maxLength={2000}
+                  value={f.shipTo}
+                  placeholder="Optional delivery address"
+                  onChange={(e) => update({ shipTo: e.target.value })}
+                />
+              </label>
+            )}
           </div>
           <div {...entry.container} className="bl-section">
             <div className="bl-row mb-4">

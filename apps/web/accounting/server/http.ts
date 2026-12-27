@@ -224,7 +224,7 @@ function createWorkspaceApp(
           if (req.method !== "POST") throw new Problem("Method not allowed.", 405);
           const ctrl = new AbortController();
           res.once("close", () => ctrl.abort());
-          const input = await body(req, 4096);
+          const input = await body(req, 8192);
           const result = await gst(companyId, cookie, input, ctrl.signal);
           access.requireOwner(cookie);
           res.end(JSON.stringify(result));

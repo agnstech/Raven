@@ -1,3 +1,4 @@
+import type { ShipmentAddress, ShipmentAddresses } from "../../ewayAddress.ts";
 import { Problem } from "../ledger.ts";
 
 type Fields = Record<string, unknown>;
@@ -107,7 +108,17 @@ function indiaDate(value: unknown) {
   return iso;
 }
 
-type Details = {
+function addressFields(address: ShipmentAddress) {
+  return {
+    Addr1: address.address1,
+    ...(address.address2 && { Addr2: address.address2 }),
+    Loc: address.location,
+    Pin: Number(address.pin),
+    Stcd: address.state,
+  };
+}
+
+type Details = ShipmentAddresses & {
   gstin: string;
   username: string;
   password: string;
@@ -144,6 +155,11 @@ export async function generateFromIrn(
     trans_name: details.transporterName,
     trans_doc_no: details.documentNo,
     trans_doc_date: details.documentDate?.split("-").reverse().join("/"),
+    disp_dtls: details.dispatchFrom && {
+      Nm: details.dispatchFrom.name,
+      ...addressFields(details.dispatchFrom),
+    },
+    exp_ship_dtls: details.shipTo && addressFields(details.shipTo),
     test_mode: false,
   });
   if (

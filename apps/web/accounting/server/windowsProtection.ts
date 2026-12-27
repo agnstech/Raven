@@ -12,6 +12,9 @@ const supported =
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone Node service uses the host Windows account.
   process.platform === "win32" && /^[a-z]:\\/i.test(systemRoot) && NodeFS.existsSync(powershell);
 const maxWrappedBytes = 4096;
+// A receipt can contain seven 100-character address fields plus its identifiers.
+// Bound the actual UTF-8 payload to the previous 1,024-code-unit worst case.
+const maxPlainBytes = 3072;
 const checksumBytes = 32;
 const failure = () => new Error("Windows data protection failed.");
 
@@ -61,7 +64,7 @@ export const windowsProtection = {
       !supported ||
       typeof passphrase !== "string" ||
       !passphrase ||
-      passphrase.length > 1024 ||
+      Buffer.byteLength(passphrase, "utf8") > maxPlainBytes ||
       !passphrase.isWellFormed()
     )
       throw failure();

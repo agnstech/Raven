@@ -55,6 +55,8 @@ const states: Record<string, [string, ...string[]]> = {
   "97": ["Other Territory", "Other Territories"],
 };
 
+export const gstStates = Object.entries(states).map(([code, [name]]) => ({ code, name }));
+
 function stateKey(name: string) {
   return name
     .toLowerCase()

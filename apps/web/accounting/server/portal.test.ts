@@ -9,6 +9,7 @@ const invoiceDate = "2025-04-01";
 const irnNumber = "ab12".repeat(16);
 const ewayNumber = "012345678901";
 const longerEwayNumber = "00123456789012";
+const delivery = { address1: "45 MG Road", location: "Bengaluru", pin: "560001", state: "29" };
 
 function wire<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
@@ -147,6 +148,11 @@ NodeTest.test("malformed portal numbers, dates and optional fields leave books i
     { ...eway(invoiceId), validThrough: "2025-03-31" },
     { ...eway(invoiceId), validThrough: "2025-04-31" },
     { ...eway(invoiceId), vehicle: "X".repeat(21) },
+    { ...irn(invoiceId), movement: { shipTo: delivery } },
+    { ...eway(invoiceId), movement: null },
+    { ...eway(invoiceId), movement: { shipToOnIrn: true } },
+    { ...eway(invoiceId), movement: { dispatchFrom: delivery } },
+    { ...eway(invoiceId), movement: { shipTo: { ...delivery, state: "99" } } },
   ]) {
     rejects(books, command);
   }
@@ -241,7 +247,14 @@ NodeTest.test("portal edits merge and retry inside a locked accounting period", 
     }),
   );
   const companyId = locked.company!.id;
-  const recordRequest = request(locked, eway(sale.invoices[0]!.id));
+  const movement = {
+    dispatchFrom: { ...delivery, name: "Warehouse", address1: "18 MG Road" },
+    shipTo: delivery,
+  };
+  const recordRequest = request(locked, {
+    ...eway(sale.invoices[0]!.id),
+    movement: { ...movement, password: "omitted", shipTo: { ...delivery, note: "omitted" } },
+  });
   const recorded = wire(ledger.execute(recordRequest, "changes-v1"));
   NodeAssert.ok("kind" in recorded && recorded.kind === "changes-v1");
   const withReference = mergeChanges(locked, recorded);
@@ -249,6 +262,7 @@ NodeTest.test("portal edits merge and retry inside a locked accounting period", 
   NodeAssert.deepEqual(wire(ledger.execute(recordRequest, "changes-v1")), withReference);
 
   const reference = withReference.portalRecords![0]!;
+  NodeAssert.deepEqual(reference.movement, movement);
   const { id } = reference;
   NodeAssert.deepEqual(recorded.edits, [{ collection: "portalRecords", id, value: reference }]);
   const reason = "Incorrect dispatch reference";

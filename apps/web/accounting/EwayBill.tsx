@@ -16,12 +16,15 @@ import {
   type Mode,
 } from "./ewayTransport";
 import { InvoiceSummary, ShipmentFields, ShipmentReview } from "./EwayForm";
+import { EwayMovement, MovementSummary } from "./EwayMovement";
+import { validateMovementDistance, type ShipmentAddresses } from "./ewayAddress";
+import { prepareMovement } from "./movementDraft";
 import "./eway.css";
 
 type Status = {
   enabled: boolean;
   pending: boolean;
-  receipt?: {
+  receipt?: ShipmentAddresses & {
     number: string;
     date: string;
     validThrough: string;
@@ -30,7 +33,12 @@ type Status = {
   };
 };
 
-type Props = { p: ScreenProps; invoice: Invoice; irn: string; from?: "invoice" | "register" };
+type Props = {
+  p: ScreenProps;
+  invoice: Invoice;
+  irn: string;
+  from?: "invoice" | "register" | "list";
+};
 const portal = manualGstPortals().find((item) => item.capability === "generateEwayBill");
 
 export function EwayBill({ p, invoice, irn, from }: Props) {
@@ -43,28 +51,32 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
   const [working, setWorking] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<Mode>("1");
-  const [details, setDetails] = useState<Transport>();
+  const [details, setDetails] = useState<Transport & ShipmentAddresses>();
   const [review, setReview] = useState(false);
   const [problem, setProblem] = useState("");
 
   const busy = p.busy || working;
   const receipt = status?.receipt;
-  const register = () => p.go({ page: "portal", invoiceId });
+  const period = p.route.page === "portal" && p.route.month ? { month: p.route.month } : {};
+  const register = () => p.go({ page: "portal", invoiceId, ...period });
   function back() {
     if (from === "invoice") p.go({ page: "invoice", id: invoiceId });
+    else if (from === "list") p.go({ page: "portal", ...period });
     else register();
   }
   useEffect(() => {
     if (!owner) return;
     let current = true;
-    gstRequest<Status>(companyId, "ewayStatus", { invoiceId }).then(
+    gstRequest<Status>(companyId, "ewayStatus", { invoiceId, irn }).then(
       (result) => {
         if (current) setStatus(result);
       },
-      () => {
+      (cause) => {
         if (current)
-          setError((message) =>
-            [message, "Could not check the bill status."].filter(Boolean).join(" "),
+          setError(
+            (message) =>
+              message ||
+              (cause instanceof Error ? cause.message : "Could not check the bill status."),
           );
       },
     );
@@ -72,7 +84,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
       current = false;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retries recheck for a receipt after a lost response.
-  }, [companyId, invoiceId, attempt, owner]);
+  }, [companyId, invoiceId, irn, attempt, owner]);
 
   useEffect(() => {
     function refresh() {
@@ -95,7 +107,10 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
 
     if (!review) {
       try {
-        setDetails(prepareTransport(data, mode, invoice.date));
+        const addresses = prepareMovement(data, invoice);
+        const transport = prepareTransport(data, mode, invoice.date);
+        validateMovementDistance(addresses, transport.distance);
+        setDetails({ ...addresses, ...transport });
         setProblem("");
         setReview(true);
       } catch (cause) {
@@ -136,7 +151,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
     if (!receipt || busy) return;
     setWorking(true);
     setError("");
-    const { number, date, validThrough, vehicle } = receipt;
+    const { number, date, validThrough, vehicle, dispatchFrom, shipTo, shipToOnIrn } = receipt;
     try {
       await p.save({
         type: "recordPortal",
@@ -146,6 +161,14 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
         date,
         validThrough,
         ...(vehicle && { vehicle }),
+        ...(!receipt.existing &&
+          (dispatchFrom || shipTo || shipToOnIrn) && {
+            movement: {
+              ...(dispatchFrom && { dispatchFrom }),
+              ...(shipTo && { shipTo }),
+              ...(shipToOnIrn && { shipToOnIrn }),
+            },
+          }),
       });
       if (from) back();
     } catch (cause) {
@@ -157,12 +180,10 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
 
   const blocked = !eligible(invoice.date)
     ? dateWarning
-    : invoice.shipTo?.trim() && invoice.shipTo.trim() !== invoice.party.address.trim()
-      ? "This invoice has a different delivery address. Generate on the official portal and add the reference in Raven."
-      : invoice.company.taxId !== p.books.company.taxId ||
-          inspectGstin(invoice.company.taxId).kind !== "standard"
-        ? "Check the seller GSTIN. It must be valid and match the current company."
-        : "";
+    : invoice.company.taxId !== p.books.company.taxId ||
+        inspectGstin(invoice.company.taxId).kind !== "standard"
+      ? "Check the seller GSTIN. It must be valid and match the current company."
+      : "";
   const notice = (
     <>
       {error && (
@@ -193,6 +214,16 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
             Issued {displayDate(receipt.date)} · Valid through {displayDate(receipt.validThrough)}
           </p>
           {receipt.vehicle && <p>Vehicle {receipt.vehicle}</p>}
+          {receipt.existing ? (
+            <p>
+              Check the original route and vehicle on the portal. The details you entered were not
+              applied.
+            </p>
+          ) : (
+            (receipt.dispatchFrom || receipt.shipTo || receipt.shipToOnIrn) && (
+              <MovementSummary addresses={receipt} invoice={invoice} />
+            )
+          )}
           <Button disabled={busy} onClick={save}>
             {working ? "Saving…" : "Save reference"}
           </Button>
@@ -232,7 +263,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
           <Button
             variant="outline"
             disabled={busy}
-            onClick={() => p.go({ page: "portal", invoiceId, generateFrom: "register" })}
+            onClick={() => p.go({ page: "portal", invoiceId, generateFrom: "register", ...period })}
           >
             {status?.pending ? "Review before retrying" : "Generate from IRN"} <ArrowRight />
           </Button>
@@ -252,7 +283,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
         {!receipt && (
           <div className="ew-steps">
             <span aria-current={!review ? "step" : undefined}>
-              {review ? <Check size={14} /> : "1"} Transport
+              {review ? <Check size={14} /> : "1"} Shipment
             </span>
             <ArrowRight size={14} />
             <span aria-current={review ? "step" : undefined}>2 Review</span>
@@ -276,7 +307,20 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
                   </InlineButton>
                 </div>
               )}
-              <form key={review ? "review" : "details"} autoComplete="off" onSubmit={generate}>
+              <form
+                key={review ? "review" : "details"}
+                autoComplete="off"
+                onSubmit={generate}
+                onChange={() => setProblem("")}
+                onClick={(e) => {
+                  if (
+                    problem &&
+                    e.target instanceof Element &&
+                    e.target.closest('button[type="button"]')
+                  )
+                    setProblem("");
+                }}
+              >
                 {review && details ? (
                   <>
                     <ShipmentReview
@@ -287,6 +331,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
                         setReview(false);
                       }}
                     />
+                    <MovementSummary addresses={details} invoice={invoice} />
                     {owner && status?.enabled && (
                       <section className="ew-section">
                         <h3>
@@ -343,23 +388,26 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
                             name="approved"
                             className="mt-1"
                           />
-                          I confirm the IRN, registered addresses and transport details. I authorize
-                          live generation through GSTINAPI.in. Charges may apply.
+                          I checked the IRN, dispatch and delivery addresses and transport details.
+                          I authorize live generation through GSTINAPI.in. Charges may apply.
                         </label>
                       </section>
                     )}
                   </>
                 ) : (
-                  <ShipmentFields
-                    invoice={invoice}
-                    contacts={p.books.parties}
-                    mode={mode}
-                    change={(id) => {
-                      setMode(id);
-                      setProblem("");
-                    }}
-                    details={details}
-                  />
+                  <>
+                    <EwayMovement invoice={invoice} contacts={p.books.parties} initial={details} />
+                    <ShipmentFields
+                      invoice={invoice}
+                      contacts={p.books.parties}
+                      mode={mode}
+                      change={(id) => {
+                        setMode(id);
+                        setProblem("");
+                      }}
+                      details={details}
+                    />
+                  </>
                 )}
                 {problem && (
                   <p role="alert" className="text-destructive">
