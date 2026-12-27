@@ -1066,6 +1066,25 @@ function Reports(p: ScreenProps) {
               {detail} · {entries.length} postings ·{" "}
               {balance ? "Through " + (to || "latest entry") : range}
             </h2>
+            {entries.length > 0 && (
+              <Export
+                name={
+                  balance ? "balance-sheet-postings" : gst ? "gst-postings" : "profit-loss-postings"
+                }
+                rows={() => [
+                  [books.company.name, tab, detail],
+                  [balance ? "Through " + (to || "latest entry") : range],
+                  ["Date", "Account", "Memo", "Debit (INR)", "Credit (INR)"],
+                  ...entries.map((line) => [
+                    line.date,
+                    line.account,
+                    line.memo,
+                    line.debit,
+                    line.credit,
+                  ]),
+                ]}
+              />
+            )}
           </div>
           {entries.length ? (
             <PagedRegister

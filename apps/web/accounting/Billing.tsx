@@ -30,6 +30,7 @@ import {
   Printer,
   Trash2,
   TriangleAlert,
+  Truck,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -49,6 +50,7 @@ import {
   type Route,
 } from "./books.ts";
 import { inspectGstin, gstStateCode } from "./gstin.ts";
+import { billingHistory } from "./billingHistory.ts";
 import { rateText, stockBalances, stockQuantities } from "./inventory.ts";
 import { paymentDueDate, quotationStatus } from "./quotations.ts";
 import { ControlSelect } from "./ControlSelect";
@@ -404,13 +406,14 @@ function GstReview({
   );
 }
 
+type BillingProps = ScreenProps & { origin?: { label: string; route: ScreenProps["route"] } };
 function Compose({
   p,
   r,
   d,
   cacheKey,
 }: {
-  p: ScreenProps;
+  p: BillingProps;
   r: ComposeRoute;
   d: Invoice | undefined;
   cacheKey: string;
@@ -496,6 +499,7 @@ function Compose({
     update({ items: [...f.items, line(undefined, Number(f.items.at(-1)?.key ?? 0) + 1)] }),
   );
   function update(patch: Partial<typeof f>) {
+    fail("");
     if (patch.items || patch.taxMode) setPaste(undefined);
     const next = { ...f, ...patch };
     editor.change(next, {
@@ -517,6 +521,10 @@ function Compose({
   const parties = books.parties.filter((x) => x.role === role || x.role === "both"),
     party = parties.find((x) => x.id === f.partyId);
   const stock = useMemo(() => stockBalances(books), [books]);
+  const history = useMemo(
+    () => billingHistory(books, party?.id ?? "", r.kind, f.date),
+    [books, party?.id, r.kind, f.date],
+  );
   function changeLine(index: number, key: keyof Line, value: string) {
     update({ items: f.items.map((row, i) => (i === index ? { ...row, [key]: value } : row)) });
   }
@@ -649,7 +657,8 @@ function Compose({
     if (review) {
       show(false);
       fail("");
-    } else editor.leave(() => go(d ? { page: "invoice", id: d.id } : list(sale)));
+    } else
+      editor.leave(() => go(d ? { page: "invoice", id: d.id } : (p.origin?.route ?? list(sale))));
   };
   const actions = (
     <>
@@ -671,7 +680,13 @@ function Compose({
       {editor.dialog}
       <Header
         title={(review ? "Review " : d ? "Edit " : "New ") + noun}
-        label={review ? "Back to editing" : d ? "Draft" : sale ? "Sales" : "Purchases"}
+        label={
+          review
+            ? "Back to editing"
+            : d
+              ? "Draft"
+              : (p.origin?.label ?? (sale ? "Sales invoices" : "Purchase bills"))
+        }
         back={back}
       >
         {review ? <span>Confirm below after review</span> : actions}
@@ -716,6 +731,11 @@ function Compose({
         </>
       ) : (
         <fieldset disabled={busy} className="bl-form">
+          <p className="mb-3 text-sm text-muted-foreground">
+            {canPost
+              ? "Save a draft to finish later. Review the document before issuing it. Issuing locks the details."
+              : "Save a draft for someone with posting access to review and issue."}
+          </p>
           {candidates.length > 0 && (
             <div className="bl-source">
               <label htmlFor="bl-source">Start from</label>
@@ -804,6 +824,12 @@ function Compose({
                   </option>
                 ))}
               </ControlSelect>
+              {party && (
+                <small className="bl-party-balance">
+                  {sale ? "To receive" : "To pay"} now · {money(history.outstanding)}
+                  {history.advance > 0 && <> · Available advance {money(history.advance)}</>}
+                </small>
+              )}
             </div>
             <label>
               {sale ? "PO reference" : "Supplier bill number"}
@@ -923,8 +949,14 @@ function Compose({
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
               const balance = stock.get(row.itemId);
+              const price = balance && history.lastPrice(row.itemId, row.unit);
               return (
-                <div key={row.key} className="bl-line" onPaste={(event) => pasteItems(event, i)}>
+                <div
+                  key={row.key}
+                  className="bl-line"
+                  data-invalid={error && lineError(input.items[i]!) ? true : undefined}
+                  onPaste={(event) => pasteItems(event, i)}
+                >
                   {(stock.size > 0 || row.itemId) && (
                     <div className="bl-stock">
                       <ControlSelect
@@ -947,6 +979,23 @@ function Compose({
                       {balance && (
                         <small>
                           On hand · {balance.onHand.toLocaleString("en-IN")} {balance.item.unit}
+                        </small>
+                      )}
+                      {price && (
+                        <small className="bl-last-price">
+                          Last price · {money(price.rate)}
+                          {row.unit && " / " + row.unit} · {price.number} ·{" "}
+                          {displayDate(price.date)}
+                          {input.items[i]?.rate !== price.rate && (
+                            <button
+                              type="button"
+                              className="bl-link"
+                              disabled={busy}
+                              onClick={() => changeLine(i, "rate", rateText(price.rate))}
+                            >
+                              Use last price
+                            </button>
+                          )}
                         </small>
                       )}
                     </div>
@@ -1041,7 +1090,7 @@ function Compose({
   );
 }
 
-function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
+function Detail({ p, d }: { p: BillingProps; d: Invoice }) {
   const { request, dialog } = useConfirmation();
   const { books, busy, go, save, pay } = p,
     sale = d.kind === "sale",
@@ -1053,12 +1102,12 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const returns = books.notes.filter((n) => n.invoiceId === d.id);
   const order = linkedOrder(books, d);
   const history = books.payments.filter((x) => x.invoiceId === d.id);
-  const activePortalKinds = new Set(
-    (books.portalRecords ?? [])
-      .filter((record) => sale && open && record.invoiceId === d.id && !record.inactive)
-      .map((record) => record.kind),
+  const activeReferences = (books.portalRecords ?? []).filter(
+    (record) => sale && open && record.invoiceId === d.id && !record.inactive,
   );
-  const hasActivePortalReferences = activePortalKinds.size > 0;
+  const hasActivePortalReferences = activeReferences.length > 0;
+  const hasIrn = activeReferences.some((record) => record.kind === "irn");
+  const ewayBills = activeReferences.filter((record) => record.kind === "eway");
   const advanceApplied = appliedAdvance(books, d.id);
   const asOf = today();
   const canApplyAdvance =
@@ -1073,7 +1122,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
   const quantities = stockQuantities(d.items);
   const linked = (books.stockItems ?? []).filter((item) => quantities.has(item.id));
   const [error, fail] = useState("");
-  const back = () => go(list(sale));
+  const back = () => go(p.origin?.route ?? list(sale));
   function reverse(id: string, amount: number) {
     if (!canPost) return;
     const action = sale ? "Reverse receipt" : "Reverse payment";
@@ -1149,7 +1198,7 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
     <>
       {dialog}
       <Header
-        label={sale ? "Sales" : "Purchases"}
+        label={p.origin?.label ?? (sale ? "Sales invoices" : "Purchase bills")}
         back={back}
         title={d.number || (sale ? "Draft invoice" : "Draft purchase bill")}
       >
@@ -1199,11 +1248,6 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                         : "Paid in full"}
             </p>
           </div>
-          {sale && canPost && (open || (draft && d.recurringSourceId)) && (
-            <div className="bl-box bl-recurring">
-              <RecurringSales key={d.id} p={p} source={d} />
-            </div>
-          )}
           {sale && open && (
             <div className="bl-box bl-portal">
               <button
@@ -1214,15 +1258,37 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                 E-invoice &amp; e-way bills <ArrowRight size={13} aria-hidden="true" />
               </button>
               <p>
-                {hasActivePortalReferences
-                  ? `Active locally · ${Array.from(activePortalKinds, (kind) =>
-                      kind === "irn" ? "IRN" : "E-way bill",
-                    ).join(", ")}`
-                  : "No active local references"}
+                {hasIrn
+                  ? "IRN recorded"
+                  : !p.member && !ewayBills.length
+                    ? "Add an IRN in the register to generate an e-way bill."
+                    : "No active IRN recorded"}
               </p>
-              {hasActivePortalReferences && (
-                <p id="bl-portal-void">Voiding is blocked while these references are active.</p>
+              {ewayBills.length === 1 && ewayBills[0] && (
+                <p className="tabular-nums">
+                  E-way bill {ewayBills[0].number}
+                  {ewayBills[0].validThrough && (
+                    <span className="block">
+                      Valid through {displayDate(ewayBills[0].validThrough)}
+                    </span>
+                  )}
+                </p>
               )}
+              {ewayBills.length > 1 && <p>{ewayBills.length} e-way bills recorded</p>}
+              {!p.member && hasIrn && !ewayBills.length && (
+                <Button
+                  className="mt-3 w-full"
+                  disabled={busy}
+                  onClick={() => go({ page: "portal", invoiceId: d.id, generateFrom: "invoice" })}
+                >
+                  <Truck aria-hidden="true" /> Generate e-way bill
+                </Button>
+              )}
+            </div>
+          )}
+          {sale && canPost && (open || (draft && d.recurringSourceId)) && (
+            <div className="bl-box bl-recurring">
+              <RecurringSales key={d.id} p={p} source={d} />
             </div>
           )}
           {d.quotationId && (
@@ -1316,16 +1382,23 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
             </div>
           )}
           {canPost && (draft || (open && !d.paid && !d.credited)) && (
-            <Button
-              variant="outline"
-              className="bl-danger"
-              disabled={busy || hasActivePortalReferences}
-              aria-describedby={hasActivePortalReferences ? "bl-portal-void" : undefined}
-              onClick={remove}
-            >
-              <Trash2 />
-              {draft ? "Delete draft" : sale ? "Void invoice" : "Void bill"}
-            </Button>
+            <div className="grid gap-2">
+              <Button
+                variant="outline"
+                className="bl-danger"
+                disabled={busy || hasActivePortalReferences}
+                aria-describedby={hasActivePortalReferences ? "bl-portal-void" : undefined}
+                onClick={remove}
+              >
+                <Trash2 />
+                {draft ? "Delete draft" : sale ? "Void invoice" : "Void bill"}
+              </Button>
+              {hasActivePortalReferences && (
+                <p id="bl-portal-void" className="text-xs text-muted-foreground">
+                  An active IRN or e-way bill prevents voiding this invoice.
+                </p>
+              )}
+            </div>
           )}
         </aside>
       </div>
@@ -1598,7 +1671,7 @@ function Studio({ p }: { p: ScreenProps }) {
     </>
   );
 }
-export function Billing(p: ScreenProps) {
+export function Billing(p: BillingProps) {
   const r = p.route;
   if (r.page !== "compose" && r.page !== "invoice" && r.page !== "template") return null;
   if (r.page === "template" && p.member) return null;

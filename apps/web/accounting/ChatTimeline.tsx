@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { parseChatMarkdown } from "@t3tools/shared/markdownPipeline";
+import { ChatAttachment } from "./ChatAttachment";
 import { ChatActivity, type Running } from "./ChatActivity";
 import type { Turn } from "./conversations";
 import type { Route } from "./books";
@@ -95,6 +96,10 @@ function CopyMessage({ text }: { text: string }) {
 }
 
 export function ChatTimeline({
+  previews,
+  pendingFile,
+  inline,
+  children,
   turns,
   waiting,
   activity,
@@ -104,6 +109,10 @@ export function ChatTimeline({
   edit,
   reply,
 }: {
+  previews: ReadonlyMap<string, File>;
+  pendingFile: File | undefined;
+  inline: boolean;
+  children?: ReactNode;
   turns: Turn[];
   waiting: string;
   activity: Running | undefined;
@@ -114,6 +123,7 @@ export function ChatTimeline({
   reply: (answer: string) => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const [away, setAway] = useState(false);
   const jump = () => {
@@ -123,8 +133,12 @@ export function ChatTimeline({
   useLayoutEffect(() => {
     if (!visible) return;
     const el = panel.current;
+    if (inline) {
+      anchor.current?.scrollIntoView({ block: "start" });
+      return;
+    }
     if (el && (waiting || (turns.length && followLatest.current))) el.scrollTop = el.scrollHeight;
-  }, [visible, turns.length, waiting]);
+  }, [visible, turns.length, waiting, inline]);
   return (
     <>
       <div
@@ -143,11 +157,17 @@ export function ChatTimeline({
             <article key={t.id}>
               <div className="rt-prompt">
                 <div data-user-message-bubble="" className="aa-question" dir="auto">
-                  {t.attachment && (
-                    <small>
-                      <Paperclip size={13} />
-                      {t.attachment}
-                    </small>
+                  {previews.has(t.id) ? (
+                    <div>
+                      <ChatAttachment file={previews.get(t.id)!} />
+                    </div>
+                  ) : (
+                    t.attachment && (
+                      <small>
+                        <Paperclip size={13} />
+                        {t.attachment}
+                      </small>
+                    )
                   )}
                   {t.question}
                 </div>
@@ -219,9 +239,19 @@ export function ChatTimeline({
               </div>
             </article>
           ))}
+          {inline && (
+            <div ref={anchor} className="aa-inline">
+              {children}
+            </div>
+          )}
           {waiting && (
             <article>
               <div className="aa-question" data-user-message-bubble="" dir="auto">
+                {pendingFile && (
+                  <div>
+                    <ChatAttachment file={pendingFile} />
+                  </div>
+                )}
                 {waiting}
               </div>
               {activity && <ChatActivity work={activity} />}

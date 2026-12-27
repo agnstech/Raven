@@ -24,6 +24,16 @@ import "./advances.css";
 type AdvanceRoute = Extract<Route, { page: "advances" }>;
 type Kind = Advance["kind"];
 const register = { page: "advances" } as const;
+// The shell remounts on navigation. Keep filters only for the exact register/detail round trip.
+const registerVisits = new WeakMap<
+  AdvanceRoute,
+  {
+    origin: AdvanceRoute;
+    query: string;
+    kind: Kind | "";
+    status: string;
+  }
+>();
 const notice = "Raven records payments and does not calculate GST on advances.";
 const methodName = (method: Advance["method"]) => (method === "bank" ? "Bank / UPI" : "Cash");
 const partyRole = (kind: Kind) => (kind === "sale" ? "customer" : "supplier");
@@ -48,9 +58,10 @@ function Register({
   invoice?: Invoice;
 }) {
   const { books, go } = p;
-  const [query, search] = useState("");
-  const [kind, setKind] = useState<Kind | "">(invoice?.kind ?? route.kind ?? "");
-  const [status, setStatus] = useState(invoice ? "available" : "");
+  const visit = registerVisits.get(route);
+  const [query, search] = useState(visit?.query ?? "");
+  const [kind, setKind] = useState<Kind | "">(visit?.kind ?? invoice?.kind ?? route.kind ?? "");
+  const [status, setStatus] = useState(visit?.status ?? (invoice ? "available" : ""));
   const partyId = invoice?.partyId ?? route.partyId;
   const parties = new Map(books.parties.map((party) => [party.id, party.name]));
   const term = query.trim().toLowerCase();
@@ -65,7 +76,13 @@ function Register({
         return false;
       if (
         term &&
-        ![parties.get(a.partyId), a.reference, a.date, methodName(a.method)].some(matches) &&
+        ![
+          parties.get(a.partyId),
+          a.reference,
+          a.date,
+          displayDate(a.date),
+          methodName(a.method),
+        ].some(matches) &&
         !a.events.some(
           (e) => matches(e.reference) || (e.type === "apply" && matches(numbers?.get(e.invoiceId))),
         )
@@ -92,7 +109,11 @@ function Register({
     }
   }
   function openAdvance(id: string) {
-    go({ ...register, id, ...(invoice && { invoiceId: invoice.id }) });
+    const detail = { ...route, id };
+    const visit = { origin: { ...route }, query, kind, status };
+    registerVisits.set(detail, visit);
+    registerVisits.set(visit.origin, visit);
+    go(detail);
   }
   return (
     <div className="ac av">
@@ -806,8 +827,17 @@ function Detail({ p, advance }: { p: ScreenProps; advance: Advance }) {
   return (
     <div className="ac av">
       <div>
-        <InlineButton tone="muted" onClick={() => go(register)}>
-          <ArrowLeft size={14} /> All advances
+        <InlineButton
+          tone="muted"
+          onClick={() =>
+            go(
+              p.route.page === "advances"
+                ? (registerVisits.get(p.route)?.origin ?? register)
+                : register,
+            )
+          }
+        >
+          <ArrowLeft size={14} /> Advance register
         </InlineButton>
       </div>
       <header className="ac-row">
@@ -1051,7 +1081,7 @@ export function AdvancesPage(p: ScreenProps) {
       <Editor
         p={p}
         entry={{ mode: "apply", advance, invoice }}
-        back={() => go({ ...register, invoiceId: invoice.id })}
+        back={() => go(registerVisits.get(route)?.origin ?? { ...register, invoiceId: invoice.id })}
       />
     );
   if (advance) return <Detail p={p} advance={advance} />;

@@ -107,6 +107,7 @@ it("keeps filter order, chart month precedence, and the overdue balance and date
     [],
   );
   const asOf = "2026-03-16";
+  expect(ids(filterRecentTransactions(rows, "Drafts", "", asOf))).toEqual(["draft"]);
   expect(ids(filterRecentTransactions(rows, "Sales", "", asOf))).toEqual([
     "credit",
     "void",

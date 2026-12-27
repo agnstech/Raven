@@ -293,7 +293,7 @@ export function DayBook(p: ScreenProps) {
             disabled={pending || !rows.length}
             onClick={() => download(rows, p.books.company.name, from, to)}
           >
-            <Download /> Export CSV
+            <Download /> {filtered ? "Export filtered CSV" : "Export CSV"}
           </Button>
         </div>
       </header>
@@ -415,6 +415,13 @@ export function DayBook(p: ScreenProps) {
               </Button>
             )}
           </div>
+          {filtered && (
+            <small className="day-filter-scope" role="status">
+              {pending
+                ? "Updating entries..."
+                : "Totals and CSV include matching entries only. Cash, bank and running balances include all entries in the period."}
+            </small>
+          )}
           <div className="ac-row" aria-busy={pending}>
             <h2>
               {filtered ? rows.length + " of " : ""}

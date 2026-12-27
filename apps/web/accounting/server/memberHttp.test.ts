@@ -85,13 +85,13 @@ NodeTest.test("service enforces staff permissions through the HTTP API", async (
   const target = sessions.find((session) => session.member?.id === member.id);
   NodeAssert.ok(target);
   const staff = await login();
-  await api(staff, "gst/lookup", 403);
-  await api(staff, "gst/lookup", 403, {});
-  await api("", "gst/lookup", 401);
-  const config = await (await api(owner, "gst/lookup", 200)).json();
-  NodeAssert.deepEqual(Object.keys(config), ["configured"]);
-  NodeAssert.equal(typeof config.configured, "boolean");
-  await api(owner, "gst/lookup", 403, { gstin: "29ACGPI2251K1ZJ" });
+  const gstPath = "gst?companyId=" + companyId;
+  for (const action of ["status", "connect", "disconnect", "lookup", "ewayStatus", "generate"])
+    await api(staff, gstPath, 403, { action });
+  await api("", gstPath, 401, { action: "status" });
+  const config = await (await api(owner, gstPath, 200, { action: "status" })).json();
+  NodeAssert.deepEqual(Object.keys(config).sort(), ["provider", "sandbox", "supported"]);
+  await api(owner, gstPath, 403, { action: "lookup", gstin: "29ACGPI2251K1ZJ" });
   await api(staff, "sessions", 403, { id: target.id });
   await api(owner, "sessions", 200, { id: target.id });
   await api(owner, "sessions", 404, { id: target.id });

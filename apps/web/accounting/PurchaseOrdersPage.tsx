@@ -52,6 +52,10 @@ function Register({ books, go, member }: ScreenProps) {
   const when = today();
   const pastExpectedDate = (order: PurchaseOrder) =>
     order.status === "confirmed" && !!order.expectedDate && order.expectedDate < when;
+  const matchingItem = (record: PurchaseOrder) =>
+    term
+      ? record.items.find((line) => line.description.toLowerCase().includes(term))?.description
+      : undefined;
   const matches = books.orders
     .filter(
       (order) =>
@@ -60,7 +64,7 @@ function Register({ books, go, member }: ScreenProps) {
           [order.number, order.party.name, order.reference].some((value) =>
             value.toLowerCase().includes(term),
           ) ||
-          order.items.some((line) => line.description.toLowerCase().includes(term))),
+          !!matchingItem(order)),
     )
     .reverse();
   const unfinished = [
@@ -112,6 +116,21 @@ function Register({ books, go, member }: ScreenProps) {
           </ControlSelect>
         </div>
       )}
+      {(term || filter) && matches.length > 0 && (
+        <div className="ac-tools">
+          <small role="status">
+            {matches.length} of {books.orders.length} orders
+          </small>
+          <InlineButton
+            onClick={() => {
+              search("");
+              select("");
+            }}
+          >
+            Clear filters
+          </InlineButton>
+        </div>
+      )}
       {matches.length ? (
         <div
           role="region"
@@ -130,32 +149,36 @@ function Register({ books, go, member }: ScreenProps) {
               </tr>
             </thead>
             <tbody>
-              {matches.map((order) => (
-                <tr key={order.id}>
-                  <td>
-                    <InlineButton onClick={() => go({ ...list, id: order.id })}>
-                      {order.number}
-                    </InlineButton>
-                    <small className="block">{displayDate(order.date)}</small>
-                  </td>
-                  <td>
-                    <InlineButton tone="muted" onClick={() => go({ ...list, id: order.id })}>
-                      <bdi>{order.party.name}</bdi>
-                    </InlineButton>
-                    {order.reference && <small className="block">{order.reference}</small>}
-                  </td>
-                  <td>
-                    {order.expectedDate ? displayDate(order.expectedDate) : "—"}
-                    {pastExpectedDate(order) && (
-                      <span className="block text-xs text-loss">Past expected date</span>
-                    )}
-                  </td>
-                  <td>
-                    <Badge order={order} />
-                  </td>
-                  <td className="ac-num">{money(order.total)}</td>
-                </tr>
-              ))}
+              {matches.map((order) => {
+                const item = matchingItem(order);
+                return (
+                  <tr key={order.id}>
+                    <td>
+                      <InlineButton onClick={() => go({ ...list, id: order.id })}>
+                        {order.number}
+                      </InlineButton>
+                      <small className="block">{displayDate(order.date)}</small>
+                    </td>
+                    <td>
+                      <InlineButton tone="muted" onClick={() => go({ ...list, id: order.id })}>
+                        <bdi>{order.party.name}</bdi>
+                      </InlineButton>
+                      {order.reference && <small className="block">{order.reference}</small>}
+                      {item && <small className="qt-match">Item · {item}</small>}
+                    </td>
+                    <td>
+                      {order.expectedDate ? displayDate(order.expectedDate) : "—"}
+                      {pastExpectedDate(order) && (
+                        <span className="block text-xs text-loss">Past expected date</span>
+                      )}
+                    </td>
+                    <td>
+                      <Badge order={order} />
+                    </td>
+                    <td className="ac-num">{money(order.total)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -382,6 +405,10 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
         </Button>
       </div>
       {error && <p className="text-destructive">{error}</p>}
+      <p className="text-sm text-muted-foreground">
+        Choose a supplier, check delivery dates and add items. Save a draft to review before
+        confirming the order.
+      </p>
       <fieldset ref={editor} disabled={busy} className="qt-editor">
         <div className="qt-fields">
           <div className="grid min-w-0 gap-1.5">
@@ -470,7 +497,11 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
           {form.rows.map((row, i) => {
             const value = calculate([items[i]!]);
             return (
-              <div className="qt-line" key={row.key}>
+              <div
+                className="qt-line"
+                key={row.key}
+                data-invalid={error && (!row.description.trim() || !value) ? true : undefined}
+              >
                 <div className="qt-item">
                   {row.itemId && (
                     <small className="col-span-full">

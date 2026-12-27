@@ -1,3 +1,8 @@
+// The GST portal dates receipts in India regardless of the workstation's time zone.
+export function indiaDate(daysAgo = 0) {
+  return new Date(Date.now() + 330 * 60_000 - daysAgo * 86_400_000).toISOString().slice(0, 10);
+}
+
 type Reference = {
   invoiceId: string;
   kind: "irn" | "eway";

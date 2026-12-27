@@ -60,6 +60,8 @@ export class LocalAccess {
         companyId TEXT NOT NULL, salt TEXT NOT NULL, verifier BLOB NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS clients (company TEXT PRIMARY KEY, digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS gst_keys (company TEXT PRIMARY KEY, wrapped BLOB NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS gst_dispatch (identity TEXT PRIMARY KEY, receipt BLOB) STRICT;
       CREATE TABLE IF NOT EXISTS backup_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS live_protection (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL, wrapped BLOB NOT NULL, state TEXT NOT NULL, fingerprint TEXT) STRICT;
       CREATE TABLE IF NOT EXISTS idle_policy (id INTEGER PRIMARY KEY CHECK(id=1), minutes INTEGER NOT NULL);`);
@@ -72,6 +74,25 @@ export class LocalAccess {
   }
   get enabled() {
     return !!this.db.prepare("SELECT 1 FROM owner").get();
+  }
+  gstKey(company: string) {
+    const key = this.db
+      .prepare("SELECT wrapped FROM gst_keys WHERE company=?")
+      .get(company)?.wrapped;
+    if (key instanceof Uint8Array) return key;
+  }
+  setGstKey(company: string, key?: Uint8Array) {
+    if (key) this.db.prepare("INSERT OR REPLACE INTO gst_keys VALUES(?,?)").run(company, key);
+    else this.db.prepare("DELETE FROM gst_keys WHERE company=?").run(company);
+  }
+  dispatch(irn: string) {
+    const row = this.db
+      .prepare("SELECT receipt FROM gst_dispatch WHERE identity=?")
+      .get(digest(irn));
+    return row?.receipt instanceof Uint8Array ? row.receipt : row ? null : undefined;
+  }
+  recordDispatch(irn: string, receipt: Uint8Array | null) {
+    this.db.prepare("INSERT OR REPLACE INTO gst_dispatch VALUES(?,?)").run(digest(irn), receipt);
   }
   backupProtection(): BackupProtection | undefined {
     const row = this.db
@@ -354,7 +375,7 @@ export class LocalAccess {
             409,
           );
         this.db.exec(
-          "BEGIN IMMEDIATE; DELETE FROM clients; DELETE FROM idle_policy; DELETE FROM owner; COMMIT;",
+          "BEGIN IMMEDIATE; DELETE FROM clients; DELETE FROM gst_keys; DELETE FROM idle_policy; DELETE FROM owner; COMMIT;",
         );
         this.minutes = 0;
         this.lock();

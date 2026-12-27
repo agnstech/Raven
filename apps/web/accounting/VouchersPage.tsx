@@ -24,6 +24,7 @@ import {
   type VoucherKind,
   type VoucherLine,
 } from "./vouchers";
+import { rateText } from "./inventory";
 import { PagedRegister } from "./PagedRegister";
 import { ControlSelect } from "./ControlSelect";
 import { useConfirmation } from "./Common";
@@ -218,6 +219,13 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
   const invalid = lines.findIndex(
     ({ debit, credit }) => !((debit > 0 && credit === 0) || (credit > 0 && debit === 0)),
   );
+  const blankLine = rows.findIndex((row) => !row.debit && !row.credit);
+  const canFill =
+    !pair &&
+    safe &&
+    debit !== credit &&
+    blankLine >= 0 &&
+    lines.every((line, index) => index === blankLine || line.debit > 0 !== line.credit > 0);
   const balanced = safe && invalid < 0 && debit === credit;
   async function post(voucher: VoucherInput) {
     fail("");
@@ -437,6 +445,27 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
           </p>
         )}
         {error && <p role="alert">{error}</p>}
+        {canFill && (
+          <button
+            type="button"
+            className="ac-link"
+            onClick={() =>
+              update({
+                rows: rows.map((row, index) =>
+                  index === blankLine
+                    ? {
+                        ...row,
+                        [debit > credit ? "credit" : "debit"]: rateText(Math.abs(debit - credit)),
+                      }
+                    : row,
+                ),
+              })
+            }
+          >
+            Fill line {blankLine + 1} with {money(Math.abs(debit - credit))}{" "}
+            {debit > credit ? "credit" : "debit"}
+          </button>
+        )}
         <div className="ac-row vo-footer">
           <div className="ac-tools" role="status">
             <small>
@@ -628,7 +657,15 @@ const VoucherResults = memo(function VoucherResults({
 });
 
 function voucherSearchText(v: Voucher) {
-  return [v.memo, v.reference, kinds[v.kind], v.date, v.id, ...v.lines.map((line) => line.account)]
+  return [
+    v.memo,
+    v.reference,
+    kinds[v.kind],
+    v.date,
+    displayDate(v.date),
+    v.id,
+    ...v.lines.map((line) => line.account),
+  ]
     .join(" ")
     .toLowerCase();
 }

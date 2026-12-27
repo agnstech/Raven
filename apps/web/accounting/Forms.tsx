@@ -121,11 +121,12 @@ function useSave(action: (data: FormData, form: HTMLFormElement) => Promise<void
 }
 
 export function ContactDialog({
+  companyId,
   action,
   save,
   busy,
   close,
-}: { action: ContactAction; close: () => void } & SaveProps) {
+}: { companyId: string; action: ContactAction; close: () => void } & SaveProps) {
   const { party, onSaved, role } = action;
   const [type, set] = useState<Party["role"]>(party?.role ?? role ?? "customer");
   const [name, setName] = useState(party?.name ?? "");
@@ -174,7 +175,13 @@ export function ContactDialog({
           check={gstin}
         />
         {gstin.kind === "standard" && (
-          <GstLookup key={gstin.taxId} gstin={gstin.taxId} name={name} apply={setName} />
+          <GstLookup
+            companyId={companyId}
+            key={gstin.taxId}
+            gstin={gstin.taxId}
+            name={name}
+            apply={setName}
+          />
         )}
         <ErrorNote text={error} />
         <footer className="flex justify-end gap-2">
@@ -223,7 +230,7 @@ function PaymentForm({ invoice: d, suggestion, payments, save, busy, close }: Pa
     );
   const { error, submit } = useSave(async (data) => {
     if (busy) return;
-    if (!amountValid) throw new Error("Enter a valid amount up to " + formatPaise(open));
+    if (!amountValid || !dateValid) return;
     if (duplicate && !data.has("acknowledgeDuplicate"))
       throw new Error("Acknowledge the possible duplicate before confirming.");
     await save({
@@ -254,11 +261,19 @@ function PaymentForm({ invoice: d, suggestion, payments, save, busy, close }: Pa
             size="lg"
             inputMode="decimal"
             required
+            aria-invalid={!!value && !amountValid}
             value={value}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setValue(e.target.value)}
           />
         </label>
+        {value && !amountValid && (
+          <p role="alert" className="text-sm text-destructive">
+            {amount > open
+              ? "Amount exceeds the outstanding balance of " + formatPaise(open) + "."
+              : "Enter a positive amount with up to two decimal places."}
+          </p>
+        )}
         {amount !== open && (
           <button
             type="button"
@@ -329,7 +344,7 @@ function PaymentForm({ invoice: d, suggestion, payments, save, busy, close }: Pa
           <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button disabled={busy} type="submit">
+          <Button disabled={busy || !amountValid || !dateValid} type="submit">
             {sale ? "Confirm receipt" : "Confirm payment"}
           </Button>
         </footer>

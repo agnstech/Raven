@@ -484,7 +484,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
             <>
               {dateError && <p role="alert">{dateError}</p>}
               <label className="nt-wide">
-                Reason for return
+                Reason for return (required)
                 <Input
                   size="lg"
                   value={reason}
@@ -539,7 +539,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
                     disabled={busy}
                     onClick={() => update({ quantities: [] })}
                   >
-                    Clear
+                    Clear quantities
                   </InlineButton>
                 )}
                 {invoice.paid === 0 && (
@@ -645,17 +645,22 @@ function Editor({ p, source }: { p: ScreenProps; source: Invoice | undefined }) 
             )}
           </div>
           <div className="ac-row">
-            <small>
-              {amount && !reason.trim()
-                ? "Enter a reason to review this note."
-                : "Number assigned on issue"}
+            <small className="nt-review-hint" role="status">
+              {dateError ||
+                (problem
+                  ? "Check the return quantities above."
+                  : !amount
+                    ? "Enter a return quantity for at least one item."
+                    : !reason.trim()
+                      ? "Enter a reason to review this note."
+                      : "Number assigned on issue")}
             </small>
             <div className="ac-tools">
               <Button variant="outline" onClick={back} disabled={busy}>
                 Cancel
               </Button>
               <Button disabled={!ready || busy} onClick={() => setReview(true)}>
-                Review note <ArrowRight />
+                Review {name} <ArrowRight />
               </Button>
             </div>
           </div>

@@ -143,3 +143,22 @@
     max-height: 66dvh;
   }
 }
+.capture-chat {
+  margin-block: 16px;
+  font-size: 14px;
+  padding: 14px;
+  border: 1px solid #39393e;
+  border-radius: 14px;
+  background: #19191c;
+}
+.capture-chat > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  font-weight: 600;
+}
+.capture-chat .bl-root {
+  padding-bottom: 0;
+}

@@ -32,11 +32,11 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
   },
   {
     title: "Check GSTIN registration",
-    keywords: "lookup verify legal trade name GSTIN Sandbox contact API",
+    keywords: "lookup verify legal trade name GSTIN GST provider GSTINAPI.in Sandbox owner API key",
     page: "settings",
-    section: "connections",
+    section: "gstProvider",
     steps:
-      "Settings → Connections → GSTIN lookup. Configure Sandbox on the server and sign in as owner. In Contacts, enter a regular GSTIN, approve the lookup and review the name and status. Provider charges may apply.",
+      "On Windows, set an owner passphrase → Settings → GST provider → verify the GSTINAPI.in key with a sample and save for this company. DPAPI protects the key. Removing the passphrase deletes saved keys. Ask Chat to look up a GSTIN, approve the live lookup and check the name and status. Charges may apply.",
   },
   {
     title: "Add a customer or supplier",
@@ -88,7 +88,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft link stock inventory SKU",
     page: "capture",
     steps:
-      "Chat → + → Upload supplier bill, or Purchase bills → Capture bill from file. Auto and Full access can save matching single-sheet Chat uploads as drafts. Images and single-page PDFs require separate sharing approval and an optional draft check. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
+      "Chat → + → Image / bill → Prepare bill, or Purchase bills → Capture bill from file. Auto and Full access can save matching single-sheet Chat uploads as drafts. Images and single-page PDFs require separate sharing approval and an optional draft check. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Bill import reads spreadsheets locally. Asking a model a question about a spreadsheet shares its contents. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
   },
   {
     title: "Refresh shared books without losing draft edits",
@@ -239,12 +239,19 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Ask Chat “Check GST this month” or “Check GST last month” for local figures and exceptions. Follow GST review to that period. Compare net sales and purchases to ledger. Export GSTR-1 or GSTR-3B workpaper CSV. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
   },
   {
+    title: "Generate or cancel an e-way bill",
+    keywords: "eway live IRN transporter road rail air ship GST provider cancellation",
+    page: "portal",
+    steps:
+      "Open an issued sales invoice → Generate e-way bill. Record its IRN in E-invoice & e-way bills first. Check the invoice and registered addresses. Choose road, rail, air or ship, automatic or manual distance and an optional transporter. Verify the document date, which defaults to today in India. Review is local. Only the owner can approve live, chargeable generation with one-use e-invoice API credentials. Verify and save the receipt. Cancellation uses separate e-way credentials within 24 hours, subject to portal rules. Live validation is pending.",
+  },
+  {
     title: "Record an IRN or e-way bill",
     keywords:
       "e-invoice eway portal IRN GSTIN offline reference acknowledgement vehicle cancellation",
     page: "portal",
     steps:
-      "E-invoice & e-way bills → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Raven only records references locally.",
+      "E-invoice & e-way bills → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Marking inactive does not cancel a bill on the portal.",
   },
   {
     title: "Match GSTR-2B",
@@ -322,12 +329,19 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Start Ollama with a model → Settings → AI providers → Refresh. Or use Browser → Download on-device AI if supported. Select in Chat.",
   },
   {
+    title: "Ask about an image",
+    keywords: "chat photo upload attach picture thumbnail vision model send prepare bill",
+    page: "home",
+    steps:
+      "Chat → + offers Image / bill, File and Records. Choose Image / bill for a photo. Send it alone to keep the thumbnail local and Raven will ask what you need. With a question, Send shares that one image and question with the selected image-capable model. Choose Prepare bill to start bill review inline. It never starts automatically for a photo.",
+  },
+  {
     title: "Ask about your books",
     keywords:
       "chat assistant context attach file select screen invoice totals open documents privacy",
     page: "home",
     steps:
-      "Chat defaults to No records. Use Pick from page for a figure or row, or Add to chat → Choose accounting records for Business totals, Open documents (20 unpaid max) or Current document. Review data and provider before sharing.",
+      "Chat defaults to No records. Use Pick from page for a figure or row, or + → Records for Business totals, Open documents (20 unpaid max) or Current document. Review data and provider before sharing.",
   },
   {
     title: "Ask about your books on this PC",

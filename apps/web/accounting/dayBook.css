@@ -212,3 +212,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.day-book .day-filter-scope {
+  margin-block: -3px;
+  color: var(--dim);
+  line-height: 1.5;
+}

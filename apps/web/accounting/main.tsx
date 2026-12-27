@@ -1,4 +1,5 @@
 import {
+  Activity,
   lazy,
   Suspense,
   StrictMode,
@@ -212,7 +213,11 @@ function Find({
     commandLink("Import from TallyPrime or BUSY", { page: "settings", section: "import" }),
     commandLink("Bank statement · PDF or CSV", { page: "banking" }),
     commandLink("Company details and GSTIN", { page: "settings", section: "company" }),
-    commandLink("Connections · GSTIN lookup and MCP", { page: "settings", section: "connections" }),
+    commandLink("GST provider · GSTINAPI.in, lookup and e-way bills", {
+      page: "settings",
+      section: "gstProvider",
+    }),
+    commandLink("Connections · MCP", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
   ].filter((option) => !member || canOpen(member, option.route));
@@ -404,6 +409,14 @@ function Shell({
   }
   const [styleRevision, setStyleRevision] = useState(0);
   const [route, navigate] = useState<Route>(home);
+  const [origin, setOrigin] = useState<{
+    route: Route;
+    label: string;
+    top: number;
+    focus: HTMLElement | null;
+  }>();
+  const restore = useRef<typeof origin>(undefined);
+  const register = origin?.route ?? route;
   const { stale, backupFailed } = useWorkspaceSync(books.company.id, books.revision);
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
@@ -472,7 +485,7 @@ function Shell({
       (!busy && window.confirm("Discard this bill review and its file?"))
     );
   }
-  function go(next: Route, finishedCapture = false) {
+  const go = useStableCallback((next: Route, finishedCapture = false) => {
     if (member && !canOpen(member, next)) {
       deny(
         "This action isn’t available to your " +
@@ -490,12 +503,48 @@ function Shell({
       return;
     if (next.page === "settings") setSettings(next);
     else {
+      const enteringShipment = next.page === "portal" && next.generateFrom === "invoice";
+      const leavingShipment = route.page === "portal" && route.generateFrom === "invoice";
+      if (next.page === "invoice" || next.page === "compose" || enteringShipment) {
+        if (route.page !== "invoice" && route.page !== "compose" && !leavingShipment) {
+          const focus = document.activeElement;
+          const source = [
+            "home",
+            "sales",
+            "purchases",
+            "daybook",
+            "ageing",
+            "party",
+            "payments",
+            "ledger",
+            "reports",
+            "gst",
+            "portal",
+            "audit",
+            "inventory",
+          ].includes(route.page);
+          setOrigin(
+            source && label
+              ? {
+                  route,
+                  label: route.page === "party" ? "Contact" : label,
+                  top: content.current?.scrollTop ?? 0,
+                  focus:
+                    focus instanceof HTMLElement && content.current?.contains(focus) ? focus : null,
+                }
+              : undefined,
+          );
+        }
+      } else {
+        restore.current = next === origin?.route ? origin : undefined;
+        setOrigin(undefined);
+      }
       setSettings(undefined);
       navigate(next);
     }
     showDrawer(false);
     setModal(undefined);
-  }
+  });
   function toggle() {
     if (mobile) {
       showDrawer(!drawer);
@@ -575,7 +624,10 @@ function Shell({
     return () => document.removeEventListener("keydown", shortcut);
   }, [shortcut]);
   useLayoutEffect(() => {
-    content.current?.scrollTo(0, 0);
+    const previous = restore.current;
+    restore.current = undefined;
+    content.current?.scrollTo(0, previous?.top ?? 0);
+    if (previous?.focus?.isConnected) previous.focus.focus({ preventScroll: true });
     document.title = company.name + " · " + (label ?? route.page) + " · Raven";
   }, [route, company.name, label]);
   const links = sidebarLinks.filter(({ page }) =>
@@ -781,6 +833,17 @@ function Shell({
         <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">
             <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
+              <Activity mode={origin ? "hidden" : "visible"}>
+                {register.page === "home" ? (
+                  <Overview {...p} route={register} />
+                ) : register.page === "sales" || register.page === "purchases" ? (
+                  <DocumentList
+                    key={register.page + (register.filter ?? "")}
+                    {...p}
+                    route={register}
+                  />
+                ) : null}
+              </Activity>
               {route.page === "daybook" ? (
                 <DayBook {...p} />
               ) : route.page === "portal" ? (
@@ -847,14 +910,12 @@ function Shell({
                 <AuditPage {...p} />
               ) : route.page === "import" ? (
                 <ImportPage {...p} />
-              ) : route.page === "home" ? (
-                <Overview {...p} />
-              ) : route.page === "sales" || route.page === "purchases" ? (
-                <DocumentList key={route.page + (route.filter ?? "")} {...p} />
-              ) : route.page === "template" ||
+              ) : route.page === "home" ||
+                route.page === "sales" ||
+                route.page === "purchases" ? null : route.page === "template" ||
                 route.page === "compose" ||
                 route.page === "invoice" ? (
-                <Billing key={refreshed + ":" + styleRevision} {...p} />
+                <Billing key={refreshed + ":" + styleRevision} {...p} {...(origin && { origin })} />
               ) : (
                 <Accounts {...p} />
               )}
@@ -1047,6 +1108,7 @@ function Shell({
       {typeof modal === "object" &&
         ("contact" in modal ? (
           <ContactDialog
+            companyId={books.company.id}
             action={modal.contact}
             close={() => setModal(undefined)}
             save={save}

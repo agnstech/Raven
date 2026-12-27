@@ -151,6 +151,14 @@ button.gst-held[aria-expanded="true"] svg {
 .gst-filters .control-select {
   width: 180px;
 }
+.gst-held-filters {
+  margin-top: 10px;
+}
+.gst-held-filters .control-select {
+  flex: 2 1 320px;
+  min-width: 0;
+  max-width: 100%;
+}
 .gst-register {
   overflow: hidden;
 }

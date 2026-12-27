@@ -190,6 +190,20 @@
   width: min(340px, 100%);
   margin-top: 0;
 }
+.bl-party-balance {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bl-last-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  overflow-wrap: anywhere;
+}
 .bl-stock small {
   color: #b8b8c0;
   font-size: 12px;
@@ -753,4 +767,10 @@
 .bl-source > :nth-child(2) {
   flex: 1 1 240px;
   min-width: 0;
+}
+
+.bl-line[data-invalid] {
+  outline: 1px solid var(--destructive, #f87171);
+  outline-offset: 4px;
+  border-radius: 6px;
 }

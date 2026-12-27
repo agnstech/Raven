@@ -30,6 +30,7 @@ export interface Turn {
   provider: string;
   scope: Scope;
   error?: boolean;
+  incompleteLinks?: boolean;
   attachment?: string;
   documentId?: string;
   invoiceMode?: boolean;
@@ -49,41 +50,146 @@ function empty(choice: Selection = initialSelection): Thread {
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- This identifier stays in the local browser.
   return { id: crypto.randomUUID(), title: "New thread", turns: [], choice };
 }
-function validThread(t: Thread) {
-  return (
-    typeof t?.id === "string" &&
-    typeof t.title === "string" &&
-    typeof t.choice?.provider === "string" &&
-    typeof t.choice.model === "string" &&
-    typeof t.choice.effort === "string" &&
-    Array.isArray(t.turns) &&
-    t.turns.every(
-      (turn) =>
-        typeof turn?.id === "string" &&
-        typeof turn.question === "string" &&
-        typeof turn.answer?.text === "string" &&
-        Array.isArray(turn.answer.links) &&
-        turn.answer.links.every(
-          (link) => typeof link?.label === "string" && typeof link.route?.page === "string",
-        ),
-    )
-  );
+interface HistoryRead {
+  store: Store;
+  raw: string | null | undefined;
+  recovered?: boolean;
+  warning?: string;
 }
-function read(key: string): { store: Store; raw: string | null | undefined } {
+
+export function readHistory(key: string): HistoryRead {
   const t = empty();
   const store = { current: t.id, threads: [t] };
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return { store, raw };
-    const data: Store = JSON.parse(raw);
-    if (Array.isArray(data?.threads) && data.threads.length && data.threads.every(validThread)) {
-      if (!data.threads.some((x) => x.id === data.current)) data.current = data.threads[0]!.id;
-      return { store: data, raw };
-    }
+    raw = localStorage.getItem(key);
   } catch {
-    // A corrupted or inaccessible history must never be replaced with an empty one.
+    return {
+      store,
+      raw: undefined,
+      warning: "Cannot access browser storage. New messages are temporary.",
+    };
   }
-  return { store, raw: undefined };
+  if (raw === null) return { store, raw };
+  const unreadable = {
+    store,
+    raw,
+    recovered: true,
+    warning: "Started a new chat. Your unreadable history is preserved in this browser.",
+  };
+  let data: Store;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return unreadable;
+  }
+  if (!Array.isArray(data?.threads)) return unreadable;
+  if (!data.threads.length) return { store: { ...data, ...store }, raw };
+
+  let recovered = false;
+  const threads: Thread[] = [];
+  for (const thread of data.threads) {
+    if (typeof thread?.id !== "string" || !Array.isArray(thread.turns)) {
+      recovered = true;
+      continue;
+    }
+    const choice = thread.choice;
+    const validChoice =
+      typeof choice?.provider === "string" &&
+      typeof choice.model === "string" &&
+      typeof choice.effort === "string";
+    if (!validChoice || typeof thread.title !== "string") recovered = true;
+    const turns: Turn[] = [];
+    for (const turn of thread.turns) {
+      if (
+        typeof turn?.id !== "string" ||
+        typeof turn.question !== "string" ||
+        typeof turn.answer?.text !== "string"
+      ) {
+        recovered = true;
+        continue;
+      }
+      const original = turn.answer.links;
+      const links = Array.isArray(original)
+        ? original.filter(
+            (link) => typeof link?.label === "string" && typeof link.route?.page === "string",
+          )
+        : [];
+      if (!Array.isArray(original) || original.length !== links.length) {
+        recovered = true;
+        // Missing routes may have identified a draft excluded from model prompts.
+        turns.push({ ...turn, incompleteLinks: true, answer: { ...turn.answer, links } });
+      } else turns.push(turn);
+    }
+    if (thread.turns.length && !turns.length) continue;
+    threads.push({
+      ...thread,
+      turns,
+      title:
+        typeof thread.title === "string"
+          ? thread.title
+          : turns[0]?.question.slice(0, 64) || "New thread",
+      choice: validChoice
+        ? choice
+        : {
+            provider: typeof choice?.provider === "string" ? choice.provider : "",
+            model: typeof choice?.model === "string" ? choice.model : "",
+            effort: typeof choice?.effort === "string" ? choice.effort : "",
+          },
+    });
+  }
+  if (!threads.length) return unreadable;
+  const current = threads.some((x) => x.id === data.current) ? data.current : threads[0]!.id;
+  return {
+    store: { ...data, threads, current },
+    raw,
+    recovered,
+    warning: recovered
+      ? "Some chat history could not be restored. The original is preserved in this browser."
+      : "",
+  };
+}
+
+export function saveHistory(key: string, previous: HistoryRead, store: Store): HistoryRead {
+  if (previous.raw === undefined || (previous.recovered && previous.store === store))
+    return previous;
+  try {
+    const raw = JSON.stringify(store);
+    if (raw === previous.raw) return previous;
+    if (localStorage.getItem(key) !== previous.raw) {
+      return {
+        ...previous,
+        warning:
+          "Another tab changed chat history. Copy unsaved messages and reload to continue saving.",
+      };
+    }
+    if (previous.recovered && previous.raw !== null) {
+      let backup = key + ".recovery";
+      let index = 1;
+      let existing = localStorage.getItem(backup);
+      while (existing !== null && existing !== previous.raw) {
+        backup = key + ".recovery." + ++index;
+        existing = localStorage.getItem(backup);
+      }
+      if (existing === null) localStorage.setItem(backup, previous.raw);
+    }
+    localStorage.setItem(key, raw);
+    return {
+      store,
+      raw,
+      warning: previous.recovered
+        ? "Some chat history could not be restored. The original was backed up in this browser."
+        : "",
+    };
+  } catch (error) {
+    return {
+      ...previous,
+      warning:
+        error instanceof DOMException && error.name === "QuotaExceededError"
+          ? "Browser storage is full. New chat messages are temporary. Free space to continue saving."
+          : "Cannot save chat history in this browser. New messages are temporary.",
+    };
+  }
 }
 function readDraft(key: string) {
   try {
@@ -99,10 +205,10 @@ function readDraft(key: string) {
 export function useConversations(company: string) {
   const { request, dialog: removeDialog } = useConfirmation();
   const key = "aara.chat.v2." + company;
-  const [initial] = useState(() => read(key));
-  const lastSaved = useRef(initial.raw);
+  const [initial] = useState(() => readHistory(key));
+  const lastSaved = useRef(initial);
   const [store, set] = useState(initial.store);
-  const [warning, warn] = useState("");
+  const [warning, warn] = useState(initial.warning ?? "");
   const [draftWarning, warnDraft] = useState("");
   const current = store.threads.find((t) => t.id === store.current)!;
   const draftPrefix = key + ".draft.";
@@ -125,31 +231,9 @@ export function useConversations(company: string) {
     [draftKey],
   );
   useEffect(() => {
-    if (lastSaved.current === undefined) {
-      queueMicrotask(() => warn("Chat history could not be read. New messages are temporary."));
-      return;
-    }
-    try {
-      const raw = JSON.stringify(store);
-      if (raw === lastSaved.current) return;
-      if (localStorage.getItem(key) !== lastSaved.current) {
-        queueMicrotask(() =>
-          warn(
-            "Another tab changed chat history. Copy unsaved messages and reload to continue saving.",
-          ),
-        );
-        return;
-      }
-      localStorage.setItem(key, raw);
-      lastSaved.current = raw;
-      queueMicrotask(() => warn(""));
-    } catch {
-      queueMicrotask(() =>
-        warn(
-          "Browser storage is full. New chat messages are temporary. Delete older chats to make room.",
-        ),
-      );
-    }
+    const saved = saveHistory(key, lastSaved.current, store);
+    lastSaved.current = saved;
+    queueMicrotask(() => warn(saved.warning ?? ""));
   }, [key, store]);
   function select(id: string) {
     set((prev) => (prev.threads.some((t) => t.id === id) ? { ...prev, current: id } : prev));
@@ -334,6 +418,7 @@ export function promptFor(
     .filter(
       (t) =>
         !t.error &&
+        !t.incompleteLinks &&
         !t.attachment &&
         t.provider !== "offline" &&
         !t.invoiceMode &&

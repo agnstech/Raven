@@ -38,6 +38,7 @@ export const destinations = {
   "Invoice style": { page: "template" },
   "Access & backups": { page: "settings", section: "protection" },
   "AI providers": { page: "settings", section: "providers" },
+  "GST provider": { page: "settings", section: "gstProvider" },
   "MCP connections": { page: "settings", section: "connections" },
 } as const satisfies Record<string, Route>;
 export type Destination = keyof typeof destinations;

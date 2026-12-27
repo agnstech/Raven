@@ -26,6 +26,7 @@ import {
   reviewStates2B,
   reviewStatus2B,
   template2B,
+  totals2B,
   type Decisions2B,
   type MatchGroup,
   type ReviewState2B,
@@ -402,10 +403,13 @@ function Review({
       reviews.set(companyId, { statement: source, filter, query, review, decisions });
   }, [companyId, source, filter, query, review, decisions]);
   const [limit, setLimit] = useState(50);
-  const { counts, visible, totals } = useMemo(
-    () => filter2B(groups, decisions, filter, review, query),
-    [groups, decisions, filter, review, query],
-  );
+  const { counts, visible, totals } = useMemo(() => {
+    const exceptions = filter === "Exceptions";
+    const result = filter2B(groups, decisions, exceptions ? "All" : filter, review, query);
+    if (!exceptions) return result;
+    const visible = result.visible.filter((group) => group.status !== "Matched");
+    return { counts: result.counts, visible, totals: totals2B(visible) };
+  }, [groups, decisions, filter, review, query]);
   const discrepancies = groups.length - (counts.get("Matched") ?? 0);
   function mark(group: MatchGroup, status: ReviewState2B) {
     setDecisions((current) => {
@@ -440,7 +444,7 @@ function Review({
         </div>
       )}
       <div className="gm-buckets" role="group" aria-label="Filter by match result">
-        {["All", ...buckets2B].map((label) => (
+        {["All", "Exceptions", ...buckets2B].map((label) => (
           <button
             key={label}
             aria-pressed={filter === label}
@@ -450,7 +454,7 @@ function Review({
             }}
           >
             {label}
-            <strong>{counts.get(label) ?? 0}</strong>
+            <strong>{label === "Exceptions" ? discrepancies : (counts.get(label) ?? 0)}</strong>
           </button>
         ))}
       </div>

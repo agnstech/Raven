@@ -110,7 +110,7 @@
 }
 .gm-buckets {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
 }
 .gm-buckets button {
@@ -320,10 +320,12 @@
   padding: 11px;
   text-align: center;
 }
-@container (max-width: 800px) {
+@container (max-width: 1050px) {
   .gm-buckets {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+@container (max-width: 800px) {
   .gm-row {
     grid-template-columns: 1.1fr 1.5fr 1fr 1fr 90px 15px;
     padding-inline: 10px;

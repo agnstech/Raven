@@ -1,4 +1,5 @@
 import { canPost } from "./members";
+import { LedgerExport } from "./LedgerExport";
 import { DateField } from "./DateField";
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft, Download, Package, Pencil, Plus, Search } from "lucide-react";
@@ -800,14 +801,44 @@ export function InventoryPage(p: ScreenProps) {
     <div className="ac inv">
       <header className="ac-row">
         <h1>Inventory</h1>
-        <button
-          className="ac-btn primary"
-          onClick={() => setEditing(true)}
-          disabled={p.busy || !canPost(p.member)}
-        >
-          <Plus size={15} />
-          New item
-        </button>
+        <div className="ac-tools">
+          {" "}
+          {!valuation && !reconciliation && rows.length > 0 && (
+            <LedgerExport
+              name={view === "reorder" ? "inventory-reorder" : "inventory"}
+              rows={() => [
+                [
+                  "Item",
+                  "SKU",
+                  "HSN/SAC",
+                  "Unit",
+                  "On hand",
+                  "Reorder at",
+                  "Default rate (INR)",
+                  "GST (%)",
+                ],
+                ...rows.map(({ item, onHand }) => [
+                  item.name,
+                  item.sku ?? "",
+                  item.hsn ?? "",
+                  item.unit,
+                  String(onHand),
+                  String(item.reorderLevel),
+                  item.rate,
+                  String(item.taxBps / 100),
+                ]),
+              ]}
+            />
+          )}
+          <button
+            className="ac-btn primary"
+            onClick={() => setEditing(true)}
+            disabled={p.busy || !canPost(p.member)}
+          >
+            <Plus size={15} />
+            New item
+          </button>
+        </div>{" "}
       </header>
       {all.length === 0 && !reconciliation ? (
         <div className="ac-empty">

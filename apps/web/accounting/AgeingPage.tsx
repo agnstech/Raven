@@ -25,7 +25,6 @@ import "./accounts.css";
 import "./ageing.css";
 
 type Report = ReturnType<typeof ageingReport>;
-const colors = ["#55555c", "#777780", "#9999a1", "#bcbcc3", "#dedee3"];
 
 function download(report: Report) {
   const url = URL.createObjectURL(
@@ -54,7 +53,9 @@ function Breakdown({
     <section className="age-card age-summary" aria-label="Outstanding by days overdue">
       <div className="ac-row">
         <button aria-pressed={filter === "All"} onClick={() => choose("All")}>
-          <small>{filtered ? "Matching" : "Total"} outstanding</small>
+          <small>
+            {filtered ? "Matching balances" : report.kind === "sale" ? "Owed to you" : "You owe"}
+          </small>
           <strong>{money(report.total)}</strong>
         </button>
         <button aria-pressed={filter === "Not due"} onClick={() => choose("Not due")}>
@@ -66,28 +67,19 @@ function Breakdown({
           <strong className={report.overdue ? "age-late" : ""}>{money(report.overdue)}</strong>
         </button>
       </div>
-      <div className="age-bar" aria-hidden="true">
-        {report.amounts.slice(1).map(
-          (amount, i) =>
-            amount > 0 && (
-              <i
-                key={bands[i + 1]}
-                style={{
-                  background: colors[i + 1],
-                  width: (100 * amount) / report.overdue + "%",
-                }}
-              />
-            ),
-        )}
-      </div>
       <div className="age-bands" role="group" aria-label="Filter by days overdue">
         {bands.slice(1).map((label, i) => (
           <button key={label} aria-pressed={filter === label} onClick={() => choose(label)}>
-            <span>
-              <i style={{ background: colors[i + 1] }} />
-              {label} overdue
-            </span>
+            <span>{label} overdue</span>
             <b>{money(report.amounts[i + 1]!)}</b>
+            <span className="age-bar" aria-hidden="true">
+              <i
+                style={{
+                  width:
+                    (report.overdue ? (100 * report.amounts[i + 1]!) / report.overdue : 0) + "%",
+                }}
+              />
+            </span>
           </button>
         ))}
       </div>
@@ -106,7 +98,7 @@ function Detail({
   group: AgeingGroup;
   asOf: string;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draftOpen, setDraftOpen] = useState(false);
   const { party, lines } = group;
   const incoming = lines[0]!.invoice.kind === "sale";
   return (
@@ -129,12 +121,7 @@ function Detail({
           </small>
         </div>
         {canPost(p.member) && (
-          <Button
-            disabled={p.busy}
-            size="sm"
-            variant="outline"
-            onClick={() => setDraft(reminder(group, p.books.company.name, asOf, filtered))}
-          >
+          <Button disabled={p.busy} size="sm" variant="outline" onClick={() => setDraftOpen(true)}>
             <FilePenLine /> Draft reminder
           </Button>
         )}
@@ -145,7 +132,6 @@ function Detail({
             (amount, i) =>
               amount > 0 && (
                 <span key={bands[i]}>
-                  <i style={{ background: colors[i] }} />
                   {bands[i]} <b>{money(amount)}</b>
                 </span>
               ),
@@ -192,13 +178,13 @@ function Detail({
           </Button>
         </div>
       ))}
-      {draft !== null && canPost(p.member) && (
+      {draftOpen && canPost(p.member) && (
         <ReminderEditor
           p={p}
           date={asOf}
-          initial={draft}
+          initial={reminder(group, p.books.company.name, asOf, filtered)}
           title={incoming ? "Payment reminder" : "Internal payment reminder"}
-          close={() => setDraft(null)}
+          close={() => setDraftOpen(false)}
         />
       )}
     </section>
@@ -224,13 +210,7 @@ export function AgeingPage(p: ScreenProps) {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  const scope = JSON.stringify([
-    p.books.company.id,
-    p.member?.id,
-    p.member?.role,
-    asOf,
-    p.books.revision,
-  ]);
+  const scope = JSON.stringify([p.books.company.id, p.member?.id, p.member?.role, asOf]);
   const [filter, choose] = useState<AgeingFilter>("All");
   const summary = useMemo(
     () => ageingReport(p.books, kind, asOf, query),
@@ -249,7 +229,9 @@ export function AgeingPage(p: ScreenProps) {
       <header className="ac-row">
         <div>
           <h1>Outstanding balances</h1>
-          <small>By due date · As of {displayDate(report.asOf)}</small>
+          <small>
+            <bdi>{p.books.company.name}</bdi> &middot; As of {displayDate(report.asOf)}
+          </small>
         </div>
         <div className="ac-tools">
           <Button variant="ghost-muted" onClick={() => setInfo(true)}>
@@ -269,9 +251,10 @@ export function AgeingPage(p: ScreenProps) {
             </p>
             <p>
               Select an amount or age range to filter the list. Search updates the summary. CSV
-              exports and individual drafts use the current filters. Daily follow-ups include all
-              overdue sales invoices regardless of filters. Copying or snoozing removes a customer
-              from today's queue.
+              exports and individual drafts use the current filters. Daily follow-ups cover all
+              overdue sales invoices regardless of filters. Review starts with the largest overdue
+              balance. Progress is saved on this device. Copying or snoozing removes a customer from
+              today's queue.
             </p>
             <p>
               Choose a contact to review open items, record a receipt or payment, or draft a
@@ -335,7 +318,7 @@ export function AgeingPage(p: ScreenProps) {
               <h2>
                 {label} · {report.rows.length}
               </h2>
-              <small>Highest overdue first</small>
+              <small>Largest overdue balance first</small>
             </header>
             <section className="age-columns" aria-hidden="true">
               <span>Contact</span>

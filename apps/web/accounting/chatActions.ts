@@ -344,6 +344,59 @@ export function localDocumentAction(text: string, books: Books, day: string): Re
     .trim()
     .replace(/^please\s+/i, "")
     .replace(/\.$/, "");
+  const eway =
+    /^(?:(?:create|generate|prepare|make|review|show|open|cancel)\s+)?(?:an?\s+)?e[ -]?way\s*bill(?:\s+(?:for\s+)?(?:invoice\s+)?#?([\w/-]+))?$/i.exec(
+      q,
+    );
+  if (eway) {
+    const cancelling = /^cancel\s/i.test(q);
+    const requested = eway[1]?.toUpperCase();
+    const reference = books.portalRecords?.find(
+      (r) => r.kind === "eway" && !r.inactive && r.number === requested,
+    );
+    const number = reference
+      ? books.invoices.find((i) => i.id === reference.invoiceId)?.number.toUpperCase()
+      : requested;
+    const invoice = books.invoices.find(
+      (i) => i.kind === "sale" && i.status === "issued" && i.number.toUpperCase() === number,
+    );
+    if (!invoice)
+      return view(
+        number
+          ? "I couldn’t match that number to an issued sale. Choose the invoice in the register."
+          : "Choose an issued sale to review its invoice reference number (IRN) and transport details.",
+        "Open register",
+        { page: "portal" },
+      );
+    const active = (books.portalRecords ?? []).filter(
+      (r) => !r.inactive && r.invoiceId === invoice.id,
+    );
+    const bill = active.find((r) => r.kind === "eway");
+    const detail = cancelling
+      ? bill
+        ? "Review e-way bill " +
+          (reference ?? bill).number +
+          " in the register. Only its generator can cancel it within 24 hours, before transit verification. No request has been sent."
+        : "No active bill is recorded. Check the official portal before making changes."
+      : bill
+        ? "An active e-way bill is already recorded. Check " +
+          bill.number +
+          " before creating another."
+        : active.some((r) => r.kind === "irn")
+          ? "I found the IRN. Review the shipment details on the e-way bill page. Only an owner can approve generation there. Keep API credentials out of Chat."
+          : "Add the registered invoice’s IRN first, or record an existing e-way bill.";
+    return view(
+      invoice.number + " · " + invoice.party.name + " · " + money(invoice.total) + "\n" + detail,
+      "Review invoice",
+      {
+        page: "portal",
+        invoiceId: invoice.id,
+        ...(!cancelling &&
+          !bill &&
+          active.some((r) => r.kind === "irn") && { generateFrom: "register" as const }),
+      },
+    );
+  }
   const direct = /^(?:add|create) (?:a |an )?(customer|supplier) (?:named )?(.+)$/i.exec(q);
   if (direct && !/[,;:@\d]|\b(?:and|with|phone|gstin|email|then|also)\b/i.test(direct[2]!)) {
     const proposal = readProposal({

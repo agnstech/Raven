@@ -8,7 +8,7 @@ import { draftInstruction, type Provider, type Model, type ChatRequest } from ".
 import { agentInstruction, agentAnswer } from "../agent.ts";
 import { ravenInstruction } from "../ravenGuide.ts";
 import { Problem } from "./ledger.ts";
-import { captureAnswer, captureInstruction, captureRequest } from "./capture.ts";
+import { captureAnswer, captureInstruction, captureRequest, imageInstruction } from "./capture.ts";
 import { styleAnswer, styleInstruction, styleRequest, type StyleImage } from "./style.ts";
 
 interface Connection {
@@ -385,7 +385,7 @@ async function generate(connection: Connection, request: Generation, signal: Abo
         ? { system, max_tokens: system === captureInstruction ? 4096 : 1500, messages: [message] }
         : {
             stream: false,
-            ...(images ? { format: "json" } : {}),
+            ...(images && system !== imageInstruction ? { format: "json" } : {}),
             messages: [{ role: "system", content: system }, message],
           }),
     }),
@@ -506,6 +506,10 @@ export function providerService(discoverAll = catalog, run = generate) {
   }
   async function capture(value: unknown, cancel: AbortSignal) {
     const request = captureRequest(value);
+    if (request.question) {
+      const text = await vision(request, imageInstruction, request.question, cancel);
+      return { text };
+    }
     return captureAnswer(
       await vision(request, captureInstruction, "Transcribe this invoice.", cancel),
     );

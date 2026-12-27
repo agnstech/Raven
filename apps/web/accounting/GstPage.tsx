@@ -564,6 +564,26 @@ function Workpaper({
     ? papers.held.filter(({ row }) => row.invoice.kind === "sale")
     : papers.held;
   const exportCsv = salesOnly ? gstr1Csv : gstr3bCsv;
+  const [reason, setReason] = useState("");
+  const [search, setSearch] = useState("");
+  const reasonCounts = new Map<string, number>();
+  for (const entry of held) {
+    for (const issue of new Set(entry.reasons)) {
+      reasonCounts.set(issue, (reasonCounts.get(issue) ?? 0) + 1);
+    }
+  }
+  const activeReason = reasonCounts.has(reason) ? reason : "";
+  const matches = held.filter(
+    ({ row, reasons }) =>
+      (!activeReason || reasons.includes(activeReason)) &&
+      (!search || filterGst([row], "", "", search).length > 0),
+  );
+  function filterHeld(issue: string, query: string) {
+    setReason(issue);
+    setSearch(query);
+    setLimit(25);
+    setOpen("");
+  }
   const columns = [
     ["subtotal", "Pre-tax"],
     ["igst", "IGST"],
@@ -691,8 +711,46 @@ function Workpaper({
       )}
       {held.length > 0 && (
         <section className="gst-register">
-          <h2 className="gst-held">{held.length} held for review</h2>
-          {held.slice(0, limit).map(({ row, reasons }) => (
+          <header className="gst-held">
+            <div className="ac-row">
+              <h2>{held.length} held for review</h2>
+              <small aria-live="polite">
+                {matches.length} of {held.length} match · Filters only affect this list
+              </small>
+            </div>
+            <div className="gst-filters gst-held-filters">
+              <ControlSelect
+                aria-label="Reason held for review"
+                value={activeReason}
+                onChange={(e) => filterHeld(e.target.value, search)}
+              >
+                <option value="">All hold reasons</option>
+                {Array.from(reasonCounts, ([issue, count]) => (
+                  <option key={issue} value={issue}>
+                    ({count}) {issue}
+                  </option>
+                ))}
+              </ControlSelect>
+              <label className="ac-search">
+                <Search size={15} />
+                <Input
+                  unstyled
+                  type="search"
+                  aria-label="Search held documents"
+                  placeholder="Number, party, GSTIN, HSN"
+                  value={search}
+                  onChange={(e) => filterHeld(activeReason, e.target.value)}
+                />
+              </label>
+              {(activeReason || search) && (
+                <Button size="sm" variant="outline" onClick={() => filterHeld("", "")}>
+                  Clear filters
+                </Button>
+              )}
+            </div>
+          </header>
+          {!matches.length && <p className="gst-held">No held documents match these filters.</p>}
+          {matches.slice(0, limit).map(({ row, reasons }) => (
             <div className="gst-record" key={row.doc.id}>
               <button
                 className="gst-held"
@@ -711,7 +769,7 @@ function Workpaper({
               {open === row.doc.id && <Detail row={row} go={go} showFlags={false} />}
             </div>
           ))}
-          {held.length > limit && (
+          {matches.length > limit && (
             <div className="gst-more">
               <Button variant="outline" onClick={() => setLimit(limit + 25)}>
                 Show more documents

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Building2,
+  Landmark,
   Check,
   ChevronRight,
   FileInput,
@@ -57,11 +58,12 @@ const categories = [
     "chat models reasoning defaults accounts profiles codex claude anthropic ollama browser openai compatible",
   ],
   [
-    "connections",
-    "Connections",
-    Unplug,
-    "MCP GSTIN Sandbox access token key integration external AI assistant",
+    "gstProvider",
+    "GST provider",
+    Landmark,
+    "GSTINAPI.in Sandbox GSTIN lookup API key e-way bills IRN",
   ],
+  ["connections", "Connections", Unplug, "MCP access token key integration external AI assistant"],
   [
     "protection",
     "Access & backups",
@@ -479,9 +481,11 @@ export function SettingsDialog({
               </>
             )}
             {section === "providers" && <ProviderSetup />}
+            {section === "gstProvider" && (
+              <GstConnection company={p.books.company} unlock={() => select("protection")} />
+            )}
             {(section === "protection" || section === "connections") && (
               <div className="rs-access grid gap-3">
-                {section === "connections" && <GstConnection />}
                 <AccessPanel
                   key={section}
                   companies={p.books.companies}

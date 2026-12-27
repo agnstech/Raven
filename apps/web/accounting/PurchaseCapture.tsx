@@ -1,4 +1,15 @@
-import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  type ComponentProps,
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ArrowLeft, FileUp, Plus, Sparkles, Trash2, ZoomIn } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -78,7 +89,10 @@ const SheetPreview = memo(function SheetPreview({ sheet }: { sheet: BillSheet })
         </table>
       </div>
       {source && selected !== undefined && (
-        <Modal title={sheet.name + " · Row " + (selected + 1)} close={() => setSelected(undefined)}>
+        <CapturePanel
+          title={sheet.name + " · Row " + (selected + 1)}
+          close={() => setSelected(undefined)}
+        >
           <dl className="my-4 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-2">
             {Array.from(source.entries(), ([j, value]) => (
               <div key={j} className="contents">
@@ -109,7 +123,7 @@ const SheetPreview = memo(function SheetPreview({ sheet }: { sheet: BillSheet })
               Next row
             </Button>
           </div>
-        </Modal>
+        </CapturePanel>
       )}
     </>
   );
@@ -332,7 +346,7 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
         </header>
       )}
       {discard && (
-        <Modal title="Discard this review?" close={() => setDiscard(false)}>
+        <CapturePanel title="Discard this review?" close={() => setDiscard(false)}>
           <p className="mb-4">
             The file and your edits will be cleared from this review. No bill has been saved.
           </p>
@@ -342,240 +356,278 @@ export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
             </Button>
             <Button onClick={back}>Discard</Button>
           </div>
-        </Modal>
+        </CapturePanel>
       )}
-      {(sheet || image) && bill ? (
-        <Review
-          p={p}
-          images={images}
-          sheet={sheet}
-          initial={bill}
-          reason={reviewReason}
-          onSaved={
-            chat
-              ? (next, invoice, elapsed) =>
-                  chat.saved(next, invoice, source, false, processing.current + elapsed)
-              : undefined
-          }
-        />
-      ) : (
-        <section className="bl-form bl-guide mx-auto grid max-w-xl grid-cols-1 gap-4">
-          {canUseModel && image && sharing ? (
-            <ImageApproval
-              mode="capture"
-              additionalImages={images.slice(1)}
-              {...{ image, choice, choose, generating }}
-              setGenerating={(value) => {
-                if (value) started.current = Date.now();
-                else processing.current += Date.now() - started.current;
-                setGenerating(value);
-              }}
-              saving={p.busy && generating}
-              allowDraft={!!chat?.automatic && (!pdf || pdf.thumbnails.length === 1)}
-              apply={(value, auto) => prepareDraft(value, "Image", auto)}
-              back={() => setSharing(false)}
-            />
-          ) : (
-            <>
-              <label className="bl-upload">
-                <input
-                  type="file"
-                  className="sr-only"
-                  accept="application/pdf,.pdf,image/png,image/jpeg,.xlsx,.csv"
-                  disabled={reading}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void open(file);
-                  }}
-                />
-                {image && !pdf ? <img src={image.url} alt="Selected bill" /> : <FileUp size={26} />}
-                <span>
-                  {reading
-                    ? p.busy
-                      ? "Saving purchase draft…"
-                      : "Reading file on this device…"
-                    : image || pdf || sheet
-                      ? "Replace file"
-                      : "Choose a bill"}
-                </span>
-                <span className="bl-hint">PDF, PNG or JPEG · Up to 12 MB</span>
-                <span className="bl-hint">Excel (.xlsx) or CSV · Up to 2 MB</span>
-              </label>
-              {!image && !pdf && !reading && !sheet && (
-                <div className="grid gap-2">
-                  <p className="bl-hint">
-                    For spreadsheets, use one bill per sheet with Description, Qty and Rate columns.
-                    Paste values only. Store bill numbers and HSN/SAC as text to keep leading zeros.
-                  </p>
-                  <a
-                    className="bl-link w-fit"
-                    download="Raven-purchase-bill.csv"
-                    href={
-                      "data:text/csv;charset=utf-8," +
-                      encodeURIComponent("\uFEFF" + billSheetHeaders.join(",") + "\r\n")
-                    }
-                  >
-                    Download CSV template
-                  </a>
-                </div>
-              )}
-              {sheet && (
-                <>
-                  {sheets.length > 1 && (
-                    <label>
-                      Worksheet
-                      <ControlSelect
-                        value={sheetIndex}
-                        onChange={(e) => {
-                          selectSheet(Number(e.target.value));
-                          fail("");
-                        }}
-                      >
-                        {sheets.map((entry, i) => (
-                          <option key={entry.name} value={i}>
-                            {entry.name}
-                          </option>
-                        ))}
-                      </ControlSelect>
-                    </label>
-                  )}
-                  <SheetPreview sheet={sheet} />
-                </>
-              )}
-              {pdf && (
-                <fieldset className="grid min-w-0 gap-3" disabled={reading}>
-                  <legend className="mb-1 font-medium">Select pages from one bill</legend>
-                  <div className="bl-hint">
-                    Choose up to five pages in this PDF, including the printed total. Pages stay in
-                    document order.
-                  </div>
-                  <div className="capture-pages">
-                    {pdf.thumbnails.map((blob, i) => {
-                      const number = i + 1;
-                      const checked = pages.includes(number);
-                      return (
-                        <label key={number} data-selected={checked}>
-                          {blob ? (
-                            <LocalImage file={blob} alt="" />
-                          ) : (
-                            <span className="bl-hint">Unavailable</span>
-                          )}
-                          <span>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={!blob || (!checked && pages.length >= 5)}
-                              onChange={() => {
-                                setImages([]);
-                                fail("");
-                                setPages(
-                                  checked
-                                    ? pages.filter((n) => n !== number)
-                                    : [...pages, number].sort((a, b) => a - b),
-                                );
-                              }}
-                            />{" "}
-                            Page {number}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  {pdf.thumbnails.includes(null) && (
-                    <p role="alert">
-                      Some pages are blank or unreadable. If they belong to this bill, replace the
-                      file with a clearer copy. Keep each scanned image under 32 megapixels.
-                    </p>
-                  )}
-                  <p role="status" className="bl-hint">
-                    {pages.length ? "Selected pages · " + pages.join(", ") : "No pages selected"}
-                  </p>
-                </fieldset>
-              )}
-              {reading ? (
-                <Button
-                  variant="outline"
-                  disabled={p.busy}
-                  onClick={() => {
-                    job.current?.abort();
-                    job.current = null;
-                    setReading(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-              ) : (
-                (image || pdf || sheet) && (
-                  <button type="button" className="bl-link" onClick={clear}>
-                    Remove file
-                  </button>
-                )
-              )}
-              {error && (
-                <p role="alert" className="text-destructive">
-                  {error}
-                </p>
-              )}
-              {sheet ? (
-                <>
-                  <p className="bl-hint">
-                    Raven reads this sheet on your device. Check every field and the printed total
-                    before saving a draft.
-                  </p>
-                  <Button
-                    onClick={() =>
-                      void prepare(async () => {
-                        origin("Spreadsheet");
-                        setBill(captureFromSheet(sheet.rows));
-                      })
-                    }
-                  >
-                    Review bill
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <p className="bl-hint">
-                    {canUseModel
-                      ? "Manual entry keeps the file on this device. For AI capture, review the JPEG previews and approve sharing with a model. Raven never sends the PDF itself."
-                      : "Enter the bill details manually. The file stays on this device."}
-                  </p>
-                  <div className="bl-row">
-                    <Button
-                      variant="outline"
-                      disabled={reading || (!image && !pages.length)}
-                      onClick={() => void begin(false)}
-                    >
-                      Enter manually
-                    </Button>
-                    {canUseModel && (
-                      <Button
-                        disabled={reading || (!image && !pages.length)}
-                        onClick={() => void begin(true)}
-                      >
-                        <Sparkles /> Review & choose model
-                      </Button>
+      <div inert={discard && !!chat}>
+        {(sheet || image) && bill ? (
+          <Review
+            p={p}
+            images={images}
+            sheet={sheet}
+            initial={bill}
+            reason={reviewReason}
+            onSaved={
+              chat
+                ? (next, invoice, elapsed) =>
+                    chat.saved(next, invoice, source, false, processing.current + elapsed)
+                : undefined
+            }
+          />
+        ) : (
+          <section className="bl-form bl-guide mx-auto grid max-w-xl grid-cols-1 gap-4">
+            {canUseModel && image && sharing ? (
+              <ImageApproval
+                mode="capture"
+                additionalImages={images.slice(1)}
+                {...{ image, choice, choose, generating }}
+                setGenerating={(value) => {
+                  if (value) started.current = Date.now();
+                  else processing.current += Date.now() - started.current;
+                  setGenerating(value);
+                }}
+                saving={p.busy && generating}
+                allowDraft={!!chat?.automatic && (!pdf || pdf.thumbnails.length === 1)}
+                apply={(value, auto) => prepareDraft(value, "Image", auto)}
+                back={() => setSharing(false)}
+              />
+            ) : (
+              <>
+                {chat ? (
+                  reading && <p role="status">Reading file on this device&hellip;</p>
+                ) : (
+                  <label className="bl-upload">
+                    <input
+                      type="file"
+                      className="sr-only"
+                      accept="application/pdf,.pdf,image/png,image/jpeg,.xlsx,.csv"
+                      disabled={reading}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void open(file);
+                      }}
+                    />
+                    {image && !pdf ? (
+                      <img src={image.url} alt="Selected bill" />
+                    ) : (
+                      <FileUp size={26} />
                     )}
+                    <span>
+                      {reading
+                        ? p.busy
+                          ? "Saving purchase draft…"
+                          : "Reading file on this device…"
+                        : image || pdf || sheet
+                          ? "Replace file"
+                          : "Choose a bill"}
+                    </span>
+                    <span className="bl-hint">PDF, PNG or JPEG · Up to 12 MB</span>
+                    <span className="bl-hint">Excel (.xlsx) or CSV · Up to 2 MB</span>
+                  </label>
+                )}
+                {!image && !pdf && !reading && !sheet && (
+                  <div className="grid gap-2">
+                    <p className="bl-hint">
+                      For spreadsheets, use one bill per sheet with Description, Qty and Rate
+                      columns. Paste values only. Store bill numbers and HSN/SAC as text to keep
+                      leading zeros.
+                    </p>
+                    <a
+                      className="bl-link w-fit"
+                      download="Raven-purchase-bill.csv"
+                      href={
+                        "data:text/csv;charset=utf-8," +
+                        encodeURIComponent("\uFEFF" + billSheetHeaders.join(",") + "\r\n")
+                      }
+                    >
+                      Download CSV template
+                    </a>
                   </div>
-                </>
-              )}
-            </>
-          )}
-        </section>
-      )}
+                )}
+                {sheet && (
+                  <>
+                    {sheets.length > 1 && (
+                      <label>
+                        Worksheet
+                        <ControlSelect
+                          value={sheetIndex}
+                          onChange={(e) => {
+                            selectSheet(Number(e.target.value));
+                            fail("");
+                          }}
+                        >
+                          {sheets.map((entry, i) => (
+                            <option key={entry.name} value={i}>
+                              {entry.name}
+                            </option>
+                          ))}
+                        </ControlSelect>
+                      </label>
+                    )}
+                    <SheetPreview sheet={sheet} />
+                  </>
+                )}
+                {pdf && (
+                  <fieldset className="grid min-w-0 gap-3" disabled={reading}>
+                    <legend className="mb-1 font-medium">Select pages from one bill</legend>
+                    <div className="bl-hint">
+                      Choose up to five pages in this PDF, including the printed total. Pages stay
+                      in document order.
+                    </div>
+                    <div className="capture-pages">
+                      {pdf.thumbnails.map((blob, i) => {
+                        const number = i + 1;
+                        const checked = pages.includes(number);
+                        return (
+                          <label key={number} data-selected={checked}>
+                            {blob ? (
+                              <LocalImage file={blob} alt="" />
+                            ) : (
+                              <span className="bl-hint">Unavailable</span>
+                            )}
+                            <span>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!blob || (!checked && pages.length >= 5)}
+                                onChange={() => {
+                                  setImages([]);
+                                  fail("");
+                                  setPages(
+                                    checked
+                                      ? pages.filter((n) => n !== number)
+                                      : [...pages, number].sort((a, b) => a - b),
+                                  );
+                                }}
+                              />{" "}
+                              Page {number}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {pdf.thumbnails.includes(null) && (
+                      <p role="alert">
+                        Some pages are blank or unreadable. If they belong to this bill, replace the
+                        file with a clearer copy. Keep each scanned image under 32 megapixels.
+                      </p>
+                    )}
+                    <p role="status" className="bl-hint">
+                      {pages.length ? "Selected pages · " + pages.join(", ") : "No pages selected"}
+                    </p>
+                  </fieldset>
+                )}
+                {reading ? (
+                  <Button
+                    variant="outline"
+                    disabled={p.busy}
+                    onClick={() => {
+                      job.current?.abort();
+                      job.current = null;
+                      setReading(false);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                ) : (
+                  (image || pdf || sheet) && (
+                    <button type="button" className="bl-link" onClick={chat ? leave : clear}>
+                      Remove file
+                    </button>
+                  )
+                )}
+                {error && (
+                  <p role="alert" className="text-destructive">
+                    {error}
+                  </p>
+                )}
+                {sheet ? (
+                  <>
+                    <p className="bl-hint">
+                      Raven reads this sheet on your device. Check every field and the printed total
+                      before saving a draft.
+                    </p>
+                    <Button
+                      onClick={() =>
+                        void prepare(async () => {
+                          origin("Spreadsheet");
+                          setBill(captureFromSheet(sheet.rows));
+                        })
+                      }
+                    >
+                      Review bill
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <p className="bl-hint">
+                      {canUseModel
+                        ? "Manual entry keeps the file on this device. For AI capture, review the JPEG previews and approve sharing with a model. Raven never sends the PDF itself."
+                        : "Enter the bill details manually. The file stays on this device."}
+                    </p>
+                    <div className="bl-row">
+                      <Button
+                        variant="outline"
+                        disabled={reading || (!image && !pages.length)}
+                        onClick={() => void begin(false)}
+                      >
+                        Enter manually
+                      </Button>
+                      {canUseModel && (
+                        <Button
+                          disabled={reading || (!image && !pages.length)}
+                          onClick={() => void begin(true)}
+                        >
+                          <Sparkles /> Review & choose model
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        )}
+      </div>
     </div>
   );
   if (!chat) return content;
   return (
-    <Modal
-      split={!!bill}
-      wide
-      title={(bill ? "Review supplier bill" : "Upload bill") + " · " + p.books.company.name}
-      close={leave}
-    >
-      {content}
-    </Modal>
+    <InlineReview.Provider value>
+      <section className="capture-chat">
+        <header>
+          <h3>
+            {bill ? "Review supplier bill" : "Prepare supplier bill"} &middot;{" "}
+            {p.books.company.name}
+          </h3>
+          <Button variant="outline" disabled={p.busy || generating || reading} onClick={leave}>
+            Cancel
+          </Button>
+        </header>
+        {content}
+      </section>
+    </InlineReview.Provider>
+  );
+}
+
+const InlineReview = createContext(false);
+function CapturePanel(props: ComponentProps<typeof Modal>) {
+  const inline = useContext(InlineReview);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  if (!inline) return <Modal {...props} />;
+  return (
+    <section className="capture-chat" ref={panel}>
+      <header>
+        <h3>{props.title}</h3>
+        <button type="button" onClick={props.close}>
+          Close
+        </button>
+      </header>
+      {props.children}
+    </section>
   );
 }
 
@@ -601,7 +653,7 @@ function StockPicker({
     [query, stock],
   );
   return (
-    <Modal title={`Link stock to line ${number}`} close={close}>
+    <CapturePanel title={`Link stock to line ${number}`} close={close}>
       <p className="mb-3 line-clamp-2 text-sm wrap-anywhere">{description}</p>
       <Input
         aria-label="Search stock"
@@ -652,7 +704,7 @@ function StockPicker({
           </Button>
         </div>
       )}
-    </Modal>
+    </CapturePanel>
   );
 }
 
@@ -791,11 +843,11 @@ function Review({
           </button>
         )}
         {image && zoom && (
-          <Modal title="Supplier bill" wide close={() => setZoom(false)}>
+          <CapturePanel title="Supplier bill" wide close={() => setZoom(false)}>
             <div className="scrollbar-gutter-both max-h-[68dvh] overflow-auto">
               <LocalImage file={image.file} alt="Full-size supplier bill" />
             </div>
-          </Modal>
+          </CapturePanel>
         )}
         <p className="bl-hint mt-3">Leaving this review clears the file and any unsaved edits.</p>
       </aside>

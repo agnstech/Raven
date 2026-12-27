@@ -1,6 +1,6 @@
 import { nextMonthlyDate, recurringDueDate } from "../recurring.ts";
 import { inspectGstin } from "../gstin.ts";
-import type { PortalRecord } from "../portal.ts";
+import { indiaDate, type PortalRecord } from "../portal.ts";
 import { yearEnd } from "../yearEnd.ts";
 import { advanceChange } from "./advances.ts";
 import { applyVoucher } from "./vouchers.ts";
@@ -1117,7 +1117,7 @@ export class Ledger {
         const irn = c.kind === "irn";
         const when = date(c.date);
         check(
-          when >= invoice.date && when <= today(),
+          when >= invoice.date && when <= indiaDate(),
           "Enter a date from the invoice date through today.",
         );
         const number = field(c.number, 64, true).toLowerCase();

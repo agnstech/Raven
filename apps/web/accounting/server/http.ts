@@ -16,7 +16,7 @@ import {
   verificationLimit,
   verifyProtectedBackup,
 } from "./protectedBackup.ts";
-import { gstConfigured, lookupGstin } from "./gstLookup.ts";
+import { gstService } from "./gst/service.ts";
 import { providerService } from "./providers.ts";
 import { Problem, type Ledger } from "./ledger.ts";
 import type { Workspace } from "./workspace.ts";
@@ -101,6 +101,7 @@ function createWorkspaceApp(
 ) {
   if (service && !access.enabled) throw new Error("Service mode requires an owner passphrase.");
   const mode = service ? { service: true } : {};
+  const gst = gstService(ledger, access);
   let verifying = false;
   return NodeHttp.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -215,19 +216,16 @@ function createWorkspaceApp(
           )
             throw new Problem("This account cannot access that resource.", 403);
         }
-        if (url.pathname === "/api/gst/lookup") {
+        if (url.pathname === "/api/gst") {
           if (!header) throw new Problem("Missing application header.", 403);
           access.requireOwner(cookie);
-          if (req.method === "GET") {
-            res.end(JSON.stringify({ configured: gstConfigured() }));
-            return;
-          }
+          if (!companyId || url.searchParams.getAll("companyId").length !== 1)
+            throw new Problem("Choose a company.");
           if (req.method !== "POST") throw new Problem("Method not allowed.", 405);
           const ctrl = new AbortController();
           res.once("close", () => ctrl.abort());
-          const input = await body(req, 1024);
-          access.requireOwner(cookie);
-          const result = await lookupGstin(input, ctrl.signal);
+          const input = await body(req, 4096);
+          const result = await gst(companyId, cookie, input, ctrl.signal);
           access.requireOwner(cookie);
           res.end(JSON.stringify(result));
           return;

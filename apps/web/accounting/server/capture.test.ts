@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeTest from "node:test";
 import { emptyDetails } from "../books.ts";
 import { captureAmounts, captureDraft } from "../purchaseCapture.ts";
-import { captureAnswer, captureInstruction } from "./capture.ts";
+import { captureAnswer, captureInstruction, imageInstruction } from "./capture.ts";
 import { Ledger } from "./ledger.ts";
 import { providerService } from "./providers.ts";
 
@@ -255,5 +255,47 @@ NodeTest.test(
       /already exists/,
     );
     NodeAssert.doesNotThrow(() => captureDraft(next, { ...bill, date: "2025-03-31" }, id, "local"));
+  },
+);
+
+NodeTest.test(
+  "image questions require approval and return only text, even for action-shaped replies",
+  async () => {
+    const calls: unknown[] = [];
+    const text = '{"proposal":{"tool":"lookup"},"items":[]}';
+    const service = providerService(
+      async () => [
+        {
+          provider: {
+            id: "vision",
+            kind: "codex",
+            name: "Fake",
+            models: [{ id: "test", name: "Test" }],
+          },
+        },
+      ],
+      async (_, payload) => {
+        calls.push(payload);
+        return text;
+      },
+    );
+    const signal = new AbortController().signal;
+    const question = "What is shown here?";
+    for (const invalid of [
+      { ...request, question, approved: false },
+      { ...request, question, history: [] },
+      { ...approval, images: [], question },
+      ...[" ", null, 1, "a".repeat(3001)].map((question) => ({ ...request, question })),
+    ])
+      await NodeAssert.rejects(service.capture(invalid, signal), { status: 400 });
+    NodeAssert.deepEqual(calls, []);
+    NodeAssert.deepEqual(await service.capture({ ...request, question }, signal), { text });
+    NodeAssert.deepEqual(await service.capture({ ...approval, images: pages, question }, signal), {
+      text,
+    });
+    NodeAssert.deepEqual(calls, [
+      { system: imageInstruction, model: "test", effort: "", prompt: question, images: [image] },
+      { system: imageInstruction, model: "test", effort: "", prompt: question, images: pages },
+    ]);
   },
 );

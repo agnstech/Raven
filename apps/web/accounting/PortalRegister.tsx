@@ -1,5 +1,7 @@
+import { CancelEway } from "./CancelEway";
+import { EwayBill } from "./EwayBill";
 import { canPost } from "./members";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
@@ -20,8 +22,8 @@ import { DateField } from "./DateField";
 import { formatPaise } from "./financialStatements";
 import { LedgerExport } from "./LedgerExport";
 import { PagedRegister } from "./PagedRegister";
-import { displayDate, money, today, type Invoice, type ScreenProps } from "./books";
-import type { PortalCommand, PortalRecord } from "./portal";
+import { displayDate, money, type Invoice, type ScreenProps } from "./books";
+import { indiaDate, type PortalCommand, type PortalRecord } from "./portal";
 import { portalChecks } from "./portalReview";
 import { manualGstPortals } from "./gstProvider";
 import "./accounts.css";
@@ -40,7 +42,7 @@ function visibleSale(invoice: Invoice, hasHistory: boolean) {
   );
 }
 
-function registerRows({ invoices, portalRecords }: ScreenProps["books"]) {
+function registerRows({ invoices, portalRecords }: ScreenProps["books"], currentDate: string) {
   const byInvoice = new Map<string, PortalRecord[]>();
   for (const record of portalRecords ?? []) {
     const records = byInvoice.get(record.invoiceId);
@@ -69,12 +71,16 @@ function registerRows({ invoices, portalRecords }: ScreenProps["books"]) {
         (latest, bill) => (!latest || bill.date >= latest.date ? bill : latest),
         undefined,
       );
-      return { invoice, irn, bills, latestBill, history, search };
+      const expiring = bills.find((bill) => bill.validThrough === currentDate);
+      const expired = bills.find((bill) => bill.validThrough && bill.validThrough < currentDate);
+      return { invoice, irn, bills, latestBill, expiring, expired, history, search };
     });
 }
 
 type Row = ReturnType<typeof registerRows>[number];
 const allInvoices = { label: "All invoices", matches: () => true };
+const expiringToday = { label: "Expiring today", matches: (row: Row) => !!row.expiring };
+const expiredBills = { label: "Expired", matches: (row: Row) => !!row.expired };
 const filters = [
   allInvoices,
   { label: "With IRN", matches: (row: Row) => !!row.irn },
@@ -83,6 +89,12 @@ const filters = [
     label: "No active reference",
     matches: (row: Row) => row.invoice.status === "issued" && !row.irn && !row.bills.length,
   },
+  {
+    label: "IRN without e-way bill",
+    matches: (row: Row) => row.invoice.status === "issued" && !!row.irn && !row.bills.length,
+  },
+  expiringToday,
+  expiredBills,
   { label: "With history", matches: (row: Row) => row.history.length > 0 },
 ];
 
@@ -136,7 +148,17 @@ function Register({ books, go }: ScreenProps) {
   const [info, setInfo] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof filters)[number]>(allInvoices);
-  const all = useMemo(() => registerRows(books), [books]);
+  const [currentDate, setCurrentDate] = useState(indiaDate);
+  useEffect(() => {
+    const refresh = () => setCurrentDate(indiaDate());
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  const all = useMemo(() => registerRows(books, currentDate), [books, currentDate]);
   const term = query.trim().toLowerCase();
   const matches = term ? all.filter((row) => row.search.includes(term)) : all;
   const rows = matches.filter(status.matches);
@@ -149,7 +171,7 @@ function Register({ books, go }: ScreenProps) {
       <header className="ac-row">
         <div>
           <h1>{title}</h1>
-          <small>Offline register · No filing, verification or cancellation</small>
+          <small>Expiry uses saved dates only. Portal status is not checked.</small>
         </div>
         <div className="ac-tools">
           <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setInfo(true)}>
@@ -228,79 +250,100 @@ function Register({ books, go }: ScreenProps) {
                 </tr>
               </thead>
               <tbody>
-                {visible.map(({ invoice, irn, bills, latestBill, history }) => (
-                  <tr key={invoice.id}>
-                    <td>
-                      <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
-                        {invoice.number} <ArrowUpRight size={13} />
-                      </InlineButton>
-                      <small className="block">{displayDate(invoice.date)}</small>
-                      {invoice.status === "void" && <span className="portal-inactive">Void</span>}
-                      {!!history.length && (
-                        <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                          <History size={12} /> {history.length} inactive
+                {visible.map(({ invoice, irn, bills, latestBill, expiring, expired, history }) => {
+                  const bill =
+                    status === expiredBills
+                      ? expired
+                      : status === expiringToday
+                        ? expiring
+                        : latestBill;
+                  const end = bill?.validThrough;
+                  return (
+                    <tr key={invoice.id}>
+                      <td>
+                        <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
+                          {invoice.number} <ArrowUpRight size={13} />
+                        </InlineButton>
+                        <small className="block">{displayDate(invoice.date)}</small>
+                        {invoice.status === "void" && <span className="portal-inactive">Void</span>}
+                        {!!history.length && (
+                          <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                            <History size={12} /> {history.length} inactive
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <bdi>{invoice.party.name}</bdi>
+                        <span className="block text-xs text-muted-foreground">
+                          {invoice.party.taxId}
                         </span>
-                      )}
-                    </td>
-                    <td>
-                      <bdi>{invoice.party.name}</bdi>
-                      <span className="block text-xs text-muted-foreground">
-                        {invoice.party.taxId}
-                      </span>
-                    </td>
-                    <td className="ac-num">{money(invoice.total)}</td>
-                    <td data-label="IRN">
-                      {irn ? (
-                        <>
-                          <span className="portal-saved">
-                            {irn.number.slice(0, 4)}…{irn.number.slice(-6)}
-                          </span>
-                          <small className="block">{displayDate(irn.date)}</small>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">None</span>
-                      )}
-                    </td>
-                    <td data-label="E-way bills">
-                      {latestBill ? (
-                        <>
-                          <span className="portal-saved">
-                            {latestBill.number}
-                            {bills.length > 1 && " + " + (bills.length - 1)}
-                          </span>
-                          <small className="block">
-                            {latestBill.validThrough
-                              ? "Through " + displayDate(latestBill.validThrough)
-                              : "Issued " + displayDate(latestBill.date)}
-                          </small>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">None</span>
-                      )}
-                    </td>
-                    <td>
-                      {(irn || bills.length > 0 || history.length > 0) && (
+                      </td>
+                      <td className="ac-num">{money(invoice.total)}</td>
+                      <td data-label="IRN">
+                        {irn ? (
+                          <>
+                            <span className="portal-saved">
+                              {irn.number.slice(0, 4)}…{irn.number.slice(-6)}
+                            </span>
+                            <small className="block">{displayDate(irn.date)}</small>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">None saved</span>
+                        )}
+                      </td>
+                      <td data-label="E-way bills">
+                        {bill ? (
+                          <>
+                            <span className="portal-saved">
+                              {bill.number}
+                              {bills.length > 1 && " + " + (bills.length - 1)}
+                            </span>
+                            <small
+                              className="block"
+                              data-expiry={
+                                end && end <= currentDate
+                                  ? end === currentDate
+                                    ? "today"
+                                    : "expired"
+                                  : undefined
+                              }
+                            >
+                              {!end
+                                ? "Expiry unknown"
+                                : end === currentDate
+                                  ? "Expires today"
+                                  : (end < currentDate ? "Expired " : "Through ") +
+                                    displayDate(end)}
+                            </small>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">None saved</span>
+                        )}
+                      </td>
+                      <td>
+                        {(irn || bills.length > 0 || history.length > 0) && (
+                          <Button
+                            size="compact"
+                            variant="outline"
+                            aria-haspopup="dialog"
+                            aria-label={"Details for " + invoice.number}
+                            onClick={() => setPreview(invoice.id)}
+                          >
+                            Details
+                          </Button>
+                        )}
                         <Button
+                          variant="ghost-muted"
                           size="compact"
-                          variant="outline"
-                          aria-haspopup="dialog"
-                          aria-label={"Details for " + invoice.number}
-                          onClick={() => setPreview(invoice.id)}
+                          aria-label={"Open register for " + invoice.number}
+                          onClick={() => go({ page: "portal", invoiceId: invoice.id })}
                         >
-                          Details
+                          Open <ArrowRight />
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost-muted"
-                        size="compact"
-                        aria-label={"Open register for " + invoice.number}
-                        onClick={() => go({ page: "portal", invoiceId: invoice.id })}
-                      >
-                        Open <ArrowRight />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -367,7 +410,8 @@ function PortalGuide({ close }: { close: () => void }) {
             <h2>Official portals</h2>
             <p className="mt-1 mb-3 text-muted-foreground">
               Offline checks cannot confirm GST registration. Use the portals below for manual
-              checks. Raven sends no invoice data.
+              checks. Owners can generate e-way bills from an IRN for road, rail, air or ship
+              through GSTINAPI.in, and cancel eligible bills. Manual entries stay in the register.
             </p>
             <div className="flex flex-wrap gap-4">
               {portals.map(({ capability, label, href }) => (
@@ -424,7 +468,8 @@ function InvoiceDetails({ p, invoice }: Details) {
   const [action, setAction] = useState<Action>();
   const records = (p.books.portalRecords ?? []).filter((r) => r.invoiceId === invoice.id).reverse();
   const history = records.filter((r) => r.inactive);
-  const future = invoice.date > today();
+  const activeIrn = records.find((r) => r.kind === "irn" && !r.inactive);
+  const future = invoice.date > indiaDate();
   return (
     <>
       <header className="ac-row">
@@ -487,6 +532,14 @@ function InvoiceDetails({ p, invoice }: Details) {
                     {kind === "irn" ? "No active IRN recorded." : "No active e-way bills recorded."}
                   </p>
                 )}
+                {kind === "eway" && !active.length && activeIrn && !future && (
+                  <EwayBill
+                    key={JSON.stringify([p.books.company.id, activeIrn.number, p.books.revision])}
+                    p={p}
+                    invoice={invoice}
+                    irn={activeIrn.number}
+                  />
+                )}
                 {active.map((record) => (
                   <div key={record.id} className="portal-entry">
                     <ReferenceData record={record} />
@@ -498,9 +551,17 @@ function InvoiceDetails({ p, invoice }: Details) {
                         disabled={p.busy || !canPost(p.member)}
                         onClick={() => setAction({ kind, record })}
                       >
-                        Mark inactive
+                        Mark inactive (local only)
                       </Button>
                     </div>
+                    {kind === "eway" && (
+                      <CancelEway
+                        key={JSON.stringify([p.books.company.id, record.number, p.books.revision])}
+                        p={p}
+                        invoice={invoice}
+                        record={record}
+                      />
+                    )}
                   </div>
                 ))}
               </section>
@@ -528,7 +589,8 @@ function InvoiceDetails({ p, invoice }: Details) {
           </section>
         )}
         <small>
-          Only record references issued externally. Raven does not file, verify or cancel documents.
+          Adding or marking a reference inactive only updates this register. Cancel e-way bill sends
+          a live cancellation request to the portal.
         </small>
       </div>
       {invoice.status === "issued" &&
@@ -554,7 +616,7 @@ function ReferenceDialog({
   close,
 }: Details & Action & { close: () => void }) {
   const irn = kind === "irn";
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(indiaDate);
   const [draft, setDraft] = useState<PortalCommand>();
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -686,8 +748,8 @@ function ReferenceDialog({
             <>
               <ReferenceData record={record} />
               <p className="text-[13px] text-muted-foreground">
-                Choose cancellation only if it has already happened on the portal. Raven cannot
-                cancel a document.
+                Choose cancellation only if it has already happened on the portal. Mark inactive
+                changes only this register.
               </p>
               <label className={labelClass}>
                 Inactive status
@@ -740,7 +802,7 @@ function ReferenceDialog({
                     required
                     value={date}
                     min={invoice.date}
-                    max={today()}
+                    max={indiaDate()}
                     onChange={(event) => setDate(event.target.value)}
                   />
                 </label>
@@ -801,6 +863,24 @@ export function PortalRegister(p: ScreenProps) {
   const invoice = p.books.invoices.find(
     (item) => item.id === invoiceId && visibleSale(item, hasHistory),
   );
+  const from = p.route.page === "portal" && p.route.generateFrom;
+  if (invoice?.status === "issued" && from && !p.member) {
+    const active = p.books.portalRecords?.filter((r) => r.invoiceId === invoice.id && !r.inactive);
+    const irn = active?.find((r) => r.kind === "irn");
+    if (irn && !active?.some((r) => r.kind === "eway")) {
+      return (
+        <div className="ac portal-register">
+          <EwayBill
+            key={JSON.stringify([p.books.company.id, irn.number, p.books.revision])}
+            invoice={invoice}
+            p={p}
+            irn={irn.number}
+            from={from}
+          />
+        </div>
+      );
+    }
+  }
   return (
     <div className="ac portal-register">
       <div>

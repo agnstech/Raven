@@ -252,7 +252,7 @@ export function displayDate(value: string) {
   });
 }
 export type Route =
-  | { page: "portal"; invoiceId?: string }
+  | { page: "portal"; invoiceId?: string; generateFrom?: "invoice" | "register" }
   | {
       page: "advances";
       id?: string;
@@ -278,6 +278,7 @@ export type Route =
         | "company"
         | "protection"
         | "providers"
+        | "gstProvider"
         | "connections";
     }
   | {

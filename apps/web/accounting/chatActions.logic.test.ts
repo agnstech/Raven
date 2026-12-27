@@ -15,6 +15,41 @@ import { readProposal } from "./agent";
 import type { Books } from "./books";
 
 const day = "2026-12-01";
+it("routes e-way requests to the issued invoice for review, never a filing command", () => {
+  const books = fixture();
+  books.invoices = [
+    {
+      id: "i",
+      number: "DM-00034",
+      status: "issued",
+      kind: "sale",
+      party: books.parties[0],
+      total: 29500,
+    },
+  ] as Books["invoices"];
+  const question = "Create an e-way bill for DM-00034";
+  expect(localDocumentAction(question, books, day)).toMatchObject({
+    reply: { links: [{ route: { page: "portal", invoiceId: "i" } }] },
+  });
+  books.portalRecords = [
+    { id: "irn", kind: "irn", date: day, number: "a".repeat(64), invoiceId: "i" },
+  ];
+  expect(localDocumentAction(question, books, day)).toMatchObject({
+    reply: { links: [{ route: { page: "portal", invoiceId: "i", generateFrom: "register" } }] },
+  });
+  books.portalRecords = [
+    { id: "bill", kind: "eway", date: day, number: "123456789012", invoiceId: "i" },
+  ];
+  expect(localDocumentAction(question, books, day)).toMatchObject({
+    reply: { text: expect.stringContaining("123456789012") },
+  });
+  expect(localDocumentAction("Cancel e-way bill 123456789012", books, day)).toMatchObject({
+    reply: {
+      text: expect.stringContaining("No request has been sent"),
+      links: [{ route: { page: "portal", invoiceId: "i" } }],
+    },
+  });
+});
 function fixture() {
   const party = { id: "customer", name: "Paper & Pine", role: "both" };
   const quote = {

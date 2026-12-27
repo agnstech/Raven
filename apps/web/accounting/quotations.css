@@ -318,3 +318,17 @@
     border-radius: 0;
   }
 }
+
+.qt-line[data-invalid] {
+  outline: 1px solid var(--destructive, #f87171);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.qt-match {
+  display: block;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

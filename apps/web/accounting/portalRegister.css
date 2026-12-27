@@ -16,7 +16,7 @@
 
 .portal-filters {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -25,7 +25,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-  padding: 9px 12px;
+  padding: 6px 10px;
   background: #171719;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -36,7 +36,7 @@
 
 .portal-filters strong {
   color: var(--ink);
-  font-size: 18px;
+  font-size: 15px;
   letter-spacing: -0.04em;
   font-weight: 600;
   line-height: 1.25;
@@ -74,6 +74,12 @@
 }
 .portal-register .ac-grid small {
   margin-top: 3px;
+}
+.portal-register .ac-grid small[data-expiry="today"] {
+  color: #f7bf71;
+}
+.portal-register .ac-grid small[data-expiry="expired"] {
+  color: var(--color-loss, #ff9999);
 }
 .portal-register h1 {
   font-size: 23px;

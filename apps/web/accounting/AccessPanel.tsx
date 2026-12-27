@@ -126,7 +126,8 @@ function Passphrase({ action, done }: { action: Change; done?: () => void }) {
       )}
       {action === "disable" && (
         <p>
-          Removing the passphrase revokes all assistant keys and restores open access on this PC.
+          Removing the passphrase revokes assistant keys, removes saved GST API keys and restores
+          open access on this PC.
         </p>
       )}
       {action !== "enable" && (

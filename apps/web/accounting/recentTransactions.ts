@@ -1,7 +1,14 @@
 import type { Books } from "./books";
 import { outstanding } from "./financialStatements";
 
-export const recentFilters = ["All", "Sales", "Purchases", "Vouchers", "Overdue"] as const;
+export const recentFilters = [
+  "All",
+  "Sales",
+  "Purchases",
+  "Drafts",
+  "Vouchers",
+  "Overdue",
+] as const;
 export type RecentFilter = (typeof recentFilters)[number];
 export type RecentTransaction = Books["invoices" | "vouchers" | "notes"][number];
 
@@ -50,6 +57,8 @@ export function filterRecentTransactions(
       return rows.filter((row) => row.kind === "sale" || row.kind === "credit");
     case "Purchases":
       return rows.filter((row) => row.kind === "purchase" || row.kind === "debit");
+    case "Drafts":
+      return rows.filter((row) => "status" in row && row.status === "draft");
     case "Vouchers":
       return rows.filter((row) => "memo" in row);
     case "Overdue":

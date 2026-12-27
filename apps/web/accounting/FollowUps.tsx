@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Modal, textBox } from "./Common";
 import { money, today, type ScreenProps } from "./books";
@@ -20,13 +20,17 @@ export function ReminderEditor({
   next?: () => void;
   title: string;
 }) {
+  const [original, setOriginal] = useState(initial);
+  const stale = original !== initial;
   const [draft, edit] = useState(initial);
   const [error, fail] = useState("");
   const [working, setWorking] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Cancel the in-flight copy when the reviewed figures or revision change.
+  useLayoutEffect(() => () => request.current?.abort(), [initial, p.books.revision]);
 
   async function copy() {
+    if (stale) return;
     const controller = new AbortController();
     request.current = controller;
     setWorking(true);
@@ -63,19 +67,39 @@ export function ReminderEditor({
         aria-label="Reminder draft"
         className={textBox}
         rows={11}
-        value={draft}
+        value={stale ? initial : draft}
+        disabled={stale}
         readOnly={working}
         onChange={(e) => edit(e.target.value)}
       />
-      <small>Review before copying. Nothing is sent and drafts are never saved.</small>
-      {error && <p role="alert">{error}</p>}
+      {stale && (
+        <div role="alert">
+          The reminder details changed. Review the updated figures above.
+          {draft !== original && " Loading them will replace your edits."}
+          <Button
+            variant="outline"
+            onClick={() => {
+              edit(initial);
+              setOriginal(initial);
+              fail("");
+            }}
+          >
+            Load updated draft
+          </Button>
+        </div>
+      )}
+      <small>
+        Review before copying for <bdi>{p.books.company.name}</bdi>. Switching companies closes this
+        unsaved draft. Nothing is sent.
+      </small>
+      {!stale && error && <p role="alert">{error}</p>}
       <div className="ac-tools mt-3">
         {next && (
-          <Button variant="outline" disabled={working} onClick={next}>
+          <Button variant="outline" disabled={working || stale} onClick={next}>
             Snooze until tomorrow
           </Button>
         )}
-        <Button disabled={working || p.busy || !draft.trim()} onClick={copy}>
+        <Button disabled={stale || working || p.busy || !draft.trim()} onClick={copy}>
           {working ? "Checking…" : next ? "Copy & next" : "Copy"}
         </Button>
       </div>
@@ -93,7 +117,8 @@ export function FollowUps({ p, date }: { p: ScreenProps; date: string }) {
     }
   }
   const [ids, setIds] = useState(load);
-  const [open, show] = useState(false);
+  const [reviewing, show] = useState<string | null>(null);
+  const [queueChanged, setQueueChanged] = useState(false);
   const [temporary, warn] = useState(false);
   useEffect(() => {
     function sync(e: StorageEvent) {
@@ -104,6 +129,10 @@ export function FollowUps({ p, date }: { p: ScreenProps; date: string }) {
   }, [key, date]);
   const { pending, held } = useMemo(() => dailyQueue(p.books, date, ids), [p.books, date, ids]);
   const first = pending[0];
+  if (reviewing !== null && reviewing !== first?.party.id) {
+    show(null);
+    setQueueChanged(true);
+  }
   function next() {
     if (!first || date !== today()) return;
     const updated = [...new Set([...load(), ...ids, first.party.id])];
@@ -113,13 +142,22 @@ export function FollowUps({ p, date }: { p: ScreenProps; date: string }) {
     } catch {
       warn(true);
     }
-    if (pending.length === 1) show(false);
+    show(pending[1]?.party.id ?? null);
   }
   return (
     <section className="age-card ac-row age-follow">
       <div>
-        <h2>Today’s follow-ups · {pending.length} left</h2>
-        <small>All overdue customers · Highest balance first · Progress on this device</small>
+        <h2>
+          Today’s follow-ups <span>{pending.length} left</span>
+        </h2>
+        <small>
+          {first ? "All overdue customers, regardless of filters" : "No drafts waiting for review"}
+        </small>
+        {queueChanged && (
+          <p role="alert">
+            The follow-up list changed. The previous draft closed. Review the current balances.
+          </p>
+        )}
         {temporary && <p role="status">Progress lasts until you leave this page.</p>}
         {!!held && (
           <button className="ac-link" onClick={() => p.go({ page: "advances" })}>
@@ -128,11 +166,18 @@ export function FollowUps({ p, date }: { p: ScreenProps; date: string }) {
         )}
       </div>
       {first && (
-        <Button variant="outline" disabled={p.busy} onClick={() => show(true)}>
+        <Button
+          size="sm"
+          disabled={p.busy}
+          onClick={() => {
+            setQueueChanged(false);
+            show(first.party.id);
+          }}
+        >
           Review drafts
         </Button>
       )}
-      {first && open && (
+      {first && reviewing === first.party.id && (
         <ReminderEditor
           key={first.party.id}
           p={p}
@@ -140,7 +185,7 @@ export function FollowUps({ p, date }: { p: ScreenProps; date: string }) {
           title={first.party.name + " · " + money(first.total) + " overdue"}
           initial={reminder(first, p.books.company.name, date, true)}
           next={next}
-          close={() => show(false)}
+          close={() => show(null)}
         />
       )}
     </section>

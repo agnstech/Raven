@@ -57,6 +57,7 @@ function Editor(p: ScreenProps) {
   );
   const [review, setReview] = useState(false);
   const [failure, setFailure] = useState("");
+  const [dateValid, setDateValid] = useState(true);
   const asOf = today();
   const sale = kind === "sale";
   const name = sale ? "receipt" : "payment";
@@ -97,9 +98,11 @@ function Editor(p: ScreenProps) {
     })),
   };
   const available = rows.reduce((sum, row) => (row.eligible ? sum + BigInt(row.balance) : sum), 0n);
-  const invalidDate = !date || date > asOf || date <= (books.company.lockedThrough ?? "");
-  const error =
-    !invalidDate && Number.isSafeInteger(amount) && amount > available
+  const invalidDate =
+    !dateValid || !date || date > asOf || date <= (books.company.lockedThrough ?? "");
+  const error = !dateValid
+    ? "Enter a valid payment date on or before today."
+    : !invalidDate && Number.isSafeInteger(amount) && amount > available
       ? "The amount exceeds the outstanding balance available on this date."
       : allocationError(books, command, asOf);
   const used = selected.every((row) => Number.isSafeInteger(row.applied))
@@ -223,6 +226,7 @@ function Editor(p: ScreenProps) {
             type="date"
             required
             max={asOf}
+            onValidityChange={setDateValid}
             value={date}
             onChange={(e) => update({ date: e.target.value })}
           />
@@ -268,6 +272,19 @@ function Editor(p: ScreenProps) {
               </div>
             </div>
             <div className="ac-tools">
+              {manual &&
+                used !== null &&
+                used > 0n &&
+                used <= BigInt(Number.MAX_SAFE_INTEGER) &&
+                remainder !== 0n &&
+                rows.every((row) => row.valid) && (
+                  <InlineButton
+                    disabled={busy}
+                    onClick={() => update({ value: rateText(Number(used)) })}
+                  >
+                    Use split total {formatPaise(used)}
+                  </InlineButton>
+                )}
               <InlineButton tone="muted" onClick={() => update({ manual: {} })}>
                 Clear split
               </InlineButton>
