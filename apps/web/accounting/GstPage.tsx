@@ -292,10 +292,21 @@ function Register({ rows, go }: { rows: GstRow[]; go: Go }) {
   );
 }
 
-function Documents({ report, go, month }: { report: Report; go: Go; month: string }) {
+function Documents({
+  report,
+  go,
+  month,
+  check,
+  setCheck,
+}: {
+  report: Report;
+  go: Go;
+  month: string;
+  check: string;
+  setCheck: (value: string) => void;
+}) {
   const [search, setSearch] = useState("");
   const [side, setSide] = useState("");
-  const [check, setCheck] = useState("");
   const subset = useMemo(() => filterGst(report.rows, side, "", search), [report, side, search]);
   const count = (key: string) =>
     subset.filter((r) => r.flags.some((f) => key === "any" || f.check === key)).length;
@@ -695,6 +706,7 @@ export function GstPage({ books, go }: ScreenProps) {
   const months = [...new Set([current, ...report.months, ...(month ? [month] : [])])]
     .sort()
     .reverse();
+  const [check, setCheck] = useState("");
   const flagged = report.rows.filter((r) => r.flags.length).length;
   const advanceCount = report.advances.reduce((sum, group) => sum + group.rows.length, 0);
   const hasLedgerActivity = [report.sale, report.purchase].some(
@@ -711,7 +723,10 @@ export function GstPage({ books, go }: ScreenProps) {
           <ControlSelect
             aria-label="Posting month"
             value={month}
-            onChange={(e) => setMonth(e.target.value)}
+            onChange={(e) => {
+              setCheck("");
+              setMonth(e.target.value);
+            }}
           >
             <option value="">All periods</option>
             {months.map((m) => (
@@ -731,7 +746,17 @@ export function GstPage({ books, go }: ScreenProps) {
       </div>
       <div className="ac-row">
         <small>Issued documents less active returns · {report.rows.length} documents</small>
-        <span className={flagged ? "gst-warning" : ""}>{flagged} flagged in register</span>
+        <button
+          className="ac-link"
+          disabled={!flagged}
+          aria-pressed={view === "Register" && check === "any"}
+          onClick={() => {
+            setCheck(view === "Register" && check === "any" ? "" : "any");
+            setView("Register");
+          }}
+        >
+          {flagged} flagged in register
+        </button>
       </div>
       {report.rows.some((r) => !r.posted) && (
         <p className="gst-warning">
@@ -768,7 +793,14 @@ export function GstPage({ books, go }: ScreenProps) {
           go={go}
         />
       ) : report.rows.length ? (
-        <Documents key={month} report={report} month={month} go={go} />
+        <Documents
+          check={check}
+          setCheck={setCheck}
+          key={month}
+          report={report}
+          month={month}
+          go={go}
+        />
       ) : (
         <section className="ac-empty">
           <h2>No issued documents or active notes</h2>

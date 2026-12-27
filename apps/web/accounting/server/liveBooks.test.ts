@@ -53,7 +53,11 @@ NodeTest.test(
         companyId: null,
         revision: 0,
         requestId: NodeCrypto.randomUUID(),
-        command: { type: "createCompany", prefix: "INV", details: { ...emptyDetails, name } },
+        command: {
+          type: "createCompany",
+          prefix: "INV",
+          details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        },
       });
     }
     const initial = create(marker);

@@ -42,7 +42,11 @@ NodeTest.test(
       requestId: "initial",
       companyId: null,
       revision: 0,
-      command: { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" },
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        prefix: "INV",
+      },
     });
     const first = createProtectedBackup(ledger, passphrase);
     await NodeAssert.rejects(createProtectedBackup(ledger, passphrase), { status: 409 });
@@ -129,7 +133,7 @@ NodeTest.test(
       revision: 0,
       command: {
         type: "createCompany",
-        details: { ...emptyDetails, name: "Orchard" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Orchard" },
         prefix: "INV",
       },
     });
@@ -202,7 +206,7 @@ NodeTest.test(
       revision: 0,
       command: {
         type: "createCompany",
-        details: { ...emptyDetails, name: "Private company" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Private company" },
         prefix: "INV",
       },
     });

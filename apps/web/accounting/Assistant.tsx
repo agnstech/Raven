@@ -19,7 +19,7 @@ import {
   Clock3,
   ChartNoAxesCombined,
   FilePlus2,
-  MessagesSquare,
+  ShieldCheck,
   ArrowUp,
   Square,
 } from "lucide-react";
@@ -29,7 +29,22 @@ import { ChatTimeline } from "./ChatTimeline";
 import { Button } from "~/components/ui/button";
 import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
 import { Modal, useConfirmation } from "./Common";
-import { parseInvoice, suggestInvoice, validateDraft } from "./draft";
+import { suggestInvoice, validateDraft } from "./draft";
+import {
+  canApply,
+  invoiceIntent,
+  lineRequest,
+  localAnswer,
+  localDocumentAction,
+  mayRun,
+  newDraft,
+  paymentCommand,
+  permissions,
+  savedAction,
+  type ChatAction,
+  type Permission,
+} from "./chatActions";
+import { ChatSources } from "./ChatSources";
 import { expenseExample, expenseReply, isExpenseCommand } from "./expenseDraft";
 import { isPaymentCommand, paymentReply, reviewPayment } from "./paymentDraft";
 import { prepareExpense } from "./voucherDraftStore";
@@ -167,11 +182,11 @@ function Chat({
   const notice = warning || (failed ? "Couldn’t refresh providers. Retry in AI settings." : "");
   const [text, set] = useState(chats.draft);
   const expense = isExpenseCommand(text);
-  const payment = isPaymentCommand(text);
+  const payment = isPaymentCommand(paymentCommand(text));
   const localEntry = expense || payment;
   const entryName = expense
     ? "Expense"
-    : /^\/receipt/i.test(text.trimStart())
+    : /^\/receipt/i.test(paymentCommand(text))
       ? "Receipt"
       : "Payment";
   const exampleNumber =
@@ -179,7 +194,12 @@ function Chat({
   const composerWarning = chats.warning || (localEntry ? "" : notice);
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
-  const [draft, mode] = useState(chats.invoiceMode);
+  const [permission, setPermission] = useState<Permission>("supervised");
+  const [pending, setPending] = useState<{ action: ChatAction; question: string }>();
+  const [chooser, chooseSource] = useState(false);
+  const saving = useRef(false);
+  const [savingLocal, setSavingLocal] = useState(false);
+  const permissionLabel = permissions.find((option) => option.id === permission)!.label;
   const upload = useRef<HTMLInputElement>(null);
   const [file, attach] = useState<{ name: string; text: string }>();
   const [pick, setPick] = useState<PagePick & { revision: number }>();
@@ -205,9 +225,10 @@ function Chat({
   const composer = useRef<HTMLDivElement>(null);
   const [attachedId, setAttachedId] = useState<string>();
   const activeScope =
-    draft || (scope === "document" && (p.route.page !== "invoice" || attachedId !== p.route.id))
+    scope === "document" && (p.route.page !== "invoice" || attachedId !== p.route.id)
       ? "none"
       : scope;
+  const draft = !pick && !file && activeScope === "none" && invoiceIntent(text);
   const context = useMemo(
     () => contextFor(activeScope, p.books, p.route),
     [activeScope, p.books, p.route],
@@ -228,8 +249,9 @@ function Chat({
     provider?.account,
     choice.model,
     activeScope,
+    draft,
   ]);
-  const working = !!waiting;
+  const working = !!waiting || savingLocal;
   const attachment = !draft && !!(file || pick);
   const prompt = (q: string) =>
     draft
@@ -311,14 +333,16 @@ function Chat({
     return () => document.removeEventListener("keydown", hotkey);
   }, [visible, working, localEntry]);
   function startDraft() {
+    setScope("none");
     setPick(undefined);
-    mode(true);
+    report("");
+    if (!invoiceIntent(text)) set("Invoice " + text);
     input.current?.focus();
     show(undefined);
   }
   function startExpense() {
     show(undefined);
-    mode(false);
+
     setScope("none");
     report("");
     if (!expense) set("/expense " + text);
@@ -326,13 +350,23 @@ function Chat({
   }
   function startPayment(receipt: boolean) {
     show(undefined);
-    mode(false);
+
     setScope("none");
     report("");
     set((receipt ? "/receipt " : "/payment ") + text.replace(/^\s*\/(receipt|payment)\s*/i, ""));
     input.current?.focus();
   }
   function review(route: Route) {
+    if (
+      (route.page === "invoice" && !p.books.invoices.some((row) => row.id === route.id)) ||
+      (route.page === "quotations" &&
+        route.id &&
+        !p.books.quotations.some((row) => row.id === route.id)) ||
+      (route.page === "orders" && route.id && !p.books.orders.some((row) => row.id === route.id))
+    ) {
+      report("This document is no longer available. Check the register and ask again.");
+      return;
+    }
     if (route.page === "invoice" && route.payment) {
       if (p.busy) {
         report("Finish saving before reviewing this payment.");
@@ -369,63 +403,100 @@ function Chat({
         });
         return;
       }
-      // Reopening the same suggestion still needs to open the editor after a discard.
-      route = { ...route };
     }
     if (route.page === "vouchers" && matchMedia("(max-width: 1020px)").matches) close();
-    follow(route);
+    // Reopening the same suggestion still needs to open the editor after a discard.
+    follow(route.page === "vouchers" && route.expense ? { ...route } : route);
+  }
+  function appendLocal(question: string, answer: Reply, revision = p.books.revision) {
+    chats.append({
+      // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local chat message identity.
+      id: crypto.randomUUID(),
+      revision,
+      createdAt: Date.now(),
+      question,
+      scope: "none",
+      provider: "offline",
+      via: "On this PC",
+      answer,
+    });
+    set("");
+    report("");
+    show(undefined);
+  }
+  async function applyAction(action: ChatAction, question: string) {
+    if (saving.current) return;
+    if (p.member || p.busy || !canApply(action, p.books, today())) {
+      setPending(undefined);
+      report("Books changed or another save is in progress. Check the request and try again.");
+      return;
+    }
+    saving.current = true;
+    setSavingLocal(true);
+    setPending(undefined);
+    show(undefined);
+    try {
+      const next = await p.save(action.command);
+      appendLocal(question, savedAction(action, next), next.revision);
+    } catch (error) {
+      report(
+        error instanceof Error
+          ? error.message
+          : "Could not confirm the change. Check the register before retrying.",
+      );
+    } finally {
+      saving.current = false;
+      setSavingLocal(false);
+    }
   }
   async function ask(raw: string, approved = false) {
     const q = raw.trim();
-    if (outdated) return;
+    if (outdated || working || pending || saving.current || p.member) return;
     if (!q || controller.current || (approved && (!confirming || reviewChanged))) return;
     const localExpense = isExpenseCommand(q);
-    const localPayment = isPaymentCommand(q);
-    const offline = localExpense || localPayment;
-    if (offline && (pick || file || activeScope !== "none")) {
-      report("Remove attachments and records to prepare this entry on this PC.");
-      return;
-    }
-    if (offline || (!pick && !file && activeScope === "none" && !approved)) {
+    const paymentText = paymentCommand(q);
+    const localPayment = isPaymentCommand(paymentText);
+    const day = today();
+    if (!approved) {
       try {
-        const normalized = q.replace(/^(?:create (?:a )?)?(?:quote|quotation)\s+/i, "Invoice ");
-        const local = offline ? undefined : parseInvoice(normalized);
-        const answer = localPayment
-          ? paymentReply(q, today(), p.books)
-          : localExpense
-            ? expenseReply(q, today(), p.books.vouchers)
-            : local && draftReply(p, local, false, normalized !== q);
-        if (answer) {
-          if (!offline && !turns.length) chats.change((t) => ({ ...t, choice }));
-          chats.append({
-            // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local message identity.
-            id: crypto.randomUUID(),
-            revision: p.books.revision,
-            createdAt: Date.now(),
-            question: q,
-            scope: "none",
-            provider: "offline",
-            via: "On this PC",
-            ...(offline ? {} : { invoiceMode: true }),
-            answer,
-          });
-          set("");
-          if (offline) mode(false);
-          report("");
-          show(undefined);
+        const document = localDocumentAction(q, p.books, day);
+        const parsed = !localExpense && !localPayment && !document ? lineRequest(q) : undefined;
+        if (
+          (localExpense || localPayment || document || parsed) &&
+          (pick || file || activeScope !== "none")
+        ) {
+          report("Remove attachments and shared records to prepare this entry on this PC.");
           return;
         }
-      } catch (e) {
-        report(
-          e instanceof Error
-            ? e.message
-            : offline
-              ? "Check the entry details."
-              : "Check the invoice details.",
-        );
+        if (document && "reply" in document) return appendLocal(q, document.reply);
+        const change = document?.action ?? (parsed ? newDraft(p.books, day, parsed) : undefined);
+        if (change) {
+          if (p.busy) return report("Finish the current save first.");
+          const action: ChatAction = {
+            ...change,
+            company: p.books.company.id,
+            revision: p.books.revision,
+            day,
+          };
+          if (mayRun(action, permission)) return applyAction(action, q);
+          show(undefined);
+          setPending({ question: q, action });
+          return;
+        }
+        const answer = localPayment
+          ? paymentReply(paymentText, day, p.books)
+          : localExpense
+            ? expenseReply(q, day, p.books.vouchers)
+            : parsed
+              ? draftReply(p, parsed.draft, false, parsed.quote)
+              : !attachment && activeScope === "none"
+                ? localAnswer(q, p.books, day)
+                : undefined;
+        if (answer) return appendLocal(q, answer);
+      } catch (error) {
+        report(error instanceof Error ? error.message : "Check the entry details.");
         return;
       }
-      if (offline) return;
     }
     if (loading) return;
     if (!provider || !model) {
@@ -546,6 +617,52 @@ function Chat({
       aria-label="Chat workspace"
     >
       {dialog}
+      {visible && chooser && (
+        <ChatSources
+          books={p.books}
+          close={() => chooseSource(false)}
+          select={(question) => {
+            set(question);
+            setScope("none");
+            setPick(undefined);
+            report("");
+            chooseSource(false);
+            const field = input.current;
+            requestAnimationFrame(() => field?.focus({ preventScroll: true }));
+          }}
+          open={(route) => {
+            chooseSource(false);
+            follow(route);
+            if (matchMedia("(max-width: 1020px)").matches) close();
+          }}
+        />
+      )}
+      {visible && pending && (
+        <Modal title={pending.action.title} close={() => setPending(undefined)}>
+          <p className="mb-2 text-xs text-muted-foreground">
+            {p.books.company.name} · {permissionLabel}
+          </p>
+          <p className="text-sm leading-6 whitespace-pre-line wrap-anywhere">
+            {pending.action.detail}
+          </p>
+          {!canApply(pending.action, p.books, today()) && (
+            <p role="alert" className="mt-2 text-sm text-loss">
+              Books or dates changed. Cancel and send the request again.
+            </p>
+          )}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" data-initial-focus onClick={() => setPending(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={p.busy || !canApply(pending.action, p.books, today())}
+              onClick={() => void applyAction(pending.action, pending.question)}
+            >
+              {pending.action.button}
+            </Button>
+          </div>
+        </Modal>
+      )}
       <header className="aa-toolbar" data-chat-header>
         <div className="aa-thread-heading">
           {renaming ? (
@@ -639,6 +756,9 @@ function Chat({
             <button onClick={startDraft}>
               <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
             </button>
+            <button onClick={() => chooseSource(true)}>
+              <FileCheck2 /> Invoice from a quotation <ArrowUpRight />
+            </button>
             <button onClick={startExpense}>
               <ScrollText /> Draft an expense <ArrowUpRight />
             </button>
@@ -653,10 +773,9 @@ function Chat({
             </button>
             <button
               onClick={() => {
-                mode(false);
                 setPick(undefined);
                 set(questions[0]!);
-                setScope("open");
+                setScope("none");
                 input.current?.focus();
               }}
             >
@@ -666,7 +785,7 @@ function Chat({
               <Palette /> Match an invoice style <ArrowUpRight />
             </button>
           </div>
-          <p>You choose which records to share. Drafts need your review before saving.</p>
+          <p>You control what gets shared. Local actions work without a model.</p>
         </div>
       )}
       <ChatTimeline
@@ -677,7 +796,7 @@ function Chat({
           const replace = () => {
             setPick(undefined);
             set(t.question);
-            mode(t.invoiceMode === true);
+
             if (t.attachment && file?.name !== t.attachment)
               report("Reattach " + t.attachment + " if needed.");
             input.current?.focus();
@@ -739,11 +858,10 @@ function Chat({
                         <button
                           key={name}
                           onClick={() => {
-                            mode(false);
                             setPick(undefined);
                             show(undefined);
                             set(q);
-                            setScope(name === "Cash movement" ? "totals" : "open");
+                            setScope("none");
                             input.current?.focus();
                           }}
                         >
@@ -755,6 +873,16 @@ function Chat({
                       <button onClick={startDraft}>
                         <FilePlus2 size={16} />
                         <span>Draft a sales invoice</span>
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <button
+                        onClick={() => {
+                          show(undefined);
+                          chooseSource(true);
+                        }}
+                      >
+                        <FileCheck2 size={16} />
+                        <span>Convert a quote or order</span>
                         <ArrowUpRight size={14} />
                       </button>
                       <button onClick={startExpense}>
@@ -857,6 +985,12 @@ function Chat({
                   </button>
                 )}
                 {fileError && <p role="status">{fileError}</p>}
+                {/^\/?invoice$/i.test(text.trim()) && !fileError && (
+                  <p className="aa-expense-hint">
+                    Try “Invoice Acme for 2 × Chairs at 900 + 18% GST local” or “Invoice from
+                    QT-00001”.
+                  </p>
+                )}
                 {text.trim().toLowerCase() === "/expense" && !fileError && (
                   <p className="aa-expense-hint">Try “/expense {expenseExample}”</p>
                 )}
@@ -935,11 +1069,7 @@ function Chat({
                       <ScrollText size={15} /> {entryName} · On this PC
                     </span>
                   )}
-                  <div
-                    className="rt-actions"
-                    hidden={localEntry}
-                    data-chat-composer-footer-controls="true"
-                  >
+                  <div className="rt-actions" data-chat-composer-footer-controls="true">
                     <ActionMenu
                       onOpenChange={(open) => {
                         if (open) show(undefined);
@@ -947,53 +1077,82 @@ function Chat({
                     >
                       <MenuTrigger
                         disabled={working}
-                        aria-label="Chat mode"
-                        render={<ComposerControl className="aa-mode" />}
+                        aria-label={"Chat permissions · " + permissionLabel}
+                        render={
+                          <ComposerControl className="aa-mode" data-permission={permission} />
+                        }
                       >
-                        {draft ? <FilePlus2 /> : <MessagesSquare />}
-                        <span data-composer-control-label="">
-                          {draft ? "Invoice draft" : "Ask"}
-                        </span>
+                        <ShieldCheck />
+                        <span data-composer-control-label="">{permissionLabel}</span>
                         <ChevronDown className="size-3" />
                       </MenuTrigger>
-                      <MenuPopup className="rt-pop" side="top" finalFocus={input}>
-                        <MenuItem onClick={() => mode(false)}>
-                          <MessagesSquare />
-                          Ask{!draft && <Check className="ml-auto" />}
-                        </MenuItem>
-                        <MenuItem onClick={startDraft}>
-                          <FilePlus2 />
-                          Invoice draft{draft && <Check className="ml-auto" />}
-                        </MenuItem>
-                        <MenuItem onClick={() => startPayment(true)}>
-                          <ReceiptText />
-                          Receipt draft
-                        </MenuItem>
-                        <MenuItem onClick={() => startPayment(false)}>
-                          <Wallet />
-                          Payment draft
-                        </MenuItem>
+                      <MenuPopup
+                        className="rt-pop aa-permissions"
+                        side="top"
+                        align="start"
+                        finalFocus={input}
+                      >
+                        {permissions.map((option) => (
+                          <MenuItem
+                            key={option.id}
+                            aria-label={option.label}
+                            aria-description={option.detail}
+                            onClick={() => {
+                              if (option.id === permission) return;
+                              if (option.id === "supervised") return setPermission("supervised");
+                              request({
+                                title: "Use " + option.label + "?",
+                                description:
+                                  "For this conversation in " +
+                                  p.books.company.name +
+                                  ", Raven can " +
+                                  (option.id === "edits"
+                                    ? "save fully specified drafts"
+                                    : "save fully specified drafts and convert eligible quotes and orders by number") +
+                                  (option.id === "full"
+                                    ? ", mark quotations sent or accepted and confirm purchase orders"
+                                    : "") +
+                                  " without asking again.\n\nOnly your direct requests can do this. Posting, sharing and ambiguous matches still require review. Switching threads or reloading resets permissions.",
+                                action: "Use " + option.label,
+                                onConfirm: () => setPermission(option.id),
+                              });
+                            }}
+                          >
+                            <span>
+                              <strong>{option.label}</strong>
+                              <small>{option.detail}</small>
+                            </span>
+                            {permission === option.id && <Check className="ml-auto" />}
+                          </MenuItem>
+                        ))}
+                        <p>Posting and sharing records always require review.</p>
                       </MenuPopup>
                     </ActionMenu>
-                    <ComposerControl
-                      aria-label="Choose provider and model"
-                      className="aa-model"
-                      aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
-                      aria-expanded={menu === "models"}
-                      disabled={working}
-                      onClick={() => show(menu === "models" ? undefined : "models")}
-                      aria-description={label}
-                      title={model ? label : "Choose a model or open AI settings"}
-                    >
-                      {provider && model && <ProviderMark kind={provider.kind} />}
-                      <span data-chat-provider-model-picker-label>
-                        {model?.name ?? (loading ? "Loading…" : "Select model")}
-                      </span>
-                      {model && provider?.account && <small dir="auto">{provider.account}</small>}
-                      <ChevronDown className="size-3" />
-                    </ComposerControl>
+                    {!localEntry && (
+                      <ComposerControl
+                        aria-label="Choose provider and model"
+                        className="aa-model"
+                        aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
+                        aria-expanded={menu === "models"}
+                        disabled={working}
+                        onClick={() => show(menu === "models" ? undefined : "models")}
+                        aria-description={label}
+                        title={model ? label : "Choose a model or open AI settings"}
+                      >
+                        {provider && model && <ProviderMark kind={provider.kind} />}
+                        <span data-chat-provider-model-picker-label>
+                          {model?.name ?? (loading ? "Loading…" : "Select model")}
+                        </span>
+                        {model && provider?.account && <small dir="auto">{provider.account}</small>}
+                        <ChevronDown className="size-3" />
+                      </ComposerControl>
+                    )}
                   </div>
-                  {working ? (
+                  {savingLocal ? (
+                    <span role="status" className="text-xs">
+                      Saving…
+                    </span>
+                  ) : working ? (
                     <button
                       className="aa-send"
                       aria-label="Stop response"

@@ -76,9 +76,10 @@ function Fields({ defaults }: { defaults: Details }) {
           />
         </label>
       </div>
-      <label className={labelClass}>
-        Billing address
+      <details open={!!defaults.address}>
+        <summary className="cursor-pointer text-sm font-medium">Billing address (optional)</summary>
         <textarea
+          aria-label="Billing address"
           name="address"
           className={textBox}
           placeholder="Street, city, state and PIN code"
@@ -86,7 +87,7 @@ function Fields({ defaults }: { defaults: Details }) {
           maxLength={2000}
           rows={2}
         />
-      </label>
+      </details>
     </div>
   );
 }
@@ -240,9 +241,20 @@ function PaymentForm({ invoice: d, suggestion, payments, save, busy, close }: Pa
             inputMode="decimal"
             required
             value={value}
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setValue(e.target.value)}
           />
         </label>
+        {amount !== open && (
+          <button
+            type="button"
+            className="justify-self-start text-sm underline"
+            disabled={busy}
+            onClick={() => setValue(formatPaise(open, "csv"))}
+          >
+            Use full balance · {formatPaise(open)}
+          </button>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={labelClass}>
             Payment date

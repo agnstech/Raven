@@ -281,17 +281,106 @@
   max-width: 100%;
 }
 .plot-info {
-  top: -10px;
-  left: 0;
-  align-items: start;
+  z-index: 2;
+  transform: translateX(-50%);
+  width: min(188px, 100%);
+  align-items: flex-start;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  padding: 7px 10px;
+  pointer-events: auto;
+  line-height: 1.3;
+  background: #202024;
   color: white;
-  box-shadow: 0 6px 30px #0006;
+  border: 1px solid #414146;
+  box-shadow: 0 5px 20px #0006;
+  overflow-wrap: anywhere;
 }
 .plot-info span {
-  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #e2e2e6;
+}
+.plot-info i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.plot-info b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.plot-info strong {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-weight: 400;
+}
+.plot-info small {
   color: #ccc;
+  font-size: 11px;
+}
+.month[data-highlight] {
+  background: linear-gradient(to top, #ffffff0c, transparent);
+}
+.month[data-highlight] > span,
+.legend span[data-highlight] {
+  color: white;
+  font-weight: 600;
+}
+.column i[data-active] {
+  outline: 1.5px solid #fff;
+  outline-offset: -1px;
+  filter: brightness(1.2);
+  transform: scaleX(1.14);
+  position: relative;
+  z-index: 1;
+}
+.plot:has(i[data-active]) .column i:not([data-active]) {
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .column i {
+    transition:
+      transform 110ms ease,
+      opacity 110ms ease,
+      filter 110ms ease;
+  }
+}
+@container (min-width: 535px) {
+  .dash-funds .dash-cash {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .dash-cash > div + div {
+    padding-inline-start: 16px;
+    border-left: 1px solid #303034;
+  }
+  .expense-review[data-clear]:not(:has(details[open])) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 10px;
+  }
+  .expense-review[data-clear] header > div {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+  }
+  .expense-review[data-clear] details:not([open]) {
+    margin-top: 0;
+  }
+  .expense-review[data-clear] ul {
+    display: none;
+  }
+}
+@container (max-width:534px) {
+  .dash-cash > div:last-child {
+    grid-column: 1/-1;
+  }
 }
 .balances header button {
   color: #a2a2a6;

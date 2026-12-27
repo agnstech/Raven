@@ -1,3 +1,4 @@
+import { MigrationHelp } from "./MigrationHelp";
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -213,6 +214,7 @@ function ImportForm(p: ScreenProps) {
       {!batch && !saved && (
         <section className="oi-panel oi-guide">
           <h2>Prepare your file</h2>
+          <MigrationHelp />
           <p>
             Use these headers. Enter one positive amount per row in rupees, such as 1250.50. Leave
             the other amount blank.

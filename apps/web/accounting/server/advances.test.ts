@@ -45,7 +45,11 @@ function setup(t: NodeTest.TestContext) {
   }
   function company(name: string, kind: Advance["kind"] = "sale") {
     const initial = ledger.execute(
-      request(null, { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" }),
+      request(null, {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        prefix: "INV",
+      }),
     );
     const contact = save(initial, {
       type: "saveParty",

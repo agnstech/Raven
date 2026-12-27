@@ -18,7 +18,11 @@ function request(books: Books | null, command: Command) {
 }
 
 function createCompany(name: string): Command {
-  return { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" };
+  return {
+    type: "createCompany",
+    details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+    prefix: "INV",
+  };
 }
 
 function setup(t: NodeTest.TestContext) {

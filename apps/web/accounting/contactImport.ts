@@ -40,6 +40,8 @@ const aliases = {
     "contacttype",
     "parentgroup",
     "accountgroup",
+    "accountgroupname",
+    "parentgroupname",
     "ledgergroup",
     "groupname",
     "undergroup",
@@ -52,6 +54,7 @@ const aliases = {
   phone: [
     "mobile",
     "mobileno",
+    "mobileno1",
     "mobilenumber",
     "phone",
     "mobno",
@@ -69,6 +72,7 @@ const aliases = {
   taxId: [
     "gstin",
     "gstinuin",
+    "gstinuinnumber",
     "gstinno",
     "gstno",
     "gstnumber",

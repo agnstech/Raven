@@ -17,15 +17,17 @@ import { Input } from "~/components/ui/input";
 import { Copy, labelClass, Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { DateField } from "./DateField";
+import { formatPaise } from "./financialStatements";
 import { LedgerExport } from "./LedgerExport";
 import { PagedRegister } from "./PagedRegister";
 import { displayDate, money, today, type Invoice, type ScreenProps } from "./books";
 import type { PortalCommand, PortalRecord } from "./portal";
 import { portalChecks } from "./portalReview";
+import { manualGstPortals } from "./gstProvider";
 import "./accounts.css";
 import "./portalRegister.css";
 
-const title = "E-invoice & e-way bill register";
+const title = "E-invoice & e-way bills";
 const kinds = { irn: "IRN", eway: "E-way bill" };
 const inactiveLabels = { cancelled: "Marked cancelled", mistake: "Entered by mistake" };
 type Kind = PortalRecord["kind"];
@@ -133,6 +135,10 @@ function Register({ books, go }: ScreenProps) {
   const term = query.trim().toLowerCase();
   const matches = term ? all.filter((row) => row.search.includes(term)) : all;
   const rows = matches.filter(status.matches);
+  const [preview, setPreview] = useState("");
+  const selected = rows.find((row) => row.invoice.id === preview);
+  const issued = rows.filter((row) => row.invoice.status === "issued");
+  const value = issued.reduce((sum, row) => sum + BigInt(row.invoice.total), 0n);
   return (
     <div className="ac portal-register">
       <header className="ac-row">
@@ -181,7 +187,10 @@ function Register({ books, go }: ScreenProps) {
             </InlineButton>
           )}
           <small role="status">
-            {rows.length} of {all.length} sales invoices
+            {rows.length === all.length ? rows.length : rows.length + " of " + all.length}{" "}
+            {all.length === 1 ? "invoice" : "invoices"} ·{" "}
+            {issued.length !== rows.length && issued.length + " issued · "}
+            <b>{formatPaise(value)}</b> issued value
           </small>
         </div>
       </div>
@@ -252,9 +261,9 @@ function Register({ books, go }: ScreenProps) {
                         size="compact"
                         variant="outline"
                         aria-label={"Details for " + invoice.number}
-                        onClick={() => go({ page: "portal", invoiceId: invoice.id })}
+                        onClick={() => setPreview(invoice.id)}
                       >
-                        Details <ArrowRight />
+                        Details
                       </Button>
                     </td>
                   </tr>
@@ -264,12 +273,48 @@ function Register({ books, go }: ScreenProps) {
           </div>
         )}
       </PagedRegister>
+      {selected && (
+        <Modal title={"References · " + selected.invoice.number} close={() => setPreview("")}>
+          <div className="grid gap-4">
+            <div>
+              <bdi>{selected.invoice.party.name}</bdi> · {displayDate(selected.invoice.date)} ·{" "}
+              {money(selected.invoice.total)}
+              {selected.invoice.status === "void" && <span className="portal-inactive">Void</span>}
+            </div>
+            {!selected.irn && !selected.bills.length && <small>No active references saved.</small>}
+            {[...(selected.irn ? [selected.irn] : []), ...selected.bills, ...selected.history].map(
+              (record) => (
+                <section key={record.id} className="grid min-w-0 gap-1">
+                  <h2>
+                    {kinds[record.kind]}{" "}
+                    {record.inactive && (
+                      <span className="portal-inactive">{inactiveLabels[record.inactive]}</span>
+                    )}
+                  </h2>
+                  <ReferenceData record={record} />
+                  {record.inactive && <small className="wrap-anywhere">{record.reason}</small>}
+                </section>
+              ),
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPreview("");
+                go({ page: "portal", invoiceId: selected.invoice.id });
+              }}
+            >
+              Open invoice register <ArrowRight />
+            </Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
 
 function Checklist({ invoice }: { invoice: Invoice }) {
   const warnings = portalChecks(invoice);
+  const portals = manualGstPortals();
   return (
     <aside className="portal-panel">
       <h2 className="flex items-center gap-2">
@@ -292,28 +337,32 @@ function Checklist({ invoice }: { invoice: Invoice }) {
         </li>
         <li>Match the IRN and acknowledgement or the bill number, vehicle and validity dates.</li>
       </ul>
-      <h2>Official portals</h2>
-      <p className="mt-1 mb-3 text-muted-foreground">
-        Links open separately. Raven sends no invoice data.
-      </p>
-      <div className="flex flex-wrap gap-4">
-        <a
-          className="ac-link"
-          href="https://einvoice.gst.gov.in/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          E-invoice <ArrowUpRight size={14} />
-        </a>
-        <a
-          className="ac-link"
-          href="https://ewaybillgst.gov.in/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          E-way bill <ArrowUpRight size={14} />
-        </a>
-      </div>
+      {portals.length > 0 && (
+        <>
+          <h2>Official portals</h2>
+          <p className="mt-1 mb-3 text-muted-foreground">
+            Offline checks cannot confirm GST registration. Use the portals below for manual checks.
+            Raven sends no invoice data.
+          </p>
+          <div className="flex flex-wrap gap-4">
+            {portals.map(({ capability, label, href }) => (
+              <a
+                key={capability}
+                className="ac-link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {label} <ArrowUpRight size={14} />
+              </a>
+            ))}
+          </div>
+          <p className="mt-3 text-muted-foreground">
+            If a request times out, check the portal for an existing IRN or e-way bill before trying
+            again. Add the issued reference here.
+          </p>
+        </>
+      )}
     </aside>
   );
 }

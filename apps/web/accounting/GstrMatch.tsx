@@ -67,7 +67,7 @@ function Guide() {
   return (
     <section className="gm-guide">
       <div className="ac-row">
-        <h2>Prepare the B2B worksheet</h2>
+        <h2>Regular B2B invoices only · One invoice per row</h2>
         <Button
           size="sm"
           variant="outline"
@@ -76,25 +76,28 @@ function Guide() {
           <Download /> CSV template
         </Button>
       </div>
-      <ol>
-        <li>
-          Download GSTR-2B details in Excel from the GST Portal. Check the recipient GSTIN and
-          select the statement month above before choosing a file.
-        </li>
-        <li>
-          Keep regular B2B invoices only, one row per invoice. Remove totals, amendments, notes,
-          imports and reverse-charge supplies. Preserve invoice numbers as text.
-        </li>
-        <li>
-          Save that sheet as UTF-8 CSV with comma separators. Use DD-MM-YYYY or YYYY-MM-DD dates and
-          rupees with up to two decimals. Enter 0 for nil tax.
-        </li>
-      </ol>
-      <code>{template2B}</code>
-      <p>
-        Supplier name and cess columns are optional. Raven has no separate cess field. Any non-zero
-        cess needs review.
-      </p>
+      <details className="gm-scope">
+        <summary>How to prepare the worksheet</summary>
+        <ol>
+          <li>
+            Download GSTR-2B details in Excel from the GST Portal. Check the recipient GSTIN and
+            select the statement month above before choosing a file.
+          </li>
+          <li>
+            Keep regular B2B invoices only, one row per invoice. Remove totals, amendments, notes,
+            imports and reverse-charge supplies. Preserve invoice numbers as text.
+          </li>
+          <li>
+            Save that sheet as UTF-8 CSV with comma separators. Use DD-MM-YYYY or YYYY-MM-DD dates
+            and rupees with up to two decimals. Enter 0 for nil tax.
+          </li>
+        </ol>
+        <code>{template2B}</code>
+        <p>
+          Supplier name and cess columns are optional. Raven has no separate cess field. Any
+          non-zero cess needs review.
+        </p>
+      </details>
     </section>
   );
 }
@@ -372,6 +375,25 @@ function Review({
   }
   return (
     <>
+      {visible.length > 0 && (
+        <div className="gm-totals">
+          <div>
+            <strong>Filtered totals</strong>
+            <small>Includes duplicate rows</small>
+          </div>
+          {[
+            { label: "Books", value: totals.books, tax: totals.booksTax },
+            { label: "2B", value: totals.statement, tax: totals.statementTax },
+            { label: "Books less 2B", value: totals.difference, tax: totals.taxDifference },
+          ].map(({ label, value, tax }) => (
+            <div key={label}>
+              <small>{label}</small>
+              <strong>{formatPaise(value)}</strong>
+              <small>Tax {formatPaise(tax)}</small>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="gm-buckets" role="group" aria-label="Filter by match result">
         {["All", ...buckets2B].map((label) => (
           <button
@@ -396,10 +418,26 @@ function Review({
             </small>
           </h2>
           {discrepancies > 0 && (
-            <small>
-              Discrepancies reviewed · {counts.get("Reviewed") ?? 0} of {discrepancies} ·{" "}
-              {counts.get("Follow up") ?? 0} for follow-up
-            </small>
+            <div className="ac-tools">
+              {(["To review", "Follow up"] as const).map((state) => (
+                <button
+                  className="ac-link"
+                  key={state}
+                  aria-pressed={review === state}
+                  onClick={() => {
+                    setFilter("All");
+                    setQuery("");
+                    setReview(review === state ? "All" : state);
+                    setLimit(50);
+                  }}
+                >
+                  {state} · {counts.get(state) ?? 0}
+                </button>
+              ))}
+              <small>
+                Reviewed · {counts.get("Reviewed") ?? 0} of {discrepancies}
+              </small>
+            </div>
           )}
         </div>
         <div className="ac-tools">
@@ -448,23 +486,6 @@ function Review({
       </div>
       {visible.length ? (
         <div className="gm-register">
-          <div className="gm-totals">
-            <div>
-              <strong>Filtered totals</strong>
-              <small>Includes duplicate rows</small>
-            </div>
-            {[
-              { label: "Books", value: totals.books, tax: totals.booksTax },
-              { label: "2B", value: totals.statement, tax: totals.statementTax },
-              { label: "Books less 2B", value: totals.difference, tax: totals.taxDifference },
-            ].map(({ label, value, tax }) => (
-              <div key={label}>
-                <small>{label}</small>
-                <strong>{formatPaise(value)}</strong>
-                <small>Tax {formatPaise(tax)}</small>
-              </div>
-            ))}
-          </div>
           <div className="gm-row gm-head" aria-hidden="true">
             <span>Invoice / Date</span>
             <span>Supplier / GSTIN</span>
@@ -580,7 +601,7 @@ function Workspace({ books }: ScreenProps) {
     <div className="ac gm" data-example={demo || undefined}>
       <header className="ac-row">
         <div>
-          <h1>GSTR-2B reconciliation</h1>
+          <h1>GSTR-2B matching</h1>
           <small>
             <bdi>{company}</bdi> ·{" "}
             {demo ? "Example company" : books.company.taxId || "Company GSTIN missing"} · Regular
@@ -694,12 +715,19 @@ function Workspace({ books }: ScreenProps) {
           {error} {source ? "The previous statement is still loaded." : "No statement loaded."}
         </div>
       )}
+      <small>
+        Offline only · No filing, ITC decision or changes to books.{" "}
+        {source &&
+          !demo &&
+          "Export before replacing or clearing the CSV, locking Raven or reloading. Reviews stay in this tab."}
+      </small>
       {!source && <Guide />}
-      <div className="gm-scope">
+      <details className="gm-scope">
+        <summary>Matching rules and tax rounding</summary>
         <p>
-          <b>How matching works</b> · Supplier GSTIN + supplier invoice number in the bill reference
-          + April–March FY. Raven compares all file rows with issued purchases across months. Only
-          bills dated this month appear as missing from 2B.
+          Supplier GSTIN + supplier invoice number in the bill reference + April–March FY. Raven
+          compares all file rows with issued purchases across months. Only bills dated this month
+          appear as missing from 2B.
         </p>
         <p>
           Raven checks regular GSTIN formats, state codes and checksums offline. Confirm
@@ -709,7 +737,7 @@ function Workspace({ books }: ScreenProps) {
           Raven compares the saved bill date, pre-tax subtotal, invoice value and GST split to the
           paise. Local tax assigns any spare paise to SGST. Review timing differences separately.
         </p>
-      </div>
+      </details>
       {source && !changedRecipient && (
         <Review
           key={source === "demo" ? "demo" : source.version}
@@ -721,11 +749,6 @@ function Workspace({ books }: ScreenProps) {
           invoices={demo ? undefined : books.invoices}
         />
       )}
-      <small>
-        Offline review only · No changes to books, ITC eligibility decisions, filing or
-        transmission. Export before replacing or clearing the statement, locking Raven or reloading.
-        Review statuses stay in this tab with the statement.
-      </small>
     </div>
   );
 }

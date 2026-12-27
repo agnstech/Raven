@@ -32,7 +32,7 @@ function setup(t: NodeTest.TestContext) {
   function company(name: string, kind: DocumentInput["kind"] = "sale", issue = true) {
     const initial = save(null, {
       type: "createCompany",
-      details: { ...emptyDetails, name },
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
       prefix: "CN",
     });
     const contact = save(initial, {

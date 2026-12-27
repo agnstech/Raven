@@ -88,7 +88,7 @@ function csvRecords(text: string) {
   return records;
 }
 
-function paise(input: string, signed: boolean) {
+export function statementPaise(input: string, signed: boolean) {
   if (!input) return 0;
   if (
     (!signed && /^[+-]/.test(input)) ||
@@ -118,6 +118,17 @@ export function parseStatement(text: string): StatementRow[] {
   const credit = column("credit", "deposit");
   const amount = column("amount");
   if (
+    amount >= 0 &&
+    columns.some((name) =>
+      /^(?:(?:transaction|txn|entry|amount)?(?:type|direction|sign)|drcr|crdr|debitcredit|creditdebit|dr|cr)(?:indicator|flag|type)?$/.test(
+        name.replace(/[^a-z]/g, ""),
+      ),
+    )
+  )
+    throw new Error(
+      "Separate transaction directions are ambiguous. Export Debit and Credit columns or a signed Amount without a direction column.",
+    );
+  if (
     date < 0 ||
     description < 0 ||
     (amount < 0 ? debit < 0 || credit < 0 : debit >= 0 || credit >= 0)
@@ -131,9 +142,9 @@ export function parseStatement(text: string): StatementRow[] {
     try {
       if (record.length !== columns.length)
         throw new Error("Column count differs from the header. Quote values containing commas.");
-      const out = paise(record[debit] ?? "", false);
-      const incoming = paise(record[credit] ?? "", false);
-      const value = amount >= 0 ? paise(record[amount]!, true) : incoming - out;
+      const out = statementPaise(record[debit] ?? "", false);
+      const incoming = statementPaise(record[credit] ?? "", false);
+      const value = amount >= 0 ? statementPaise(record[amount]!, true) : incoming - out;
       if (!value || (incoming && out)) throw new Error("Enter one non-zero transaction amount.");
       const row = {
         date: record[date]!.replace(/^(\d{2})([/-])(\d{2})\2(\d{4})$/, "$4-$3-$1"),

@@ -179,7 +179,11 @@ NodeTest.test(
       NodeAssert.doesNotMatch(snapshot, /IGNORE/);
       return data(name, args, JSON.parse(snapshot), books.company.id);
     }
-    save({ type: "createCompany", details: { ...emptyDetails, name: secret }, prefix: "INV" });
+    save({
+      type: "createCompany",
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: secret },
+      prefix: "INV",
+    });
     save({ type: "saveParty", party: { ...emptyDetails, name: secret, role: "both" } });
     const partyId = books.parties[0].id;
     for (const kind of ["sale", "purchase"]) {
@@ -440,7 +444,11 @@ NodeTest.test(
     }
     function create(name) {
       books = undefined;
-      save({ type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" });
+      save({
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        prefix: "INV",
+      });
     }
     function expense(date) {
       save({ type: "postVoucher", voucher: { ...voucher, date } });

@@ -2,7 +2,18 @@
 
 Use this read-only [stdio MCP adapter](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with a trusted desktop client on the same machine as Raven. The client launches Node.js 24.22 or newer. Leave `adapter.mjs` inside the Raven installation so it can load the shared accounting modules. No package installation is required.
 
-## Set up one company
+## Guided setup
+
+In Settings, open MCP connections for the intended company. Choose **Create MCP key** if local access is protected and no key is active. Copy the private key before closing the dialog and save it in a password manager. **Set up MCP** reopens the configuration without revealing the key. Replacing or revoking a key invalidates the old one immediately.
+
+Choose a client and download or copy the JSON. Merge the company-specific entry into the existing file, preserving other servers and inputs. Neither download includes a private key. Use the same PC as Raven.
+
+- **VS Code** · Run **MCP: Open User Configuration** and merge both the server and any inputs. Paste the raw key into the masked prompt. [VS Code input variables](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) require local input support and cannot be forwarded to Copilot harness sessions.
+- **Desktop** · Choose a client supporting [local mcpServers configuration](https://modelcontextprotocol.io/docs/develop/connect-local-servers). For protected access, supply the raw key through a protected per-server environment setting named `RAVEN_ACCESS_KEY`. Check that your client passes it to the adapter. Avoid a shared global environment variable.
+
+Keep Raven running, reload the client and compare the company UUID returned by `aara_summary` with Settings. Clear the clipboard after using the key.
+
+## Manual setup for one company
 
 1. Start Raven and verify the company name in the sidebar. Copy its lowercase UUID from **Settings → MCP connections → Connect an assistant**.
 2. Choose a configuration below. Replace the sample UUID and both absolute paths. In PowerShell, run `(Get-Command node.exe).Source` and `(Resolve-Path .\adapter.mjs).Path` from this folder to find them. JSON accepts forward slashes in Windows paths.

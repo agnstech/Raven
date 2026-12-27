@@ -84,6 +84,13 @@ function Register({
     ...(partyId && { partyId }),
     ...(kind && { kind }),
   };
+  function clearFilters() {
+    search("");
+    if (!invoice) {
+      setKind("");
+      setStatus("");
+    }
+  }
   function openAdvance(id: string) {
     go({ ...register, id, ...(invoice && { invoiceId: invoice.id }) });
   }
@@ -163,6 +170,10 @@ function Register({
               </div>
             )}
             <div className="ac-tools">
+              {rows.length > 0 && (term || (!invoice && (kind || status))) && (
+                <InlineButton onClick={clearFilters}>Clear filters</InlineButton>
+              )}
+              {term && rows.length === 1 && <small>Enter to open</small>}
               <label className="ac-search">
                 <Search size={15} />
                 <Input
@@ -199,17 +210,7 @@ function Register({
               {term || (!invoice && (status || kind)) ? (
                 <>
                   <h2>No matching advances</h2>
-                  <InlineButton
-                    onClick={() => {
-                      search("");
-                      if (!invoice) {
-                        setKind("");
-                        setStatus("");
-                      }
-                    }}
-                  >
-                    Clear filters
-                  </InlineButton>
+                  <InlineButton onClick={clearFilters}>Clear filters</InlineButton>
                 </>
               ) : invoice ? (
                 <>

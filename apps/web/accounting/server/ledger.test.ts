@@ -38,7 +38,11 @@ function request(books: Books | null, command: Command) {
 }
 function create(ledger: Ledger, name = "Example") {
   const initial = ledger.execute(
-    request(null, { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" }),
+    request(null, {
+      type: "createCompany",
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+      prefix: "INV",
+    }),
   );
   return ledger.execute(
     request(initial, {
@@ -137,7 +141,7 @@ NodeTest.test(
     books = ledger.execute(
       request(books, {
         type: "updateCompany",
-        details: { ...emptyDetails, name: "Renamed" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Renamed" },
         prefix: "NEW",
       }),
     );
@@ -490,6 +494,38 @@ NodeTest.test(
   },
 );
 
+NodeTest.test("company creation requires a regular GSTIN and preserves existing blanks", (t) => {
+  const { ledger } = setup(t);
+  const createCompany = (taxId: string) =>
+    ledger.execute(
+      request(null, {
+        type: "createCompany",
+        prefix: "INV",
+        details: { ...emptyDetails, name: "Test", taxId },
+      }),
+    );
+  for (const value of ["", "  ", "28ABCPA1234F1Z0", "29ACGPI2251K1XJ"]) {
+    NodeAssert.throws(() => createCompany(value), /GSTIN/i);
+  }
+  const books = createCompany(" 29acgpi2251k1zj ");
+  NodeAssert.equal(books.company!.taxId, "29ACGPI2251K1ZJ");
+  const rename = () =>
+    ledger.execute(
+      request(books, {
+        type: "updateCompany",
+        prefix: "INV",
+        details: { ...emptyDetails, name: "Renamed" },
+      }),
+    );
+  NodeAssert.throws(rename, /GSTIN/i);
+  ledger["db"]
+    .prepare("UPDATE companies SET profile=json_set(profile,'$.taxId','') WHERE id=?")
+    .run(books.company!.id);
+  const renamed = rename();
+  NodeAssert.equal(renamed.company!.name, "Renamed");
+  NodeAssert.equal(renamed.company!.taxId, "");
+});
+
 NodeTest.test(
   "new GSTINs require a check digit while legacy IDs do not block unrelated edits",
   (t) => {
@@ -571,5 +607,25 @@ NodeTest.test(
       }),
     );
     NodeAssert.equal(preserved.parties[0]!.taxId, legacy);
+  },
+);
+
+NodeTest.test(
+  "sales terms persist per company, survive older profile updates and reject invalid days",
+  (t) => {
+    const { ledger } = setup(t);
+    const first = create(ledger);
+    const other = create(ledger, "Other");
+    const update = { type: "updateCompany", details: first.company!, prefix: "INV" } as const;
+    for (const days of [-1, 0.5, 3651]) {
+      NodeAssert.throws(
+        () => ledger.execute(request(first, { ...update, salesPaymentDays: days })),
+        /sales payment terms/,
+      );
+    }
+    const changed = ledger.execute(request(first, { ...update, salesPaymentDays: 30 }));
+    ledger.execute(request(changed, update));
+    NodeAssert.equal(ledger.read(first.company!.id).company?.salesPaymentDays, 30);
+    NodeAssert.equal(ledger.read(other.company!.id).company?.salesPaymentDays, undefined);
   },
 );

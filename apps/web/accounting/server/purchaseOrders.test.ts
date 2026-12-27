@@ -29,7 +29,7 @@ function setup(t: NodeTest.TestContext) {
   function company(name: string) {
     const start = save(null, {
       type: "createCompany",
-      details: { ...emptyDetails, name },
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
       prefix: "IN",
     });
     const supplier = save(start, {

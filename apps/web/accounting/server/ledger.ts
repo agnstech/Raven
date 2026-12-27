@@ -67,34 +67,40 @@ function date(value: string) {
   );
   return value;
 }
-function details(input: Details, previousTaxId = "") {
+function details(input: Details, previousTaxId?: string, owner: "contact" | "company" = "contact") {
   record(input);
-  // Keep restored IDs verbatim when the user edits unrelated contact details.
+  check(typeof input.taxId === "string", "Enter a GSTIN.");
+  // Only an existing record can keep a legacy ID, including an empty one.
+  const entered = input.taxId.trim();
   const unchanged =
-    typeof input.taxId === "string" &&
-    input.taxId.trim().toUpperCase() === previousTaxId.trim().toUpperCase();
-  const taxId = unchanged ? previousTaxId : field(input.taxId, 15).toUpperCase();
+    previousTaxId !== undefined && entered.toUpperCase() === previousTaxId.trim().toUpperCase();
   if (!unchanged) {
-    const result = inspectGstin(taxId);
+    const result = inspectGstin(entered);
     check(result.kind !== "invalid", "GSTIN: " + result.message);
+    if (owner === "company") {
+      check(
+        result.kind === "standard",
+        "Raven requires a regular PAN-based GSTIN for this company.",
+      );
+    }
   }
   return {
     name: field(input.name, 160, true),
     phone: field(input.phone, 50),
     email: field(input.email, 254),
     address: field(input.address, 2000),
-    taxId,
+    taxId: unchanged ? previousTaxId : entered.toUpperCase(),
   };
 }
 function profile(
   id: string,
   command: Extract<Command, { type: "createCompany" | "updateCompany" }>,
   template = defaultTemplate,
-  previousTaxId = "",
+  previousTaxId?: string,
 ): Company {
   const prefix = field(command.prefix, 10, true);
   check(/^[a-zA-Z0-9/-]+$/.test(prefix), "Use letters, digits, slashes or hyphens in the prefix.");
-  return { id, ...details(command.details, previousTaxId), prefix, template };
+  return { id, ...details(command.details, previousTaxId, "company"), prefix, template };
 }
 
 type Request = { companyId: string | null; revision: number; requestId: string; command: Command };
@@ -722,8 +728,19 @@ export class Ledger {
         for (const key of remove) this.remove(id, "reconciliations", key);
         return upsert[0]?.id ?? remove[0] ?? id;
       }
-      case "updateCompany":
-        return saveProfile({ ...company, ...profile(id, c, company.template, company.taxId) });
+      case "updateCompany": {
+        const updated = { ...company, ...profile(id, c, company.template, company.taxId) };
+        if (c.salesPaymentDays !== undefined) {
+          check(
+            Number.isInteger(c.salesPaymentDays) &&
+              c.salesPaymentDays >= 0 &&
+              c.salesPaymentDays <= 3650,
+            "Enter sales payment terms from 0 to 3,650 days.",
+          );
+          updated.salesPaymentDays = c.salesPaymentDays;
+        }
+        return saveProfile(updated);
+      }
       case "saveTemplate": {
         const t = c.template;
         record(t);

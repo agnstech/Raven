@@ -18,7 +18,7 @@ function focusReview(node: HTMLHeadingElement | null) {
 export function checkGstinField(value: string, previous?: string) {
   const normalized = value.trim().toUpperCase();
   const unchanged = previous !== undefined && normalized === previous.trim().toUpperCase();
-  const { kind, message, state } = inspectGstin(normalized);
+  const { kind, message, state } = inspectGstin(value);
   return {
     taxId: unchanged ? previous : normalized,
     kind: kind === "invalid" && unchanged ? ("legacy" as const) : kind,
@@ -40,7 +40,7 @@ function GstinStatus({ check, id }: { check: GstinCheck; id?: string }) {
   return (
     <span id={id} role="status" className={`block text-xs font-normal wrap-anywhere ${color}`}>
       {kind === "legacy" && "You can keep this saved GSTIN. "}
-      {kind === "empty" ? "Offline format check." : message}
+      {message || "Offline format check."}
       {state && ` State: ${state}.`}
     </span>
   );
@@ -52,6 +52,7 @@ export function GstinField({
   value,
   onChange,
   check,
+  required,
   disabled,
 }: {
   label: ReactNode;
@@ -59,6 +60,7 @@ export function GstinField({
   value: string;
   onChange: (value: string) => void;
   check: GstinCheck;
+  required?: boolean;
   disabled?: boolean;
 }) {
   const id = useId();
@@ -73,6 +75,7 @@ export function GstinField({
         nativeInput
         size="lg"
         name="taxId"
+        required={required}
         autoComplete="off"
         placeholder={placeholder}
         value={value}
@@ -109,6 +112,12 @@ const fields = [
     autoComplete: "organization",
   },
   {
+    name: "taxId",
+    title: "GSTIN",
+    placeholder: "15-character GSTIN",
+  },
+  { name: "prefix", title: "Invoice prefix", placeholder: "INV", max: 10, autoComplete: "off" },
+  {
     name: "email",
     title: "Email",
     placeholder: "accounts@example.com",
@@ -123,12 +132,6 @@ const fields = [
     max: 2000,
     autoComplete: "street-address",
   },
-  {
-    name: "taxId",
-    title: "GSTIN",
-    placeholder: "15 characters, if registered",
-  },
-  { name: "prefix", title: "Invoice prefix", placeholder: "INV", max: 10, autoComplete: "off" },
 ] as const;
 
 function Review({ profile, gstin }: { profile: Profile; gstin: GstinCheck }) {
@@ -174,10 +177,25 @@ function BusinessForm({
     const { name, address, email, phone, taxId } = company ?? emptyDetails;
     return { name, address, email, phone, taxId, prefix: company?.prefix ?? "INV" };
   });
+  const [terms, setTerms] = useState(String(company?.salesPaymentDays ?? 0));
   const [review, setReview] = useState(false);
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState("");
   const gstin = checkGstinField(profile.taxId, company?.taxId);
+  const gstinRequired = !company || !!company.taxId.trim();
+  if (gstin.kind === "empty") {
+    gstin.message = gstinRequired
+      ? "Enter your regular PAN-based GSTIN."
+      : "You can keep this field blank for this company.";
+    if (gstinRequired && issues.taxId) gstin.kind = "invalid";
+  } else if (gstin.kind === "review") {
+    if (company && gstin.taxId === company.taxId) {
+      gstin.kind = "legacy";
+    } else {
+      gstin.kind = "invalid";
+      gstin.message = "Use a regular PAN-based GSTIN for this company.";
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -187,10 +205,10 @@ function BusinessForm({
     for (const { name } of fields) clean[name] = clean[name].trim();
     clean.taxId = gstin.taxId;
     const errors = validate(clean);
+    if (gstin.kind === "invalid" || (gstinRequired && gstin.kind === "empty"))
+      errors.taxId = gstin.message;
     setIssues(errors);
-    const invalid = fields.find(({ name }) =>
-      name === "taxId" ? gstin.kind === "invalid" : errors[name],
-    );
+    const invalid = fields.find(({ name }) => errors[name]);
     if (invalid) {
       const input = event.currentTarget.elements.namedItem(invalid.name);
       if (input instanceof HTMLElement) input.focus();
@@ -203,7 +221,22 @@ function BusinessForm({
     }
     const { prefix, ...details } = clean;
     try {
-      await save({ type: company ? "updateCompany" : "createCompany", details, prefix });
+      if (company && (!/^\d+$/.test(terms) || Number(terms) > 3650)) {
+        setError("Enter a whole number from 0 to 3,650 for sales payment days.");
+        return;
+      }
+      await save(
+        company
+          ? {
+              type: "updateCompany",
+              details,
+              prefix,
+              ...(Number(terms) !== (company.salesPaymentDays ?? 0) && {
+                salesPaymentDays: Number(terms),
+              }),
+            }
+          : { type: "createCompany", details, prefix },
+      );
       done?.();
     } catch (err) {
       setError(
@@ -235,8 +268,8 @@ function BusinessForm({
             {review
               ? "Check what will appear on invoices. You can update these details in Settings."
               : first
-                ? "Enter your business name as it should appear on invoices."
-                : "This company will have its own books, contacts and invoice numbers."}
+                ? "Raven requires a regular GSTIN to create a company."
+                : "Enter the business name and regular GSTIN for the new books."}
           </p>
         </div>
       )}
@@ -249,15 +282,13 @@ function BusinessForm({
               return (
                 <GstinField
                   key={field.name}
-                  label={
-                    <>
-                      GSTIN <small>Optional</small>
-                    </>
-                  }
+                  label="GSTIN"
+                  required={gstinRequired}
                   placeholder={field.placeholder}
                   value={profile.taxId}
                   onChange={(taxId) => {
                     setProfile({ ...profile, taxId });
+                    if (issues.taxId) setIssues({ ...issues, taxId: "" });
                     setError("");
                   }}
                   check={gstin}
@@ -312,6 +343,24 @@ function BusinessForm({
               </label>
             );
           })}
+          {company && (
+            <label className={labelClass}>
+              Sales payment terms (days)
+              <Input
+                nativeInput
+                size="lg"
+                inputMode="numeric"
+                maxLength={4}
+                disabled={busy}
+                value={terms}
+                onChange={(e) => {
+                  setTerms(e.target.value);
+                  setError("");
+                }}
+              />
+              <small>New sales invoices and quotations · 0 for same day</small>
+            </label>
+          )}
         </div>
       )}
       {error && (
@@ -322,6 +371,7 @@ function BusinessForm({
       <footer className="flex flex-wrap items-center justify-end gap-2">
         {review && (
           <Button
+            type="button"
             variant="ghost-muted"
             disabled={busy}
             onClick={() => {

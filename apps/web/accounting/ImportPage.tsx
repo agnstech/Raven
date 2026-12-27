@@ -1,3 +1,4 @@
+import { MigrationHelp } from "./MigrationHelp";
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -131,6 +132,7 @@ export function ImportPage(p: ScreenProps) {
       ) : (
         <section className="ci-guide">
           <h2>Prepare your file</h2>
+          <MigrationHelp />
           <p>
             Keep one contact per row. Start with these headers or match your own after choosing a
             file.

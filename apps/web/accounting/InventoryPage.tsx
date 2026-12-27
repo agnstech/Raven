@@ -120,6 +120,7 @@ function ItemEditor({
             <Input
               required
               name="openingQty"
+              onFocus={(e) => e.currentTarget.select()}
               inputMode="numeric"
               pattern="[0-9]+"
               defaultValue={item?.openingQty ?? 0}
@@ -129,6 +130,7 @@ function ItemEditor({
             Opening unit cost (₹)
             <Input
               name="openingUnitCost"
+              onFocus={(e) => e.currentTarget.select()}
               inputMode="decimal"
               placeholder="Optional"
               defaultValue={
@@ -145,6 +147,7 @@ function ItemEditor({
             <Input
               required
               name="reorderLevel"
+              onFocus={(e) => e.currentTarget.select()}
               inputMode="numeric"
               pattern="[0-9]+"
               defaultValue={item?.reorderLevel ?? 0}
@@ -164,6 +167,7 @@ function ItemEditor({
             <Input
               required
               name="rate"
+              onFocus={(e) => e.currentTarget.select()}
               inputMode="decimal"
               defaultValue={item ? rateText(item.rate) : "0.00"}
             />
@@ -173,6 +177,7 @@ function ItemEditor({
             <Input
               required
               name="tax"
+              onFocus={(e) => e.currentTarget.select()}
               inputMode="decimal"
               defaultValue={(item?.taxBps ?? 0) / 100}
             />
@@ -784,6 +789,8 @@ export function InventoryPage(p: ScreenProps) {
   const low = all.filter((row) => row.onHand <= row.item.reorderLevel);
   const query = search.trim().toLowerCase();
   const rows = (view === "reorder" ? low : all).filter(({ item }) => stockMatches(item, query));
+  const matches = valuation ? report?.rows : rows;
+  const single = query && matches?.length === 1 ? matches[0]?.item : undefined;
   return (
     <div className="ac inv">
       <header className="ac-row">
@@ -828,6 +835,11 @@ export function InventoryPage(p: ScreenProps) {
                 Reconciliation
               </button>
             </div>
+            {!reconciliation && query && matches && (
+              <small role="status">
+                {single ? "1 match · Enter to open" : matches.length + " matches"}
+              </small>
+            )}
             {!reconciliation && (
               <label className="ac-search">
                 <Search size={16} />
@@ -837,6 +849,10 @@ export function InventoryPage(p: ScreenProps) {
                   placeholder="Name, SKU or HSN/SAC"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (!e.nativeEvent.isComposing && e.key === "Enter" && single)
+                      p.go({ page: "inventory", id: single.id });
+                  }}
                 />
               </label>
             )}
@@ -859,7 +875,7 @@ export function InventoryPage(p: ScreenProps) {
               open={(id) => p.go({ page: "inventory", id })}
             />
           ) : rows.length ? (
-            <div className="ac-grid" tabIndex={0}>
+            <div className="ac-grid" tabIndex={0} data-register="inventory">
               <table>
                 <thead>
                   <tr>
@@ -894,9 +910,15 @@ export function InventoryPage(p: ScreenProps) {
                       <td>
                         <StockStatus {...row} />
                       </td>
-                      <td className="ac-num">{quantity(row.item.reorderLevel)}</td>
-                      <td className="ac-num">{money(row.item.rate)}</td>
-                      <td className="ac-num">{row.item.taxBps / 100}%</td>
+                      <td className="ac-num" data-label="Reorder at">
+                        {quantity(row.item.reorderLevel)}
+                      </td>
+                      <td className="ac-num" data-label="Rate">
+                        {money(row.item.rate)}
+                      </td>
+                      <td className="ac-num" data-label="GST">
+                        {row.item.taxBps / 100}%
+                      </td>
                     </tr>
                   ))}
                 </tbody>

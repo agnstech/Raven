@@ -144,11 +144,17 @@ dialog:has(.company-form) {
   min-height: 58px;
 }
 
+.company-fields [data-field="email"] {
+  grid-column: 1;
+}
 .company-fields [name="taxId"] {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.035em;
   text-transform: uppercase;
 }
 .company-fields [name="taxId"]::placeholder {
   text-transform: none;
+  letter-spacing: normal;
 }
 .company-issue {
   color: var(--color-destructive-foreground);

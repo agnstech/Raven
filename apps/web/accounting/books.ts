@@ -40,6 +40,7 @@ export interface Details {
 export interface Company extends Details {
   id: string;
   prefix: string;
+  salesPaymentDays?: number;
   lockedThrough?: string;
   template: Template;
 }
@@ -170,7 +171,7 @@ export type Command =
   | { type: "setPeriodLock"; through: string; reason: string }
   | { type: "importParties"; parties: Omit<Party, "id">[] }
   | { type: "createCompany"; details: Details; prefix: string }
-  | { type: "updateCompany"; details: Details; prefix: string }
+  | { type: "updateCompany"; details: Details; prefix: string; salesPaymentDays?: number }
   | { type: "saveTemplate"; template: Template }
   | { type: "saveParty"; id?: string; party: Omit<Party, "id"> }
   | { type: "saveInvoice"; id?: string; invoice: DocumentInput; issue: boolean }

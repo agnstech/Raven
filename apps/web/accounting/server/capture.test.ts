@@ -202,7 +202,11 @@ NodeTest.test(
       companyId: null,
       revision: 0,
       requestId: NodeCrypto.randomUUID(),
-      command: { type: "createCompany", details: { ...emptyDetails, name: "Test" }, prefix: "INV" },
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Test" },
+        prefix: "INV",
+      },
     });
     const companyId = start.company!.id;
     const books = ledger.execute({

@@ -32,7 +32,11 @@ async function setup(t: NodeTest.TestContext) {
       companyId: null,
       revision: 0,
       requestId: NodeCrypto.randomUUID(),
-      command: { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" },
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        prefix: "INV",
+      },
     });
   }
   return { ledger, access, url, create };

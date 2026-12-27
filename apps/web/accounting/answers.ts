@@ -1,7 +1,7 @@
 import type { suggestInvoice } from "./draft";
 import { money, type Books, type ScreenProps, type Route } from "./books";
 import { formatPaise } from "./financialStatements";
-import { cashData } from "./Overview";
+import { cashData } from "./cashMovement";
 export const questions = [
   "Who owes me money?",
   "What do I need to pay?",

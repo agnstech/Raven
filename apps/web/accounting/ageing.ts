@@ -3,6 +3,8 @@ import { outstanding } from "./financialStatements";
 
 export const bands = ["Not due", "1–30 days", "31–60 days", "61–90 days", "90+ days"] as const;
 
+export type AgeingFilter = "All" | "Overdue" | (typeof bands)[number];
+
 function bandFor(days: number) {
   return days <= 0 ? 0 : days <= 30 ? 1 : days <= 60 ? 2 : days <= 90 ? 3 : 4;
 }
@@ -21,6 +23,7 @@ export function ageingReport(
   kind: Invoice["kind"],
   asOf: string,
   search = "",
+  filter: AgeingFilter = "All",
 ) {
   const contacts = new Map(books.parties.map((p) => [p.id, p]));
   const groups = new Map<string, AgeingGroup>();
@@ -43,6 +46,7 @@ export function ageingReport(
     // ISO date-only strings parse at UTC midnight even across daylight-saving changes.
     const days = Math.max(0, (now - Date.parse(invoice.dueDate)) / 86400000);
     const band = bandFor(days);
+    if (filter !== "All" && (filter === "Overdue" ? !days : bands[band] !== filter)) continue;
     const group: AgeingGroup = groups.get(party.id) ?? { party, lines: [], ...totals() };
     group.lines.push({ invoice, balance, days });
     groups.set(party.id, group);
@@ -61,16 +65,16 @@ export function ageingReport(
   return { ...summary, rows, kind, asOf };
 }
 
-export function reminder(group: AgeingGroup, company: string, asOf: string) {
+export function reminder(group: AgeingGroup, company: string, asOf: string, filtered = false) {
   const incoming = group.lines[0]!.invoice.kind === "sale";
   return [
     incoming ? "Hello " + group.party.name + "," : "Payment reminder for " + company,
     "",
     (incoming ? "Our records show " : "We owe " + group.party.name + " ") +
       money(group.total) +
-      " outstanding as of " +
+      (filtered ? " outstanding on the selected documents as of " : " outstanding as of ") +
       displayDate(asOf) +
-      " on the following invoices.",
+      (filtered ? "." : " on the following invoices."),
     ...group.lines.map(({ invoice, balance, days }) =>
       [
         invoice.number,

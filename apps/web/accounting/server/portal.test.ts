@@ -30,7 +30,7 @@ function setup(t: NodeTest.TestContext) {
   function company(name = "Shop") {
     const books = save(null, {
       type: "createCompany",
-      details: { ...emptyDetails, name },
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
       prefix: "INV",
     });
     return save(books, {

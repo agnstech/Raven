@@ -751,3 +751,17 @@
     break-inside: avoid;
   }
 }
+
+.bl-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid #38383d;
+}
+.bl-source > :nth-child(2) {
+  flex: 1 1 240px;
+  min-width: 0;
+}

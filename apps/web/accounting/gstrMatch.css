@@ -45,8 +45,11 @@
   color: var(--dim);
 }
 .gm-guide h2,
-.gm-scope b {
+.gm-scope summary {
   color: var(--ink);
+}
+.gm-guide .gm-scope[open] {
+  gap: 12px;
 }
 .gm-guide ol {
   display: grid;
@@ -76,7 +79,7 @@
   color: var(--dim);
   font-size: 12px;
 }
-.gm-scope b,
+.gm-scope summary,
 .gm-detail strong {
   font-weight: 570;
 }
@@ -119,7 +122,14 @@
 .gm-register {
   overflow: hidden;
 }
+.gm-scope summary {
+  cursor: pointer;
+}
 .gm-totals {
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;

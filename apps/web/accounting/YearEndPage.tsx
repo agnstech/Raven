@@ -174,50 +174,56 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           accumulated profit or loss. Closing the year locks dates without adding vouchers. Do not
           reimport these balances.
         </small>
-        <div className="ac-grid">
-          <table aria-label="Opening balance worksheet">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="ac-num">Debit</th>
-                <th className="ac-num">Credit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.rows.map((r) => (
-                <tr key={(r.derived ? "summary:" : "ledger:") + r.account}>
-                  <td>
-                    {r.derived ? (
-                      <span>
-                        {r.account} <small>· Calculated</small>
-                      </span>
-                    ) : (
-                      <button
-                        className="ac-link"
-                        onClick={() => go({ page: "ledger", account: r.account })}
-                      >
-                        {r.account}
-                        <ArrowUpRight size={13} />
-                      </button>
-                    )}
-                  </td>
-                  <td className="ac-num">{r.amount > 0n ? money(r.amount) : "—"}</td>
-                  <td className="ac-num">{r.amount < 0n ? money(-r.amount) : "—"}</td>
-                </tr>
-              ))}
-              {!report.rows.length && (
+        <details key={through}>
+          <summary className="cursor-pointer">
+            View {report.rows.length} opening balances · Dr {money(report.debit)} · Cr{" "}
+            {money(report.credit)}
+          </summary>
+          <div className="ac-grid mt-3">
+            <table aria-label="Opening balance worksheet">
+              <thead>
                 <tr>
-                  <td colSpan={3}>No balances to carry forward.</td>
+                  <th>Account</th>
+                  <th className="ac-num">Debit</th>
+                  <th className="ac-num">Credit</th>
                 </tr>
-              )}
-              <tr className="ac-sub">
-                <td>Total</td>
-                <td className="ac-num">{money(report.debit)}</td>
-                <td className="ac-num">{money(report.credit)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {report.rows.map((r) => (
+                  <tr key={(r.derived ? "summary:" : "ledger:") + r.account}>
+                    <td>
+                      {r.derived ? (
+                        <span>
+                          {r.account} <small>· Calculated</small>
+                        </span>
+                      ) : (
+                        <button
+                          className="ac-link"
+                          onClick={() => go({ page: "ledger", account: r.account })}
+                        >
+                          {r.account}
+                          <ArrowUpRight size={13} />
+                        </button>
+                      )}
+                    </td>
+                    <td className="ac-num">{r.amount > 0n ? money(r.amount) : "—"}</td>
+                    <td className="ac-num">{r.amount < 0n ? money(-r.amount) : "—"}</td>
+                  </tr>
+                ))}
+                {!report.rows.length && (
+                  <tr>
+                    <td colSpan={3}>No balances to carry forward.</td>
+                  </tr>
+                )}
+                <tr className="ac-sub">
+                  <td>Total</td>
+                  <td className="ac-num">{money(report.debit)}</td>
+                  <td className="ac-num">{money(report.credit)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
       </div>
       {confirming && (
         <Modal

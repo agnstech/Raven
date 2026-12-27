@@ -1,3 +1,4 @@
+import { PaymentDays } from "./PaymentDays";
 import { canPost } from "./members";
 import { useLineEntry } from "./useLineEntry";
 import { DateField } from "./DateField";
@@ -263,7 +264,9 @@ function initialForm(books: ScreenProps["books"], source?: Quotation) {
     validUntil: edit?.validUntil ?? defaultExpiry(today()),
     reference: source?.reference ?? "",
     notes: source?.notes ?? "",
-    paymentDays: source?.paymentDays?.toString() ?? "",
+    paymentDays: source
+      ? (source.paymentDays?.toString() ?? "")
+      : (books.company.salesPaymentDays?.toString() ?? ""),
     terms: source?.terms ?? books.company.template.terms,
     placeOfSupply: source?.placeOfSupply ?? "",
     shipTo: source?.shipTo ?? "",
@@ -358,6 +361,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
     });
   }
   async function submit() {
+    if (busy) return;
     if (!customers.some((customer) => customer.id === form.partyId))
       return fail("Choose a customer.");
     if (!form.date || !form.validUntil || form.validUntil < form.date)
@@ -401,8 +405,11 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
             Suggested for {suggestion.customer}. Check the customer, item and taxes before saving.
           </p>
         )}
-        <small>{edit ? "Draft" : "Number assigned on save"}</small>
+        <Button disabled={busy} onClick={() => void submit()}>
+          Save and review <ArrowRight />
+        </Button>
       </div>
+      {error && <p className="text-destructive">{error}</p>}
       <fieldset disabled={busy} className="qt-editor">
         <div className="qt-fields">
           <div className="grid min-w-0 gap-1.5">
@@ -611,16 +618,19 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
                 onChange={(e) => update({ notes: e.target.value })}
               />
             </label>
-            <label>
-              Payment due after invoice (days)
-              <Input
-                inputMode="numeric"
-                value={form.paymentDays}
-                maxLength={4}
-                placeholder="Set when invoicing"
-                onChange={(e) => update({ paymentDays: e.target.value })}
-              />
-            </label>
+            <div>
+              <label>
+                Payment due after invoice (days)
+                <Input
+                  inputMode="numeric"
+                  value={form.paymentDays}
+                  maxLength={4}
+                  placeholder="Set when invoicing"
+                  onChange={(e) => update({ paymentDays: e.target.value })}
+                />
+              </label>
+              <PaymentDays onPick={(days) => update({ paymentDays: String(days) })} />
+            </div>
             <label>
               Terms and conditions
               <textarea
@@ -635,7 +645,7 @@ function Editor({ p, source }: { p: ScreenProps; source: Quotation | undefined }
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="ac-row">
-          <small>Saving a draft leaves stock and balances unchanged.</small>
+          <small>Drafts do not affect stock or balances.</small>
           <div className="ac-tools">
             <Button variant="outline" onClick={back}>
               Cancel

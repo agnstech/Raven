@@ -121,6 +121,7 @@ function Journal({
                     inputMode="decimal"
                     placeholder="—"
                     value={row[side]}
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => update({ [side]: e.target.value })}
                   />
                 </label>
@@ -399,6 +400,7 @@ function Entry({ p, posted }: { p: ScreenProps; posted: (voucher: Voucher) => vo
                 inputMode="decimal"
                 placeholder="0.00"
                 value={amount}
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => update({ amount: e.target.value })}
               />
             </label>
@@ -651,13 +653,15 @@ function Register({ p }: { p: ScreenProps }) {
   const [status, show] = useState("All");
   const [from, start] = useState("");
   const [to, end] = useState("");
-  const origin = useRef<HTMLButtonElement>(null);
+  const origin = useRef<HTMLButtonElement | HTMLInputElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
-  const open = useStableCallback((voucherId: string, trigger: HTMLButtonElement) => {
-    origin.current = trigger;
-    p.go({ page: "vouchers", id: voucherId });
-  });
+  const open = useStableCallback(
+    (voucherId: string, trigger: HTMLButtonElement | HTMLInputElement) => {
+      origin.current = trigger;
+      p.go({ page: "vouchers", id: voucherId });
+    },
+  );
   // Restore the row after the shell resets scroll on navigation. Reversals can filter it out.
   useEffect(() => {
     if (id) {
@@ -801,6 +805,17 @@ function Register({ p }: { p: ScreenProps }) {
                   placeholder="Memo, reference or account"
                   value={query}
                   onChange={(e) => search(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      !e.nativeEvent.isComposing &&
+                      e.key === "Enter" &&
+                      normalized &&
+                      normalized === term &&
+                      rows.length === 1 &&
+                      rows[0]
+                    )
+                      open(rows[0].id, e.currentTarget);
+                  }}
                 />
               </label>
             </div>
@@ -823,6 +838,13 @@ function Register({ p }: { p: ScreenProps }) {
                   onChange={(e) => end(e.target.value)}
                 />
               </label>
+              {!invalid && normalized === term && (
+                <small role="status">
+                  {term && rows.length === 1
+                    ? "1 match · Enter to open"
+                    : rows.length + " of " + vouchers.length}
+                </small>
+              )}
               {(query || kind || status !== "All" || from || to) && (
                 <button className="ac-link" onClick={reset}>
                   Clear filters

@@ -1,12 +1,13 @@
+import { readBankPdf } from "./bankPdf";
 import { canPost } from "./members";
-import { useMemo, useRef, useState } from "react";
-import { Check, FileSpreadsheet, Undo2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, FileSpreadsheet, Undo2, FileUp } from "lucide-react";
 import { displayDate, type ScreenProps } from "./books";
 import { formatPaise } from "./financialStatements";
 import {
+  parseStatement,
   matchTarget,
   maxStatementBytes,
-  parseStatement,
   reviewStatement,
   statementKey,
   type BankEntry,
@@ -29,6 +30,32 @@ export function ReconciliationPage(p: ScreenProps) {
 
 function Workspace({ books, save, busy, go, member }: ScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const passwordDialog = useRef<HTMLDialogElement>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
+  const answer = useRef<((password: string | null) => void) | undefined>(undefined);
+  const active = useRef<AbortController | undefined>(undefined);
+  const [retry, setRetry] = useState(false);
+  useEffect(
+    () => () => {
+      active.current?.abort();
+      answer.current?.(null);
+    },
+    [],
+  );
+  function askPassword(incorrect: boolean) {
+    return new Promise<string | null>((resolve) => {
+      answer.current = resolve;
+      setRetry(incorrect);
+      passwordDialog.current!.showModal();
+      passwordField.current!.focus();
+    });
+  }
+  function respond(value: string | null) {
+    passwordField.current!.value = "";
+    passwordDialog.current!.close();
+    answer.current?.(value);
+    answer.current = undefined;
+  }
   const [statement, setStatement] = useState<{ name: string; rows: StatementRow[] }>();
   const [tab, setTab] = useState<Tab>("Statement");
   const [page, setPage] = useState(0);
@@ -87,20 +114,27 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   }
 
   async function read(file: File) {
+    const controller = new AbortController();
+    active.current = controller;
     setReading(true);
     setError("");
     setNotice("");
     try {
-      if (file.size > maxStatementBytes)
-        throw new Error("Split the statement into CSVs of 2 MB or less.");
+      if (file.size > maxStatementBytes) throw new Error("Choose a file of 2 MB or less.");
       const buffer = await file.arrayBuffer();
-      let text: string;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-      } catch {
-        throw new Error("Save your statement as UTF-8 CSV and try again.");
+      let rows: StatementRow[] | undefined;
+      if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+        rows = await readBankPdf(buffer, askPassword, controller.signal);
+        if (!rows) return;
+      } else {
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+        } catch {
+          throw new Error("Save your statement as UTF-8 CSV and try again.");
+        }
+        rows = parseStatement(text);
       }
-      const rows = parseStatement(text);
       setHideMatched(false);
       setStatement({ name: file.name, rows });
       switchTab("Statement");
@@ -109,6 +143,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
         file.name + " · " + (e instanceof Error ? e.message : "Could not read this statement."),
       );
     } finally {
+      active.current = undefined;
       setReading(false);
     }
   }
@@ -199,15 +234,50 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
 
   return (
     <section className="ac re-bank">
+      <dialog
+        ref={passwordDialog}
+        className="re-password"
+        aria-labelledby="re-unlock"
+        onCancel={(e) => {
+          e.preventDefault();
+          respond(null);
+        }}
+      >
+        <form
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            respond(passwordField.current!.value);
+          }}
+        >
+          <h2 id="re-unlock">Unlock statement</h2>
+          <small>The password stays on this device and is used only to open this PDF.</small>
+          {retry && <p role="alert">Incorrect password. Try again.</p>}
+          <input
+            required
+            ref={passwordField}
+            aria-label="PDF password"
+            type="password"
+            autoComplete="off"
+            placeholder="PDF password"
+          />
+          <div className="ac-tools">
+            <button type="button" className="ac-btn" onClick={() => respond(null)}>
+              Cancel
+            </button>
+            <button className="ac-btn primary">Unlock PDF</button>
+          </div>
+        </form>
+      </dialog>
       <header className="ac-row">
         <h1>Bank reconciliation</h1>
         <div className="ac-tools">
           <input
             ref={fileInput}
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.pdf,application/pdf"
             hidden
-            aria-label="Bank statement CSV"
+            aria-label="Bank statement CSV or PDF"
             onChange={(e) => {
               const file = e.currentTarget.files?.[0];
               e.currentTarget.value = "";
@@ -232,8 +302,8 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
             disabled={disabled}
             onClick={() => fileInput.current?.click()}
           >
-            <Upload size={15} />
-            {reading ? "Reading…" : statement ? "Replace CSV" : "Import CSV"}
+            <FileUp size={15} />
+            {reading ? "Reading…" : statement ? "Replace statement" : "Open CSV or PDF"}
           </button>
         </div>
       </header>
@@ -251,26 +321,37 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
       {tab === "Statement" && !statement && (
         <div className="ac-empty">
           <FileSpreadsheet />
-          <h2>Compare a statement with your Bank ledger</h2>
+          <h2>Match bank transactions</h2>
           <p>
-            Import a CSV to preview transactions locally. Only confirmed matches are saved for{" "}
-            <bdi>{books.company.name}</bdi>. Matching never creates or changes ledger entries.
+            Your file stays on this device. Confirm matches to link existing entries in{" "}
+            <bdi>{books.company.name}</bdi>.
           </p>
           <div className="re-format">
-            <code>
-              Date,Description,Debit,Credit,Reference
-              <br />
-              2026-04-18,UPI receipt,,1250.50,UTR001
-              <br />
-              2026-04-19,Bank fee,25.00,,FEE002
-            </code>
+            <strong>UTF-8 CSV or text PDF &middot; 2 MB &middot; 5,000 rows</strong>
             <p>
-              Use YYYY-MM-DD or DD/MM/YYYY. Enter rupees in Debit for money out or Credit for money
-              in. A signed Amount column also works, with negative values for money out. Reference
-              is optional.
+              Use a text PDF with one transaction per line and the same aligned headings on each
+              page. Scanned statements need a CSV export.
             </p>
+            <details>
+              <summary>Formats and example</summary>
+              <p>
+                PDFs can include a value date, numeric running balance and page numbers. Use up to
+                100 pages without logos, extra text or wrapped lines.
+              </p>
+              <code>
+                Date,Description,Debit,Credit,Reference
+                <br />
+                2026-04-18,UPI receipt,,1250.50,UTR001
+                <br />
+                2026-04-19,Bank fee,25.00,,FEE002
+              </code>
+              <p>
+                Use YYYY-MM-DD or DD/MM/YYYY. Enter rupees in Debit for money out or Credit for
+                money in. A signed Amount column also works, with negative values for money out.
+                Omit separate type or direction columns when using Amount. Reference is optional.
+              </p>
+            </details>
             <div className="ac-row">
-              <small>UTF-8 CSV · Up to 2 MB and 5,000 rows</small>
               <a
                 className="ac-link"
                 href="data:text/csv;charset=utf-8,Date%2CDescription%2CDebit%2CCredit%2CReference%0D%0A"
@@ -290,8 +371,9 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
               {pending.length ? pending.length + " unmatched" : "All matched"}
             </h2>
             <small>
-              Suggestions require the same date, amount and direction. A split payment matches one
-              row for its active total. Check the reference before confirming.
+              Check all {preview.length} rows against the original before confirming. Suggestions
+              require the same date, amount and direction. A split payment matches one row for its
+              active total.
             </small>
           </div>
           {preview.length > pending.length && (

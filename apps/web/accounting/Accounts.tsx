@@ -24,6 +24,7 @@ import { status } from "./Common";
 import { availableAdvance, type Advance } from "./advances";
 import {
   financialStatement,
+  statementPostings,
   financialYears,
   formatPaise as money,
   ledgerEntries,
@@ -107,13 +108,15 @@ function Grid({
   headers,
   children,
   numeric = [],
+  register,
 }: {
+  register?: "contacts" | "payments";
   headers: string[];
   children: ReactNode;
   numeric?: string[];
 }) {
   return (
-    <div className="ac-grid" tabIndex={0}>
+    <div className="ac-grid" tabIndex={0} data-register={register}>
       <table>
         <thead>
           <tr>
@@ -277,6 +280,7 @@ function NewInvoice({ p, party }: { p: ScreenProps; party?: Party | undefined })
   );
 }
 function Contacts(p: ScreenProps) {
+  const [unsettled, setUnsettled] = useState(false);
   const [q, set] = useState(""),
     [tab, change] = useState("All");
   const balance = balances(p.books.invoices);
@@ -285,7 +289,8 @@ function Contacts(p: ScreenProps) {
     .filter(
       (x) =>
         (!role || x.role === "both" || x.role === role) &&
-        matches(q, x.name, x.phone, x.email, x.taxId),
+        (!unsettled || balance(x.id).sale > 0 || balance(x.id).purchase > 0) &&
+        matches(q, x.name, x.phone, x.email, x.taxId, x.address),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
   const add = canPost(p.member) && (
@@ -317,10 +322,22 @@ function Contacts(p: ScreenProps) {
       </Heading>
       <div className="ac-row">
         <Tabs options={["All", "Customers", "Suppliers"]} value={tab} onChange={change} />
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={unsettled}
+            onChange={(e) => setUnsettled(e.target.checked)}
+          />
+          Outstanding only
+        </label>
+        <small role="status">
+          {rows.length} of {p.books.parties.length}
+        </small>
         <Find label="Search contacts" value={q} set={set} />
       </div>
       {rows.length ? (
         <Grid
+          register="contacts"
           headers={["Name", "Type", "Phone", "Receivable", "Payable"]}
           numeric={["Receivable", "Payable"]}
         >
@@ -338,16 +355,29 @@ function Contacts(p: ScreenProps) {
               <td>
                 <span className="ac-tag">{x.role}</span>
               </td>
-              <td>{x.phone || "—"}</td>
-              <td className="ac-num">{money(balance(x.id).sale)}</td>
-              <td className="ac-num">{money(balance(x.id).purchase)}</td>
+              <td data-empty={!x.phone || undefined}>{x.phone || "—"}</td>
+              <td className="ac-num" data-label="To collect">
+                {money(balance(x.id).sale)}
+              </td>
+              <td className="ac-num" data-label="To pay">
+                {money(balance(x.id).purchase)}
+              </td>
             </tr>
           ))}
         </Grid>
-      ) : q ? (
-        <Empty title="No matching contacts" detail="Try a different name, phone number or email.">
-          <button className="ac-btn" onClick={() => set("")}>
-            Clear search
+      ) : q || unsettled ? (
+        <Empty
+          title="No matching contacts"
+          detail="Try another name, phone, email, address or tax ID."
+        >
+          <button
+            className="ac-btn"
+            onClick={() => {
+              set("");
+              setUnsettled(false);
+            }}
+          >
+            Clear filters
           </button>
         </Empty>
       ) : (
@@ -970,7 +1000,9 @@ function Trial({
     </>
   );
 }
-function Reports({ books }: ScreenProps) {
+function Reports(p: ScreenProps) {
+  const { books } = p;
+  const [detail, inspect] = useState("");
   const [tab, change] = useState<Report>("Profit & loss");
   const balance = tab === "Balance sheet";
   const period = usePeriod(undefined, books.postings, balance);
@@ -979,6 +1011,10 @@ function Reports({ books }: ScreenProps) {
   const { rows, summary } = useMemo(
     () => financialStatement(books.postings, { from, to }, tab),
     [books.postings, from, to, tab],
+  );
+  const entries = useMemo(
+    () => (detail ? statementPostings(books.postings, { from, to }, tab, detail) : []),
+    [detail, books.postings, tab, from, to],
   );
   const note = balance
     ? "The start date sets the opening balance. The balance sheet includes all ledger entries through the end date. Stock valuation estimates are available in Inventory."
@@ -993,9 +1029,12 @@ function Reports({ books }: ScreenProps) {
         <Tabs<Report>
           options={["Profit & loss", "Balance sheet", "GST summary"]}
           value={tab}
-          onChange={change}
+          onChange={(value) => {
+            inspect("");
+            change(value);
+          }}
         />
-        {!period.invalid && summary && (
+        {!period.invalid && summary && !detail && (
           <Export
             name={balance ? "balance-sheet" : gst ? "gst-summary" : "profit-loss"}
             rows={[
@@ -1017,7 +1056,47 @@ function Reports({ books }: ScreenProps) {
           closing={money(summary.closing)}
         />
       )}
+      {!period.invalid && detail && (
+        <>
+          <div className="ac-row">
+            <button className="ac-link" onClick={() => inspect("")}>
+              <ArrowLeft size={15} /> Back to {tab}
+            </button>
+            <h2>
+              {detail} · {entries.length} postings ·{" "}
+              {balance ? "Through " + (to || "latest entry") : range}
+            </h2>
+          </div>
+          {entries.length ? (
+            <PagedRegister
+              key={[detail, from, to].join("/")}
+              label="Statement postings"
+              rows={entries}
+            >
+              {(visible) => (
+                <Grid
+                  headers={["Date", "Account", "Memo", "Debit", "Credit"]}
+                  numeric={["Debit", "Credit"]}
+                >
+                  {visible.map((line) => (
+                    <tr key={line.id}>
+                      <td>{displayDate(line.date)}</td>
+                      <td>{line.account}</td>
+                      <td className="ac-memo">{line.memo}</td>
+                      <td className="ac-num">{line.debit ? money(line.debit) : "—"}</td>
+                      <td className="ac-num">{line.credit ? money(line.credit) : "—"}</td>
+                    </tr>
+                  ))}
+                </Grid>
+              )}
+            </PagedRegister>
+          ) : (
+            <small>No postings in this range.</small>
+          )}
+        </>
+      )}
       {!period.invalid &&
+        !detail &&
         (rows.length ? (
           <>
             <div className="surface ac-statement">
@@ -1028,7 +1107,15 @@ function Reports({ books }: ScreenProps) {
               <Grid headers={["Account", "Amount (INR)"]} numeric={["Amount (INR)"]}>
                 {rows.map(([label, value, total]) => (
                   <tr key={label} className={total ? "ac-total" : undefined}>
-                    <td>{label}</td>
+                    <td>
+                      {total || label === "Cumulative profit / loss" ? (
+                        label
+                      ) : (
+                        <button className="ac-link" onClick={() => inspect(label)}>
+                          {label}
+                        </button>
+                      )}
+                    </td>
                     <td className="ac-num">{money(value)}</td>
                   </tr>
                 ))}
@@ -1264,13 +1351,20 @@ function Ledger(p: ScreenProps) {
     return { accounts, defaultAccount: accounts.find((name) => posted.has(name)) ?? accounts[0] };
   }, [p.books.customAccounts, postings]);
   const current = accounts.includes(account) ? account : defaultAccount;
+  const activity = useMemo(() => {
+    if (invalid || tab !== "Account ledger") return null;
+    return trialBalance(
+      postings.filter((line) => line.account === current),
+      { from, to },
+    ).get(current ?? "");
+  }, [invalid, tab, postings, current, from, to]);
   function selectAccount(name: string) {
     set(name);
     change("Account ledger");
   }
   return (
     <>
-      <Heading title="Ledger">{period.controls}</Heading>
+      <Heading title="General ledger">{period.controls}</Heading>
       <div className="ac-row">
         <Tabs
           options={["Journal", "Account ledger", "Trial balance", "Chart of accounts"]}
@@ -1289,6 +1383,14 @@ function Ledger(p: ScreenProps) {
           </ControlSelect>
         )}
       </div>
+      {activity && (
+        <div className="ac-row">
+          <small>
+            Period debits <b>{money(activity.debit)}</b> · Period credits{" "}
+            <b>{money(activity.credit)}</b>
+          </small>
+        </div>
+      )}
       {tab !== "Chart of accounts" && sums && sums.size > 0 && <TrialSummary balances={sums} />}
       {tab === "Chart of accounts" ? (
         <AccountChart p={p} sums={sums} select={selectAccount} />
@@ -1321,7 +1423,15 @@ function Payments(p: ScreenProps) {
     .filter(
       (x) =>
         (tab === "Active" || reversed || x.type === tab) &&
-        matches(q, l.party(x.partyId), l.number(x.invoiceId), x.reference, x.method),
+        matches(
+          q,
+          l.party(x.partyId),
+          l.number(x.invoiceId),
+          x.reference,
+          x.method,
+          x.date,
+          money(x.amount, "csv"),
+        ),
     )
     .sort(byDate)
     .reverse();
@@ -1367,12 +1477,17 @@ function Payments(p: ScreenProps) {
       </small>
       <div className="ac-row">
         <Tabs options={["Active", "Received", "Paid", "Reversed"]} value={tab} onChange={change} />
+        {!period.invalid && (
+          <small role="status">
+            {rows.length} {rows.length === 1 ? "payment" : "payments"}
+          </small>
+        )}
         <Find label="Search payments" value={q} set={set} />
       </div>
       {period.controls}
       {!period.invalid &&
         (rows.length ? (
-          <Grid headers={[...headers, "Print"]} numeric={["Amount"]}>
+          <Grid register="payments" headers={[...headers, "Print"]} numeric={["Amount"]}>
             {rows.map((x) => (
               <tr key={x.id}>
                 <td>{displayDate(x.date)}</td>

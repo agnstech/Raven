@@ -1,23 +1,10 @@
+import { parseCsvTable } from "./contactImport.ts";
 import type { Books } from "./books.ts";
 import { activeOpening, openingSide, systemAccounts, type VoucherLine } from "./vouchers.ts";
 
 export const openingSample = "Account,Debit,Credit\r\nCash,2500.00,\r\nCapital,,2500.00\r\n";
 
 type OpeningRow = VoucherLine & { line: number; error?: string };
-
-// Ledger names cannot contain line breaks. Keep each record on one physical line.
-function fields(record: string, line: number) {
-  const field = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",]*))(,|$)/y;
-  const cells: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    const match = field.exec(record);
-    if (!match) throw new Error(`Check the CSV quotes on line ${line}.`);
-    if ((match[3] === ",") !== i < 2)
-      throw new Error(`Line ${line} needs three columns. Quote values containing commas.`);
-    cells.push((match[1]?.replaceAll('""', '"') ?? match[2]!).trim());
-  }
-  return cells;
-}
 
 function paise(input: string): number | string {
   if (!input) return 0;
@@ -41,21 +28,15 @@ export function previewOpenings(text: string, books: Pick<Books, "customAccounts
   }
   const rows: OpeningRow[] = [];
   const seen = new Map<string, OpeningRow>();
-  let header = false;
-  for (const [index, record] of text
-    .replace(/^\uFEFF/, "")
-    .split(/\r\n?|\n/)
-    .entries()) {
-    if (!record.trim()) continue;
-    const line = index + 1;
-    const cells = fields(record, line);
-    if (!header) {
-      if (cells.join(",").toLowerCase() !== "account,debit,credit")
-        throw new Error("Use the CSV header Account,Debit,Credit in that order.");
-      header = true;
-      continue;
-    }
-    if (rows.length === 500) throw new Error("Import up to 500 opening balances per file.");
+  const table = parseCsvTable(text, 500, 3);
+  if (
+    table.headers.length !== 3 ||
+    table.headers.join(",").toLowerCase() !== "account,debit,credit"
+  )
+    throw new Error("Use the CSV header Account,Debit,Credit in that order.");
+  for (const { line, cells } of table.rows) {
+    if (cells.some((cell) => cell.includes("\n")))
+      throw new Error(`Keep each balance on one line. Check line ${line}.`);
     const name = cells[0]!.normalize("NFKC").replace(/ +/g, " ");
     const account = names.get(name.toUpperCase());
     const debit = paise(cells[1]!);
@@ -89,8 +70,6 @@ export function previewOpenings(text: string, books: Pick<Books, "customAccounts
       if (!previous) seen.set(account, row);
     }
   }
-  if (!rows.length)
-    throw new Error("Include the Account,Debit,Credit header and at least one balance.");
 
   let totalDebit = 0n;
   let totalCredit = 0n;

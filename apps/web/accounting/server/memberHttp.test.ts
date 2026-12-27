@@ -42,7 +42,11 @@ NodeTest.test("service enforces staff permissions through the HTTP API", async (
       companyId: null,
       revision: 0,
       requestId: NodeCrypto.randomUUID(),
-      command: { type: "createCompany", details: { ...emptyDetails, name }, prefix: "INV" },
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name },
+        prefix: "INV",
+      },
     });
   }
   const foreign = company("Private shop").company!.id;

@@ -158,14 +158,16 @@ async function discover() {
   });
   if (!response.ok) throw new Error();
   const items: Provider[] = await response.json();
-  if (!Array.isArray(items) || !items.length || !items.every((p) => Array.isArray(p?.models)))
-    throw new Error();
+  if (!Array.isArray(items) || !items.every((p) => Array.isArray(p?.models))) throw new Error();
   return items;
 }
 export async function refreshProviders() {
   if (state.loading) return;
   update({ loading: true });
-  const [providers, device] = await Promise.all([discover().catch(() => []), browserModel()]);
+  const [providers, device] = await Promise.all([
+    discover().catch(() => undefined),
+    browserModel(),
+  ]);
   const browser: Provider = {
     id: "browser",
     kind: "browser",
@@ -175,8 +177,8 @@ export async function refreshProviders() {
   };
   update({
     loading: false,
-    failed: providers.length === 0,
-    providers: [...providers, browser],
+    failed: providers === undefined,
+    providers: [...(providers ?? []), browser],
     device,
   });
 }

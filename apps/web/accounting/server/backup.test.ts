@@ -40,7 +40,7 @@ NodeTest.test(
       command: {
         type: "createCompany",
         prefix: "ABC",
-        details: { ...emptyDetails, name: "Raven Auto" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Raven Auto" },
       },
     });
     const first = "  मासिक खाते " + NodeCrypto.randomUUID() + "  ";
@@ -159,7 +159,7 @@ NodeTest.test(
       command: {
         type: "createCompany",
         prefix: "ABC",
-        details: { ...emptyDetails, name: "Lock Test" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Lock Test" },
       },
     });
     const settings = { action: "enable", generation: null, passphrase, confirmation: passphrase };
@@ -187,7 +187,7 @@ NodeTest.test(
       requestId: NodeCrypto.randomUUID(),
       command: {
         type: "createCompany",
-        details: { ...emptyDetails, name: "Workshop" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Workshop" },
         prefix: "WS",
       },
     });
@@ -240,7 +240,7 @@ NodeTest.test(
         requestId: NodeCrypto.randomUUID(),
         command: {
           type: "createCompany",
-          details: { ...emptyDetails, name: "Before orders" },
+          details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Before orders" },
           prefix: "INV",
         },
       });
@@ -297,7 +297,7 @@ NodeTest.test(
       NodeAssert.throws(() => NodeFS.readdirSync(folder), { code: "ENOENT" });
       const company = execute(null, {
         type: "createCompany",
-        details: { ...emptyDetails, name: "Example" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Example" },
         prefix: "INV",
       });
       const stock = execute(company, {

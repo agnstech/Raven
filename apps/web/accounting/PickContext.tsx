@@ -17,7 +17,7 @@ const pages: Partial<Record<Route["page"], string>> = {
   payments: "Payments",
   allocate: "Payment allocation",
   daybook: "Day book",
-  ageing: "Outstanding ageing",
+  ageing: "Outstanding balances",
   reports: "Financial reports",
   ledger: "General ledger",
   contacts: "Contacts",

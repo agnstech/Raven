@@ -55,7 +55,7 @@ async function setup(t: NodeTest.TestContext) {
     requestId: NodeCrypto.randomUUID(),
     command: {
       type: "createCompany",
-      details: { ...emptyDetails, name: "Daily backup test" },
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Daily backup test" },
       prefix: "INV",
     },
   });

@@ -134,3 +134,34 @@
     font-size: 12px;
   }
 }
+.re-format summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+}
+.re-password {
+  margin: auto;
+  width: min(390px, 92vw);
+  padding: 22px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #19191b;
+  color: inherit;
+}
+.re-password::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+.re-password form {
+  display: grid;
+  gap: 14px;
+}
+.re-password input {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101011;
+  color: inherit;
+}
+.re-password .ac-tools {
+  justify-content: flex-end;
+}

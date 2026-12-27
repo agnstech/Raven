@@ -11,7 +11,17 @@ import {
 import { LockKeyhole, Monitor, Plug } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Brand, Copy, ErrorNote, labelClass, Modal, panel, useConfirmation } from "./Common";
+import {
+  Brand,
+  Copy,
+  ErrorNote,
+  labelClass,
+  Modal,
+  panel,
+  useCopy,
+  useConfirmation,
+} from "./Common";
+import { clientConfig, type Client } from "./assistant/clientConfig";
 import { ControlSelect } from "./ControlSelect";
 import { idleMinutes, type AccessStatus } from "./idleLock";
 import type { WorkspaceSession } from "./ownerSessions";
@@ -528,7 +538,31 @@ function ActiveSessions({ companies }: Pick<Books, "companies">) {
   );
 }
 
-export function AccessPanel({
+export function AccessPanel(props: {
+  id: string;
+  connections: boolean;
+  companies: Books["companies"];
+}) {
+  return <CompanyAccess key={props.id} {...props} />;
+}
+
+function PrivateKey({ value }: { value: string }) {
+  const { copy, done, dialog } = useCopy(value, "Copy private MCP key");
+  return (
+    <div className="grid justify-items-start gap-2 rounded-lg bg-quiet p-3">
+      <p>
+        Save this key securely before closing. Raven cannot show it again. Clear your clipboard
+        after setup.
+      </p>
+      <Button size="sm" onClick={copy}>
+        {done ? "Key copied" : "Copy private key"}
+      </Button>
+      {dialog}
+    </div>
+  );
+}
+
+function CompanyAccess({
   id,
   connections,
   companies,
@@ -605,23 +639,20 @@ export function AccessPanel({
       setPending(false);
     }
   }
-  const config = JSON.stringify(
-    {
-      mcpServers: {
-        raven: {
-          command: info?.command,
-          args: [info?.adapter],
-          env: {
-            AARA_COMPANY_ID: id,
-            RAVEN_PORT: location.port || "80",
-            ...(info?.enabled ? { RAVEN_ACCESS_KEY: key } : {}),
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
+  const [client, setClient] = useState<Client>("vscode");
+  const companyName = companies.find((company) => company.id === id)?.name ?? id;
+  const config = info
+    ? clientConfig(
+        client,
+        id,
+        import.meta.env.DEV
+          ? "43771"
+          : location.port || (location.protocol === "https:" ? "443" : "80"),
+        info.command,
+        info.adapter,
+        info.enabled,
+      )
+    : "";
   return (
     <>
       {connections && error && <ErrorNote text={error} />}
@@ -699,15 +730,27 @@ export function AccessPanel({
             Connect an assistant
           </h2>
           <p className="text-[13px] leading-5 text-muted-foreground">
-            Connect an MCP client to read this company’s reports. Only share access with trusted
-            clients. They can send financial data to their providers.
+            Read-only reports for <strong>{companyName}</strong>. Only connect trusted clients. They
+            may send financial data to their providers.
+          </p>
+          <p className="text-sm font-medium">
+            {info.enabled
+              ? info.active
+                ? "Key active"
+                : "No active key"
+              : "Open local access · No key required"}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="break-all text-xs">{id}</code>
             <Copy value={id} />
           </div>
           <div className="flex flex-wrap gap-2">
-            {info.enabled ? (
+            {(!info.enabled || info.active) && (
+              <Button size="sm" onClick={() => open("config")}>
+                Set up MCP
+              </Button>
+            )}
+            {info.enabled && (
               <>
                 <Button variant="outline" size="sm" onClick={() => open("rotate")}>
                   {info.active ? "Replace key" : "Create MCP key"}
@@ -718,26 +761,61 @@ export function AccessPanel({
                   </Button>
                 )}
               </>
-            ) : (
-              <Button variant="outline" size="sm" onClick={() => open("config")}>
-                Show MCP configuration
-              </Button>
             )}
           </div>
         </div>
       )}
       {dialog === "config" ? (
         <Modal title="MCP configuration" close={close} wide>
-          <p className="mb-3 text-sm text-muted-foreground">
-            {key
-              ? "This key is shown once. Keep it private. Replace or revoke it here when needed."
-              : "This setup uses open local access. After enabling a passphrase, create a new key here."}{" "}
-            Add the Raven entry to your client’s stdio configuration. Keep the local server running.
-          </p>
-          <pre className="mb-4 max-h-72 overflow-auto rounded-lg bg-quiet p-4 text-xs whitespace-pre-wrap break-all">
-            {config}
-          </pre>
-          <Copy value={config} />
+          <div className="grid gap-4 text-sm leading-5">
+            <strong>Read-only · {companyName}</strong>
+            {key && <PrivateKey value={key} />}
+            <label className={labelClass}>
+              1. Choose a local client
+              <ControlSelect
+                value={client}
+                onChange={(event) => setClient(event.target.value as Client)}
+              >
+                <option value="vscode">VS Code (user MCP configuration)</option>
+                <option value="desktop">Desktop client (mcpServers)</option>
+              </ControlSelect>
+            </label>
+            <p>
+              2.{" "}
+              {client === "vscode"
+                ? "Run MCP: Open User Configuration in VS Code."
+                : "Open your desktop client’s local MCP settings."}{" "}
+              Merge the JSON into your existing configuration. The file contains no private key.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                className="font-medium underline underline-offset-4"
+                download={client === "vscode" ? "mcp.json" : "raven-mcp.json"}
+                href={"data:application/json;charset=utf-8," + encodeURIComponent(config)}
+              >
+                Download JSON
+              </a>
+              <Copy value={config} />
+            </div>
+            <details>
+              <summary className="cursor-pointer">Preview configuration</summary>
+              <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-quiet p-3 text-xs whitespace-pre-wrap break-all">
+                {config}
+              </pre>
+            </details>
+            <p>
+              3.{" "}
+              {info?.enabled
+                ? client === "vscode"
+                  ? "Start the server in VS Code and paste your key into the masked prompt. Requires local input support."
+                  : "Use your client’s secret settings to pass the key as RAVEN_ACCESS_KEY to this server only. Restart the client."
+                : "Reload your client. Open local access needs no key."}
+            </p>
+            <p>
+              4. Keep Raven running on this PC. Ask for aara_summary and check that the company ID
+              matches <code className="break-all">{id}</code>.
+            </p>
+          </div>
         </Modal>
       ) : dialog === "rotate" || dialog === "revoke" ? (
         <Modal
@@ -745,8 +823,9 @@ export function AccessPanel({
           close={close}
         >
           <p className="mb-5 text-sm">
-            This replaces any existing key for this company. Connected clients using the old key
-            will lose access immediately.
+            {dialog === "revoke" ? "Revoke the key for " : "Create a private key for "}
+            <strong>{companyName}</strong>?
+            {info?.active && " Clients using the current key will lose access immediately."}
           </p>
           <Button disabled={pending} onClick={() => void update(dialog)}>
             {dialog === "rotate" ? "Create key" : "Revoke access"}

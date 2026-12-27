@@ -1,3 +1,4 @@
+import { PaymentDays } from "./PaymentDays";
 import { useLineEntry } from "./useLineEntry";
 import {
   line,
@@ -48,7 +49,7 @@ import {
 } from "./books.ts";
 import { inspectGstin, gstStateCode } from "./gstin.ts";
 import { rateText, stockBalances, stockQuantities } from "./inventory.ts";
-import { paymentDueDate } from "./quotations.ts";
+import { paymentDueDate, quotationStatus } from "./quotations.ts";
 import { ControlSelect } from "./ControlSelect";
 import { useConfirmation } from "./Common";
 import { billingDrafts as retained } from "./draftStore";
@@ -422,6 +423,7 @@ function Compose({
   const quote = d?.quotationId ? books.quotations.find((q) => q.id === d.quotationId) : undefined;
   const source = quote ?? linkedOrder(books, d);
   const partyLocked = !!(d?.quotationId || d?.purchaseOrderId);
+  const defaultDays = sale ? (books.company.salesPaymentDays ?? 0) : 0;
   const editor = useEditor(
     cacheKey,
     {
@@ -430,7 +432,7 @@ function Compose({
       shipTo: d?.shipTo ?? "",
       partyId: d?.partyId ?? r.partyId ?? "",
       date: d?.date ?? today(),
-      dueDate: d?.dueDate ?? d?.date ?? today(),
+      dueDate: d?.dueDate ?? d?.date ?? paymentDueDate(today(), defaultDays),
       reference: d?.reference ?? "",
       notes: d?.notes ?? "",
       items: d?.items.map(line) ?? [line(r.suggestion?.item)],
@@ -438,6 +440,51 @@ function Compose({
     d && { collection: "invoices", record: d },
   );
   const f = editor.value;
+  const [sourceId, selectSource] = useState("");
+  const converting = useRef(false);
+  const day = today();
+  const candidates = useMemo(() => {
+    if (d || r.suggestion || !canPost) return [];
+    const records = sale
+      ? books.quotations.filter((q) => quotationStatus(q, day) === "accepted")
+      : books.orders.filter((order) => order.status === "confirmed");
+    return records
+      .filter(
+        (record) =>
+          !record.invoiceId && record.date <= day && (!r.partyId || record.partyId === r.partyId),
+      )
+      .reverse();
+  }, [books, canPost, d, day, r.partyId, r.suggestion, sale]);
+  const selected = candidates.find((record) => record.id === sourceId);
+  async function convertSource() {
+    if (!selected || editor.dirty || busy || converting.current) return;
+    converting.current = true;
+    fail("");
+    try {
+      const next = await save({
+        type: sale ? "convertQuotation" : "convertOrder",
+        id: selected.id,
+      });
+      const id = (sale ? next.quotations : next.orders).find(
+        (x) => x.id === selected.id,
+      )?.invoiceId;
+      const draft = next.invoices.find((x) => x.id === id);
+      if (
+        !draft ||
+        draft.status !== "draft" ||
+        draft.kind !== r.kind ||
+        (sale ? draft.quotationId : draft.purchaseOrderId) !== selected.id
+      ) {
+        fail("Could not verify the linked draft. Check the source document before retrying.");
+        return;
+      }
+      go({ page: "compose", kind: r.kind, id: draft.id });
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      converting.current = false;
+    }
+  }
   const [paste, setPaste] = useState<{
     index: number;
     message: string;
@@ -573,7 +620,7 @@ function Compose({
     return "";
   }
   async function submit(issue: boolean) {
-    if (issue && !canPost) return;
+    if (converting.current || (issue && !canPost)) return;
     const reason = validate(issue);
     fail(reason);
     if (reason || busy) return;
@@ -634,8 +681,7 @@ function Compose({
           <div className="bl-notice">
             <LockKeyhole size={16} />
             <div>
-              Issuing posts this {noun} to the ledger and locks its details permanently. Check the
-              amounts and contact before issuing.
+              Issuing posts this {noun} and permanently locks its details.
               {changes &&
                 Array.from(changes, ([id, qty]) => {
                   const balance = stock.get(id);
@@ -669,6 +715,38 @@ function Compose({
         </>
       ) : (
         <fieldset disabled={busy} className="bl-form">
+          {candidates.length > 0 && (
+            <div className="bl-source">
+              <label htmlFor="bl-source">Start from</label>
+              <ControlSelect
+                id="bl-source"
+                disabled={busy || editor.dirty}
+                value={editor.dirty ? "" : (selected?.id ?? "")}
+                onChange={(e) => selectSource(e.target.value)}
+              >
+                <option value="">
+                  {editor.dirty
+                    ? "Save or discard changes first"
+                    : sale
+                      ? "Accepted quotation"
+                      : "Confirmed purchase order"}
+                </option>
+                {candidates.map((record) => (
+                  <option key={record.id} value={record.id}>
+                    {record.number} · {record.party.name} · {displayDate(record.date)} ·{" "}
+                    {money(record.total)}
+                  </option>
+                ))}
+              </ControlSelect>
+              <Button
+                variant="outline"
+                disabled={!selected || busy || editor.dirty}
+                onClick={() => void convertSource()}
+              >
+                Create linked draft
+              </Button>
+            </div>
+          )}
           {r.suggestion && (
             <div className="mb-4 text-sm text-muted-foreground">
               Suggested for {r.suggestion.customer}. Verify the customer, dates, rate and GST
@@ -746,24 +824,34 @@ function Compose({
                     date: e.target.value,
                     ...(quote?.paymentDays !== undefined
                       ? { dueDate: paymentDueDate(e.target.value, quote.paymentDays) }
-                      : f.date === f.dueDate
-                        ? { dueDate: e.target.value }
-                        : {}),
+                      : !d &&
+                          defaultDays &&
+                          f.date &&
+                          f.dueDate === paymentDueDate(f.date, defaultDays)
+                        ? { dueDate: paymentDueDate(e.target.value, defaultDays) }
+                        : f.date === f.dueDate
+                          ? { dueDate: e.target.value }
+                          : {}),
                   })
                 }
               />
             </label>
-            <label>
-              Due date
-              <DateField
-                required
-                type="date"
-                readOnly={quote?.paymentDays !== undefined}
-                min={f.date}
-                value={f.dueDate}
-                onChange={(e) => update({ dueDate: e.target.value })}
-              />
-            </label>
+            <div>
+              <label>
+                Due date
+                <DateField
+                  required
+                  type="date"
+                  readOnly={quote?.paymentDays !== undefined}
+                  min={f.date}
+                  value={f.dueDate}
+                  onChange={(e) => update({ dueDate: e.target.value })}
+                />
+              </label>
+              {quote?.paymentDays === undefined && f.date && (
+                <PaymentDays onPick={(days) => update({ dueDate: paymentDueDate(f.date, days) })} />
+              )}
+            </div>
           </div>
           <div className="bl-supply">
             <label>
@@ -814,11 +902,12 @@ function Compose({
           </div>
           <div {...entry.container} className="bl-section">
             <h2>Line items</h2>
-            <p className="bl-line-help">
-              Enter moves forward, Shift+Enter goes back and ↑ ↓ move between rows. Paste Excel rows
-              to append manual lines without stock movement. Copy Description, Qty, Rate and
-              optional GST, or use all six columns in the order below.
-            </p>
+            <details className="bl-line-help">
+              <summary className="cursor-pointer">Keyboard and spreadsheet shortcuts</summary>
+              Enter moves forward, Shift+Enter goes back and Ctrl+Enter adds a line. Paste
+              description, quantity, rate and optional GST, or all six columns. Pasted lines do not
+              move stock.
+            </details>
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
               const balance = stock.get(row.itemId);

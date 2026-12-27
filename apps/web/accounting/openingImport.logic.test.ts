@@ -172,3 +172,16 @@ it("accepts 500 balances and rejects an oversized file without truncation", () =
   expect(previewOpenings(text, books).totalDebit).toBe(50000n);
   expect(() => previewOpenings(text + "\nCash,1,", books)).toThrow(/500/);
 });
+
+it("reads spreadsheet separators without losing grouped rupees or source lines", () => {
+  for (const sep of [";", "\t"]) {
+    const source = [
+      "sep=" + sep,
+      ["Account", "Debit", "Credit"].join(sep),
+      ["Cash", "1,23,456.78", ""].join(sep),
+    ].join("\r\n");
+    const result = previewOpenings(source, { vouchers: [] });
+    expect(result.rows[0]).toMatchObject({ line: 3, debit: 12345678 });
+  }
+  expect(() => previewOpenings(header + '"Ca\nsh",1,', { vouchers: [] })).toThrow(/one line/);
+});

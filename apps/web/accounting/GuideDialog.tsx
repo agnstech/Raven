@@ -1,3 +1,4 @@
+import { MigrationHelp } from "./MigrationHelp";
 import { useState } from "react";
 import { ArrowUpRight, BookOpenText } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -45,6 +46,7 @@ export function GuideDialog({ go, close }: { go: (route: Route) => void; close: 
             </summary>
             <div className="px-3 pb-3 pl-8 text-[13px] leading-5">
               <p className="mb-3 text-muted-foreground">{entry.steps}</p>
+              {entry.title.includes("TallyPrime and BUSY") && <MigrationHelp />}
               <Button
                 size="sm"
                 variant="outline"

@@ -461,6 +461,11 @@ function HistoryView(p: ScreenProps) {
         : candidates,
     [candidates, searchText, search],
   );
+  const actions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const event of events) counts.set(event.action, (counts.get(event.action) ?? 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1]);
+  }, [events]);
   return (
     <section className="ac">
       <header className="ac-row">
@@ -527,6 +532,22 @@ function HistoryView(p: ScreenProps) {
           {events.length} {events.length === 1 ? "event" : "events"}
         </small>
       </div>
+      {!action && actions.length > 1 && (
+        <details>
+          <summary className="cursor-pointer">{actions.length} actions in matching events</summary>
+          <div className="ac-tools mt-2">
+            {actions.map(([name, count]) => (
+              <button
+                key={name}
+                className="ac-btn"
+                onClick={() => setFilters({ ...filters, action: name })}
+              >
+                {actionLabel(name)} · {count}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {invalid ? (
         <p role="alert">End date must be on or after the start date.</p>
       ) : events.length ? (

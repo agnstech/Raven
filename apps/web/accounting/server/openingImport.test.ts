@@ -30,7 +30,7 @@ function setup(t: NodeTest.TestContext) {
   const initial = ledger.execute(
     request(null, {
       type: "createCompany",
-      details: { ...emptyDetails, name: "Example Shop" },
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Example Shop" },
       prefix: "INV",
     }),
   );

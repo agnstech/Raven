@@ -16,11 +16,12 @@ export type RavenGuideEntry = {
 export const ravenGuide: readonly RavenGuideEntry[] = [
   {
     title: "Create or update a company",
-    keywords: "business profile setup switch firm GSTIN address invoice prefix",
+    keywords:
+      "business profile setup switch firm GSTIN address invoice prefix default payment terms days",
     page: "settings",
     section: "company",
     steps:
-      "Company switcher → Add company → enter name → Review details → Create company. Settings → Company edits GSTIN, address and prefix.",
+      "Company switcher → Add company → enter name and regular GSTIN → Review details → Create company. Settings → Company edits GSTIN, address, invoice prefix and sales payment days for new invoices and quotations.",
   },
   {
     title: "Add a customer or supplier",
@@ -28,6 +29,14 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "contacts",
     steps:
       "Contacts → Add contact → Customer, Supplier or Both. Open contact → Statement → Print statement.",
+  },
+  {
+    title: "Migrate from TallyPrime and BUSY",
+    keywords: "migration transfer import CSV Excel masters trial balance opening balances contacts",
+    page: "settings",
+    section: "import",
+    steps:
+      "Back up both systems and rehearse in a test company. Export TallyPrime party reports to Excel (Ctrl+E) or BUSY Account List to CSV (Alt+E). Save as UTF-8 CSV. Settings → Import data → Import CSV for contacts, then Import balances for eligible existing accounts. Compare contact counts and each opening with the previous day’s closing trial balance. Check Opening equity before going live. These imports exclude stock, bill-wise dues and transaction history.",
   },
   {
     title: "Import contacts",
@@ -127,7 +136,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "ageing outstanding debtors creditors udhaar dues collection reminders",
     page: "ageing",
     steps:
-      "Outstanding ageing → Receivables or Payables. Check due dates, then Draft reminder. Edit, copy and send it yourself.",
+      "Outstanding balances → Receivables or Payables. Check due dates, then Draft reminder. Edit, copy and send it yourself.",
   },
   {
     title: "Draft an expense in Chat",
@@ -160,10 +169,10 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
   },
   {
     title: "Reconcile a bank statement",
-    keywords: "bank reconciliation BRS CSV UPI statement match undo",
+    keywords: "bank reconciliation BRS CSV PDF UPI statement match undo",
     page: "banking",
     steps:
-      "Bank reconciliation → Import CSV. Verify date, direction, amount and reference → Confirm match. Matching creates no payments.",
+      "Bank reconciliation → Open CSV or PDF. Use a UTF-8 CSV or an aligned text PDF. If prompted, enter the PDF password locally. For scans or unsupported layouts, export a CSV instead. Verify date, direction, amount and reference → Confirm match. Matching creates no payments.",
   },
   {
     title: "Track stock",
@@ -306,11 +315,19 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Chat defaults to No records. Use Pick from page for a figure or row, or Add to chat → Choose accounting records for Business totals, Open documents (20 unpaid max) or Current document. Review data and provider before sharing.",
   },
   {
+    title: "Ask about your books on this PC",
+    keywords: "chat cash movement reminder outstanding low stock local offline",
+    page: "home",
+    steps:
+      "In Chat without attachments, try “Who owes me money?”, “How much cash came in?”, “Show low stock” or “Draft a payment reminder for” followed by the exact customer name. Review reminders before sharing. Raven never sends them.",
+  },
+  {
     title: "Draft an invoice or quotation in Chat",
-    keywords: "AI suggestion quote sales offline draft",
+    keywords:
+      "AI suggestion quote sales offline draft permissions supervised auto edits full access convert",
     page: "sales",
     steps:
-      "Chat without attachments accepts “Invoice Acme for 2 x Chairs at 900 + 18% GST” locally. Use Invoice draft for a model suggestion. Review in invoice editor or Review as quotation. Saving is manual.",
+      "Chat without attachments accepts “Invoice Acme for 2 x Chairs at 900 + 18% GST” locally. Add local, interstate or no GST to specify tax treatment. Try “Invoice from QT-00001” for an accepted quotation or “Bill from PO-00001” for a confirmed order. Use Chat permissions to choose Supervised, Auto-accept edits, Auto or Full access. Only supported local requests can save drafts or change document status. Posting needs confirmation.",
   },
   {
     title: "Connect an external assistant",
@@ -318,7 +335,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "connections",
     steps:
-      "Settings → MCP connections → Show MCP configuration or Create MCP key with passphrase. Use a trusted stdio client. Company access is read-only and stays active when Raven locks.",
+      "Settings → MCP connections → Set up MCP or Create MCP key with passphrase. Use a trusted stdio client. Company access is read-only and stays active when Raven locks.",
   },
   {
     title: "Set up team accounts",
@@ -365,7 +382,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "navigation closed section tab keyboard arrows",
     page: "home",
     steps:
-      "Focus a workspace tab. Use ← → to switch, Delete to close and the curved arrow to reopen. Company switches reset tabs.",
+      "Enable Workspace tabs in Settings → General, then focus a tab. Use ← → to switch, Delete to close and the curved arrow to reopen. Company switches reset tabs.",
   },
   {
     title: "Change the workspace",

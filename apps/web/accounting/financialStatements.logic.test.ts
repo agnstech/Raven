@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import type { Posting } from "./books";
 import {
   financialStatement,
+  statementPostings,
   financialYears,
   formatPaise,
   ledgerEntries,
@@ -200,4 +201,19 @@ it("preserves exact paise across large turnover, reversals and signed exports", 
     "Total assets": -2n,
     "Total liabilities and equity": -2n,
   });
+});
+
+it("drills into grouped period movements and cumulative balance sheet accounts", () => {
+  const lines: Posting[] = [
+    ...entry("2026-03-01", { Bank: 90, "Other income": -90 }),
+    ...entry("2026-02-28", { Bank: 100, "Other income": -100 }),
+    ...entry("2026-01-31", { Bank: 200, "Other income": -200 }),
+    { ...entry("2026-02-01", { Rent: -50 })[0]!, accountGroup: "Other income" },
+  ];
+  expect(
+    statementPostings(lines, period, "Profit & loss", "Other income").map((line) => line.account),
+  ).toEqual(["Rent", "Other income"]);
+  expect(
+    statementPostings(lines, period, "Balance sheet", "Bank").map((line) => line.debit),
+  ).toEqual([200, 100]);
 });

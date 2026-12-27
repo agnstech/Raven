@@ -204,7 +204,7 @@ async function run(file) {
       requestId: "create",
       command: {
         type: "createCompany",
-        details: { ...emptyDetails, name: "Synthetic" },
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Synthetic" },
         prefix: "INV",
       },
     });

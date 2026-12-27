@@ -17,7 +17,11 @@ function setup(t: NodeTest.TestContext) {
       companyId: null,
       revision: 0,
       requestId: "create",
-      command: { type: "createCompany", details: { ...emptyDetails, name: "Shop" }, prefix: "INV" },
+      command: {
+        type: "createCompany",
+        details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Shop" },
+        prefix: "INV",
+      },
     },
     "changes-v1",
   );
@@ -60,7 +64,11 @@ NodeTest.test(
   "profile, account and frozen logo changes match full books through draft edits and deletion",
   (t) => {
     const { save } = setup(t);
-    save({ type: "updateCompany", details: { ...emptyDetails, name: "New Shop" }, prefix: "NEW" });
+    save({
+      type: "updateCompany",
+      details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "New Shop" },
+      prefix: "NEW",
+    });
     const account = save({ type: "createAccount", name: "Freight", group: "Expenses" });
     save({ type: "setAccountArchived", id: account.books.customAccounts![0]!.id, archived: true });
     const logo =

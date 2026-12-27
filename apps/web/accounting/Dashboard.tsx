@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -22,7 +22,7 @@ import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
 import { formatPaise, invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
 import { Badge, Initial } from "./Common";
 import { ControlSelect } from "./ControlSelect";
-import { cashData } from "./Overview";
+import { cashData } from "./cashMovement";
 import { PagedRegister } from "./PagedRegister";
 import {
   filterRecentTransactions,
@@ -46,32 +46,69 @@ const short = (value: number) =>
         ? "₹" + Number((value / 100000).toFixed(1)) + "k"
         : money(value);
 const colors = ["#dc4818", "#ed76aa", "#70a5ff"];
+const salesLabels = ["Settled", "Not yet overdue", "Overdue"];
 function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string) => void }) {
   const now = today(),
     current = fy(now);
   const [year, choose] = useState(current);
-  const [hover, focus] = useState("");
-  const years = Array.from(new Set([current, current - 1, ...docs.map((d) => fy(d.date))])).sort(
-    (a, b) => b - a,
-  );
-  const rows = months.map((name, i) => {
-    const month = year + (i >= 9 ? 1 : 0) + "-" + String(((i + 3) % 12) + 1).padStart(2, "0");
-    const items = docs.filter((d) => d.date.startsWith(month));
-    const { net, paid, open, overdue } = invoiceSummary(items, now);
-    return { name, month, amount: net, values: [paid, open - overdue, overdue] };
-  });
+  const [hover, focus] = useState<{ month: string; part: number }>();
+  const { years, rows } = useMemo(() => {
+    const years = new Set([current, current - 1]);
+    const groups = new Map<string, Invoice[]>();
+    for (const doc of docs) {
+      const start = fy(doc.date);
+      years.add(start);
+      if (start !== year) continue;
+      const month = doc.date.slice(0, 7);
+      const group = groups.get(month);
+      if (group) group.push(doc);
+      else groups.set(month, [doc]);
+    }
+    const rows = months.map((name, index) => {
+      const month =
+        year + (index >= 9 ? 1 : 0) + "-" + String(((index + 3) % 12) + 1).padStart(2, "0");
+      const items = groups.get(month) ?? [];
+      const { net, paid, open, overdue } = invoiceSummary(items, now);
+      return {
+        name,
+        index,
+        month,
+        count: items.length,
+        amount: net,
+        values: [paid, open - overdue, overdue],
+      };
+    });
+    return { years: Array.from(years).sort((a, b) => b - a), rows };
+  }, [docs, current, year, now]);
   const peak = Math.max(0, ...rows.map((r) => r.amount));
   const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
   const step = Math.max(1, Math.ceil(peak / 4 / unit) * unit);
-  const point = rows.find((r) => r.month === hover);
+  const point = rows.find((r) => r.month === hover?.month);
+  const part = hover?.part ?? -1;
+  const highlighted = point?.values[part];
+  const visible = point !== undefined;
+  useEffect(() => {
+    if (!visible) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") focus(undefined);
+    }
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [visible]);
+  function inspect(month: string, part: number) {
+    focus((current) =>
+      current?.month === month && current.part === part ? current : { month, part },
+    );
+  }
+
   return (
     <section className="surface plot-card">
       <header>
         <div>
           <h2>Sales by invoice month · incl. GST</h2>
           <div className="legend">
-            {["Settled", "Not yet overdue", "Overdue"].map((label, i) => (
-              <span key={label}>
+            {salesLabels.map((label, i) => (
+              <span key={label} data-highlight={part === i || undefined}>
                 <i style={{ background: colors[i] }} />
                 {label}
               </span>
@@ -85,6 +122,7 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
             aria-label="Sales financial year"
             value={year}
             onChange={(e) => {
+              focus(undefined);
               choose(Number(e.target.value));
               select("");
             }}
@@ -97,7 +135,11 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
           </ControlSelect>
         </label>
       </header>
-      <div className="plot">
+      <div
+        className="plot"
+        style={{ marginTop: peak ? Math.max(26, 71 - (1 - peak / (step * 4)) * 136) : undefined }}
+        onPointerLeave={() => focus(undefined)}
+      >
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="grid-line" style={{ bottom: i * 25 + "%" }}>
             <span>{peak || !i ? short(step * i) : ""}</span>
@@ -108,11 +150,32 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
             key={r.month}
             className="month"
             aria-label={r.name + " net sales " + money(r.amount)}
-            onFocus={() => focus(r.month)}
-            onMouseEnter={() => focus(r.month)}
-            onMouseLeave={() => focus("")}
-            onBlur={() => focus("")}
-            onClick={() => select(r.month)}
+            aria-description={salesLabels
+              .map((label, i) => label + " " + money(r.values[i]!))
+              .join(", ")}
+            data-highlight={point === r || undefined}
+            onFocus={() => inspect(r.month, -1)}
+            onPointerOver={(e) => {
+              if (e.pointerType !== "touch") {
+                const segment = e.target instanceof HTMLElement ? e.target.dataset.part : undefined;
+                inspect(r.month, segment === undefined ? -1 : Number(segment));
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+              e.preventDefault();
+              const choices = [-1, ...r.values.flatMap((value, i) => (value > 0 ? [i] : []))];
+              const pos = point === r ? choices.indexOf(part) : 0;
+              inspect(
+                r.month,
+                choices[(pos + choices.length + (e.key === "ArrowUp" ? 1 : -1)) % choices.length]!,
+              );
+            }}
+            onBlur={() => focus(undefined)}
+            onClick={() => {
+              focus(undefined);
+              select(r.month);
+            }}
           >
             <div className="column">
               {r.values.map(
@@ -120,6 +183,8 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
                   v > 0 && (
                     <i
                       key={colors[i]}
+                      data-part={i}
+                      data-active={(point === r && part === i) || undefined}
                       style={{ height: (100 * v) / (step * 4) + "%", background: colors[i] }}
                     />
                   ),
@@ -135,13 +200,40 @@ function SalesChart({ docs, select }: { docs: Invoice[]; select: (month: string)
           </div>
         )}
         {point && !!peak && (
-          <div className="plot-info">
-            <b>
-              {point.name} · {money(point.amount)}
-            </b>
-            <span>Settled {money(point.values[0]!)}</span>
-            <span>Not yet overdue {money(point.values[1]!)}</span>
-            <span>Overdue {money(point.values[2]!)}</span>
+          <div
+            className="plot-info"
+            role="tooltip"
+            style={{
+              left: `clamp(min(50%, 94px),${((point.index + 0.5) * 100) / 12}%,max(50%, 100% - 94px))`,
+              bottom: `calc(${(point.amount * 100) / (step * 4)}% + 9px)`,
+            }}
+          >
+            {highlighted !== undefined ? (
+              <>
+                <span>
+                  <i style={{ background: colors[part] }} />
+                  {point.name} · {salesLabels[part]}
+                </span>
+                <strong>
+                  <b>{money(highlighted)}</b>
+                  <small>
+                    {Math.round((highlighted * 100) / point.amount)}% of {point.name}
+                  </small>
+                </strong>
+              </>
+            ) : (
+              <>
+                <span>
+                  {point.name} {point.month.slice(0, 4)} · Net sales
+                </span>
+                <strong>
+                  <b>{money(point.amount)}</b>
+                  <small>
+                    {point.count} {point.count === 1 ? "invoice" : "invoices"}
+                  </small>
+                </strong>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -590,16 +682,19 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
   const rows = groups[selected];
   const summary = count
     ? `${count.toLocaleString("en-IN")} suggestion${count === 1 ? "" : "s"}`
-    : "No matches for these rules";
+    : "No flags";
+  if (!checked) return null;
   return (
-    <section className="surface expense-review" aria-label="Expense review">
+    <section
+      data-clear={!count || undefined}
+      className="surface expense-review"
+      aria-label="Expense review"
+    >
       <header>
         <div>
           <h2>Expense review</h2>
           <p>
-            {checked === 0
-              ? "No active expense vouchers to check."
-              : `${checked.toLocaleString("en-IN")} checked · ${summary}`}
+            {checked.toLocaleString("en-IN")} checked · {summary}
           </p>
         </div>
         {count > preview && (
@@ -666,7 +761,7 @@ function Funds({ books, go }: Pick<ScreenProps, "books" | "go">) {
     <div className="dash-funds">
       <section className="surface">
         <h2>Cash and bank movement</h2>
-        <dl>
+        <dl className="dash-cash">
           <div>
             <dt>Receipts</dt>
             <dd>{formatPaise(receipts)}</dd>
@@ -684,6 +779,17 @@ function Funds({ books, go }: Pick<ScreenProps, "books" | "go">) {
                 Includes {formatPaise(advancePayments)} in advance funding and refunds
               </dd>
             )}
+          </div>
+          <div>
+            <dt>Net movement</dt>
+            <dd
+              style={{
+                color:
+                  receipts === payments ? undefined : receipts > payments ? "#59d79a" : "#ff9466",
+              }}
+            >
+              {formatPaise(receipts - payments)}
+            </dd>
           </div>
         </dl>
       </section>

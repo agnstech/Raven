@@ -338,6 +338,7 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
   }
   const editor = useRef<HTMLFieldSetElement>(null);
   async function submit() {
+    if (busy) return;
     const badDate = editor.current?.querySelector<HTMLInputElement>(".date-field input:invalid");
     if (badDate) {
       badDate.focus();
@@ -376,8 +377,11 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
       </InlineButton>
       <div className="ac-row">
         <h1>{source ? "Edit " + source.number : "New purchase order"}</h1>
-        <small>{source ? "Draft" : "Number assigned on save"}</small>
+        <Button disabled={busy} onClick={() => void submit()}>
+          Save and review <ArrowRight />
+        </Button>
       </div>
+      {error && <p className="text-destructive">{error}</p>}
       <fieldset ref={editor} disabled={busy} className="qt-editor">
         <div className="qt-fields">
           <div className="grid min-w-0 gap-1.5">
@@ -597,7 +601,7 @@ function Editor({ p, source }: { p: ScreenProps; source: PurchaseOrder | undefin
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="ac-row">
-          <small>Stock and balances change only when you issue the bill.</small>
+          <small>Only issued bills affect stock and balances.</small>
           <div className="ac-tools">
             <Button variant="outline" onClick={back}>
               Cancel

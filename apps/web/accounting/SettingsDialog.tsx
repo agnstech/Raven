@@ -21,6 +21,7 @@ import { TeamAccounts } from "./TeamAccounts";
 import { ProviderSetup } from "./ProviderSetup";
 import { ProtectedBackup } from "./ProtectedBackup";
 import { BackupStatus } from "./BackupStatus";
+import { MigrationHelp } from "./MigrationHelp";
 import { CompanyForm } from "./Onboarding";
 import { Modal, panel } from "./Common";
 import type { Route, ScreenProps } from "./books";
@@ -32,17 +33,22 @@ const categories = [
     "general",
     "General",
     SlidersHorizontal,
-    "sidebar density navigation entries compact workspace chat startup hidden pages restore defaults",
+    "sidebar density navigation entries compact workspace tabs chat startup hidden pages restore defaults",
   ],
   ["shortcuts", "Keyboard shortcuts", Keyboard, "hotkeys keybindings search quick create"],
   [
     "company",
     "Company",
     Building2,
-    "business GSTIN address email phone name tax invoice prefix details",
+    "business GSTIN address email phone name tax invoice prefix details sales payment terms days due date",
   ],
   ["invoices", "Invoices", Palette, "template style design reference image UPI logo appearance"],
-  ["import", "Import data", FileInput, "CSV customer supplier contacts opening balances"],
+  [
+    "import",
+    "Import data",
+    FileInput,
+    "CSV customer supplier contacts opening balances tally busy migration",
+  ],
   [
     "providers",
     "AI providers",
@@ -75,14 +81,20 @@ const shortcuts = [
   ["New voucher", "Alt V"],
   ["Record a receipt or payment", "Alt R"],
 ] as const;
-export type DevicePreferences = { compact: boolean; chat: boolean; hidden: string[] };
-const defaults: DevicePreferences = { compact: false, chat: false, hidden: [] };
+export type DevicePreferences = {
+  compact: boolean;
+  tabs: boolean;
+  chat: boolean;
+  hidden: string[];
+};
+const defaults: DevicePreferences = { compact: false, tabs: false, chat: false, hidden: [] };
 export function readPreferences(): DevicePreferences {
   try {
     const value = JSON.parse(localStorage.getItem("raven.desktop") ?? "null");
     if (value)
       return {
         compact: value.compact === true,
+        tabs: value.tabs === true,
         chat: value.chat === true,
         hidden: Array.isArray(value.hidden)
           ? value.hidden.filter((x: unknown) => typeof x === "string")
@@ -302,6 +314,13 @@ export function SettingsDialog({
               <>
                 <h2>Workspace</h2>
                 <div className="rs-group">
+                  <Row title="Workspace tabs" hint="Keep recently visited sections above the page.">
+                    <Toggle
+                      label="Workspace tabs"
+                      on={pref.tabs}
+                      toggle={() => update({ ...pref, tabs: !pref.tabs })}
+                    />
+                  </Row>
                   <Row
                     title="Compact sidebar"
                     hint="Fit more pages in the navigation on this device."
@@ -438,7 +457,8 @@ export function SettingsDialog({
             )}
             {section === "import" && (
               <>
-                <h2>Import data into Raven</h2>
+                <h2>Import data</h2>
+                <MigrationHelp />
                 <div className="rs-group">
                   <Row
                     title="Customers and suppliers"

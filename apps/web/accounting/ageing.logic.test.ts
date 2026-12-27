@@ -107,3 +107,25 @@ it("keeps filtered reminders and CSV in sync and escapes spreadsheet formulas", 
   expect(draft).not.toContain("INV-2");
   expect(draft).toContain("₹3.51");
 });
+
+it("keeps the selected age band, contact details, reminder and CSV in sync", () => {
+  const books = {
+    parties: [party],
+    invoices: [
+      invoice("current"),
+      invoice("late", { dueDate: "2024-03-30", reference: "A-77" }),
+      invoice("older", { dueDate: "2024-03-01" }),
+    ],
+  };
+  const overdue = ageingReport(books, "sale", asOf, "", "Overdue");
+  expect(overdue.total).toBe(1002);
+  expect(overdue.rows[0]?.lines).toHaveLength(2);
+  const band = ageingReport(books, "sale", asOf, "", "31–60 days");
+  expect(band.total).toBe(501);
+  expect(ageingCsv(band)).toContain("INV-older");
+  expect(ageingCsv(band)).not.toContain("INV-late");
+  const draft = reminder(band.rows[0]!, "Company", asOf, true);
+  expect(draft).toContain("selected documents");
+  expect(draft).not.toContain("INV-current");
+  expect(ageingReport(books, "sale", asOf, "A-77", "31–60 days").rows).toHaveLength(0);
+});

@@ -153,6 +153,29 @@ export function statementRows(lines: Posting[], period: Period, report: Report):
   return financialStatement(lines, period, report).rows;
 }
 
+export function statementPostings(
+  lines: Posting[],
+  { from, to }: Period,
+  report: Report,
+  label: string,
+) {
+  const groups: Record<string, string> = {
+    "Sales excluding tax": "Sales",
+    "Purchases excluding tax": "Purchases",
+    "Output tax on sales": "Output tax",
+    "Input tax on purchases": "Input tax",
+  };
+  const group = groups[label] ?? label;
+  return lines
+    .filter(
+      (line) =>
+        (line.accountGroup ?? line.account) === group &&
+        (report === "Balance sheet" || line.date >= from) &&
+        (!to || line.date <= to),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function financialStatement(lines: Posting[], period: Period, report: Report) {
   const balances = trialBalance(lines, period, true);
   const opening = (account: Account) => balances.get(account)?.opening ?? 0n;

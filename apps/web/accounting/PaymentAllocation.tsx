@@ -210,6 +210,7 @@ function Editor(p: ScreenProps) {
             inputMode="decimal"
             placeholder="0.00"
             value={value}
+            onFocus={(e) => e.currentTarget.select()}
             aria-invalid={!!value && (!Number.isSafeInteger(amount) || amount <= 0)}
             onChange={(e) => update({ value: e.target.value })}
           />
@@ -252,7 +253,9 @@ function Editor(p: ScreenProps) {
         <>
           <div className="ac-row">
             <div>
-              <h2>Open {documents}</h2>
+              <h2>
+                Open {documents} · {rows.length}
+              </h2>
               <div className="ac-tools">
                 <small>{formatPaise(available)} available for this payment</small>
                 {available > 0n && available <= BigInt(Number.MAX_SAFE_INTEGER) && (

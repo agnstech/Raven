@@ -142,7 +142,7 @@ const navigation = [
   ["gst", "GST review", ListChecks],
   ["gstrmatch", "GSTR-2B matching", FileSpreadsheet],
   ["portal", "E-invoice & e-way bills", Files],
-  ["ageing", "Outstanding ageing", Clock3],
+  ["ageing", "Outstanding balances", Clock3],
   ["yearEnd", "Year-end close", CalendarCheck2],
   ["audit", "Audit & locks", History],
   ["openings", "Import opening balances", FileInput],
@@ -207,6 +207,10 @@ function Find({
     commandLink("Chart of accounts", { page: "ledger", chart: true }),
     commandLink("New stock item", { page: "inventory", create: true }),
     commandLink("AI providers and models", { page: "settings", section: "providers" }),
+    commandLink("Outstanding ageing · amounts to collect and pay", { page: "ageing" }),
+    commandLink("Import from TallyPrime or BUSY", { page: "settings", section: "import" }),
+    commandLink("Bank statement · PDF or CSV", { page: "banking" }),
+    commandLink("Company details and GSTIN", { page: "settings", section: "company" }),
     commandLink("MCP connections", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
@@ -459,7 +463,14 @@ function Shell({
   function close() {
     if (!busy) setModal(undefined);
   }
-  function go(next: Route) {
+  function canLeaveReview() {
+    return (
+      route.page !== "capture" ||
+      !document.querySelector(".capture-review") ||
+      (!busy && window.confirm("Discard this bill review and its file?"))
+    );
+  }
+  function go(next: Route, finishedCapture = false) {
     if (member && !canOpen(member, next)) {
       deny(
         "This action isn’t available to your " +
@@ -468,6 +479,13 @@ function Shell({
       );
       return;
     }
+    if (
+      next.page !== "capture" &&
+      next.page !== "settings" &&
+      !finishedCapture &&
+      !canLeaveReview()
+    )
+      return;
     if (next.page === "settings") setSettings(next);
     else {
       setSettings(undefined);
@@ -713,13 +731,15 @@ function Shell({
             </button>
           )}
         </header>
-        <WorkspaceTabs
-          key={company.id}
-          route={route}
-          go={go}
-          active={active}
-          label={label ?? active}
-        />
+        {prefs.tabs && (
+          <WorkspaceTabs
+            key={company.id}
+            route={route}
+            go={go}
+            active={active}
+            label={label ?? active}
+          />
+        )}
         {backupFailed && (
           <div role="alert" className="rv-sync">
             <span>Daily backup failed. Save a separate copy of your books.</span>
@@ -772,7 +792,7 @@ function Shell({
                   {...p}
                 />
               ) : route.page === "capture" ? (
-                <PurchaseCapture key={books.company.id} {...p} />
+                <PurchaseCapture key={books.company.id} {...p} go={(next) => go(next, true)} />
               ) : route.page === "gst" ? (
                 <GstPage {...p} />
               ) : route.page === "notes" ? (
@@ -908,7 +928,7 @@ function Shell({
                 onClick={() => {
                   close();
                   showDrawer(false);
-                  if (c.id !== company.id) switchTo(c.id);
+                  if (c.id !== company.id && canLeaveReview()) switchTo(c.id);
                 }}
               >
                 <Initial name={c.name} />
@@ -925,7 +945,15 @@ function Shell({
       )}
       {!member && modal === "newCompany" && (
         <Modal title="Add company" close={close} wide>
-          <CompanyForm save={save} busy={busy} done={close} />
+          <CompanyForm
+            save={async (command) => {
+              if (!canLeaveReview())
+                throw new Error("Company creation cancelled. Your bill review is still open.");
+              return save(command);
+            }}
+            busy={busy}
+            done={close}
+          />
         </Modal>
       )}
       {!restricted && modal === "create" && (

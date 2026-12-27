@@ -327,7 +327,13 @@ export function DayBook(p: ScreenProps) {
         <p role="alert">End date must be on or after start date.</p>
       ) : (
         <>
-          <Balances balances={report.balances} />
+          <details>
+            <summary className="cursor-pointer text-sm font-medium tabular-nums">
+              Full-period closing balances · Cash {money(report.balances.Cash.closing)} · Bank{" "}
+              {money(report.balances.Bank.closing)}
+            </summary>
+            <Balances balances={report.balances} />
+          </details>
           <div className="ac-tools">
             <label className="ac-search">
               <Search size={15} />

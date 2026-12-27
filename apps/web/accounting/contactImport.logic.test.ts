@@ -117,3 +117,15 @@ it("accepts exactly 500 contacts and refuses oversized batches without truncatio
   );
   expect(previewContacts(large, matchColumns(large.headers), "both", []).parties).toEqual([]);
 });
+
+it("maps expanded account export headings without dropping phone zeroes", () => {
+  const csv = parseContactCsv(
+    "Account Name;Account Group Name;Mobile No. 1;GSTIN/UIN Number\nA;Sundry Creditors;001;27ABCPA1234F1ZF",
+  );
+  expect(previewContacts(csv, matchColumns(csv.headers), "", []).parties[0]).toMatchObject({
+    name: "A",
+    role: "supplier",
+    phone: "001",
+    taxId: "27ABCPA1234F1ZF",
+  });
+});

@@ -19,7 +19,11 @@ function setup(t: NodeTest.TestContext, openingQty = 0, openingUnitCost?: number
     });
     return books;
   }
-  save({ type: "createCompany", details: { ...emptyDetails, name: "Shop" }, prefix: "INV" });
+  save({
+    type: "createCompany",
+    details: { ...emptyDetails, taxId: "29ACGPI2251K1ZJ", name: "Shop" },
+    prefix: "INV",
+  });
   const partyId = save({
     type: "saveParty",
     party: { ...emptyDetails, role: "both", name: "Contact" },
