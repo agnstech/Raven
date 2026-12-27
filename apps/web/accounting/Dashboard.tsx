@@ -1,3 +1,4 @@
+import { PortalStep } from "./PortalStep";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -20,7 +21,7 @@ import { InlineButton } from "~/components/ui/button";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
 import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
 import { formatPaise, invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
-import { Badge, Initial, Modal } from "./Common";
+import { Badge, Initial } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { cashData } from "./cashMovement";
 import { PagedRegister } from "./PagedRegister";
@@ -687,7 +688,7 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
   if (!checked) return null;
   return (
     <section
-      data-clear={!count || undefined}
+      data-clear={(!count && !showChecks) || undefined}
       className="surface expense-review"
       aria-label="Expense review"
     >
@@ -737,11 +738,15 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
           </ul>
         )}
       </PagedRegister>
-      <button className="expense-info" onClick={() => setShowChecks(true)}>
+      <button
+        className="expense-info"
+        aria-expanded={showChecks}
+        onClick={() => setShowChecks(!showChecks)}
+      >
         How expenses are checked
       </button>
       {showChecks && (
-        <Modal title="How expenses are checked" close={() => setShowChecks(false)}>
+        <PortalStep guide title="How expenses are checked" close={() => setShowChecks(false)}>
           <div className="space-y-3 text-sm leading-relaxed text-muted-foreground">
             <p>
               Raven checks all dates locally and skips reversed vouchers. Possible duplicates share
@@ -754,7 +759,7 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
               Reviewing them leaves your books unchanged.
             </p>
           </div>
-        </Modal>
+        </PortalStep>
       )}
     </section>
   );
@@ -890,7 +895,10 @@ export function Overview(p: ScreenProps) {
               <ReceiptText />
               Add bill
             </button>
-            <button className="white-action" onClick={() => go({ page: "compose", kind: "sale" })}>
+            <button
+              className="primary-action"
+              onClick={() => go({ page: "compose", kind: "sale" })}
+            >
               <Plus />
               New invoice
             </button>
@@ -909,7 +917,9 @@ export function Overview(p: ScreenProps) {
               onClick={() => go(i < 2 ? { page } : { page, filter: "Open" })}
             >
               <div>
-                <Icon size={15} />
+                <span className="rv-icon" style={{ color }}>
+                  <Icon size={15} />
+                </span>
                 {name}
                 <ArrowUpRight size={14} />
               </div>

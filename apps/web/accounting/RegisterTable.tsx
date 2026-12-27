@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Pin, RotateCcw } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { Modal } from "./Common";
+import { PortalStep } from "./PortalStep";
 import { columnWidth, maxWidth, minWidth, pinnedFirst, type Column } from "./registerViews";
 import type { RowSelection } from "./registerSelection";
 
@@ -34,7 +34,7 @@ export function ColumnDialog({
   }
 
   return (
-    <Modal title="Customize columns" close={close}>
+    <PortalStep back="Close panel" title="Customize columns" close={close}>
       <p className="mb-3 text-[13px] text-muted-foreground">
         Pin columns to the left. Drag a header edge to resize or double-click to reset its width.
       </p>
@@ -98,7 +98,7 @@ export function ColumnDialog({
           </Button>
         </div>
       </div>
-    </Modal>
+    </PortalStep>
   );
 }
 

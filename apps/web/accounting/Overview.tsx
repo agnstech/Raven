@@ -1,5 +1,7 @@
 import { RecurringSales } from "./RecurringSales";
-import { useMemo, useState } from "react";
+import { RegisterSummary } from "./RegisterSummary";
+import { ArrowDownLeft, ArrowUpRight, Clock3, FilePenLine } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Columns3, Palette, PanelRight, Plus, ReceiptText, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -120,7 +122,11 @@ type ResultsProps = Layout & {
   change: (layout: Partial<Layout>) => void;
 };
 
-function RegisterResults(props: ResultsProps) {
+function RegisterResults({
+  tools,
+  tally,
+  ...props
+}: ResultsProps & { tools: ReactNode; tally: ReactNode }) {
   const { rows, p, columns } = props;
   const [marked, setMarked] = useState<Selection>(() => ({ ids: new Set() }));
   const checked = marked.ids.size ? rows.filter((row) => marked.ids.has(row.id)) : [];
@@ -143,24 +149,21 @@ function RegisterResults(props: ResultsProps) {
   }
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="mr-auto">
-          {checked.length ? (
+      <div className="rv-toolbar" data-selecting={!!checked.length || undefined}>
+        {checked.length ? (
+          <>
+            <strong role="status">{checked.length} selected</strong>
             <Button variant="ghost-muted" size="compact" onClick={() => selection.selectAll(false)}>
               Clear selection
             </Button>
-          ) : (
-            "Space to select · Shift + ↑ ↓ for a range · Ctrl + A for all"
-          )}
-        </span>
-        <span role="status" className="tabular-nums">
-          {checked.length
-            ? checked.length + " selected"
-            : rows.length === 1
-              ? "1 match"
-              : "All " + rows.length + " matches"}{" "}
-          · Visible columns
-        </span>
+            <span className="mr-auto text-xs text-muted-foreground">Visible columns</span>
+          </>
+        ) : (
+          <>
+            {tally}
+            {tools}
+          </>
+        )}
         <LedgerExport name={sale ? "sales-invoices" : "purchase-bills"} rows={exportRows} />
       </div>
       <PagedRegister rows={rows} label={sale ? "Invoice pages" : "Bill pages"}>
@@ -283,9 +286,50 @@ function Register({ p, storageKey }: { p: ScreenProps; storageKey: string }) {
     [all, filter, month, search],
   );
   const create = () => p.go({ page: "compose", kind });
+  const tools = (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={dialog === "views"}
+        onClick={() => setDialog(dialog === "views" ? null : "views")}
+      >
+        <Bookmark /> Saved views{views.length ? " · " + views.length : ""}
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={dialog === "columns"}
+        onClick={() => setDialog(dialog === "columns" ? null : "columns")}
+      >
+        <Columns3 /> Columns
+      </Button>
+      <Button
+        size="sm"
+        variant={preview ? "secondary" : "outline"}
+        aria-pressed={preview}
+        onClick={() => change({ preview: !preview })}
+      >
+        <PanelRight /> Split preview
+      </Button>
+    </>
+  );
+  const tally = (
+    <>
+      <span role="status" className="mr-auto px-1 text-xs text-muted-foreground tabular-nums">
+        {rows.length === all.length ? all.length : rows.length + " of " + all.length}{" "}
+        {sale ? (all.length === 1 ? "invoice" : "invoices") : all.length === 1 ? "bill" : "bills"}
+      </span>
+      {(filter !== "All" || month || search) && rows.length > 0 && (
+        <Button size="sm" variant="ghost-muted" onClick={() => clearFilters()}>
+          Clear filters
+        </Button>
+      )}
+    </>
+  );
   return (
-    <section>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <section className="rv-register">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className={heading}>{sale ? "Sales invoices" : "Purchase bills"}</h1>
         {canEditDraft && (
           <div className="flex flex-wrap gap-2">
@@ -314,107 +358,80 @@ function Register({ p, storageKey }: { p: ScreenProps; storageKey: string }) {
           go={p.go}
         />
       )}
-      <div
-        className={
-          panel +
-          " mb-6 grid divide-y divide-border px-5 py-4 @md:grid-cols-3 @md:divide-x @md:divide-y-0"
-        }
-      >
-        {(
-          [
-            ["Open", sale ? "To collect" : "To pay", totals.open],
-            ["Overdue", "Overdue", totals.overdue],
-            ["Draft", "Draft value", totals.draft],
-          ] as const
-        ).map(([key, label, value]) => (
-          <button
-            key={key}
-            onClick={() => clearFilters(key)}
-            className="flex flex-wrap justify-between gap-1 py-2 text-left hover:text-primary @md:grid @md:py-0 @md:not-first:pl-5"
-          >
-            <span className="text-[13px] text-muted-foreground">{label}</span>
-            <span className="text-base font-semibold tracking-tight @md:text-xl">
-              {formatPaise(value)}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1">
+      <RegisterSummary
+        label="All document balances"
+        items={[
+          {
+            label: sale ? "To collect" : "To pay",
+            value: formatPaise(totals.open),
+            icon: sale ? ArrowDownLeft : ArrowUpRight,
+            tone: sale ? "mint" : "blue",
+            action: () => clearFilters("Open"),
+            selected: filter === "Open" && !search && !month,
+          },
+          {
+            label: "Overdue",
+            value: formatPaise(totals.overdue),
+            icon: Clock3,
+            tone: "amber",
+            action: () => clearFilters("Overdue"),
+            selected: filter === "Overdue" && !search && !month,
+          },
+          {
+            label: "Draft value",
+            value: formatPaise(totals.draft),
+            icon: FilePenLine,
+            tone: "purple",
+            action: () => clearFilters("Draft"),
+            selected: filter === "Draft" && !search && !month,
+          },
+        ]}
+      />
+      <div className="ac-row rv-filters">
+        <div className="ac-tabs" role="group" aria-label="Document status">
           {statuses.map((k) => (
-            <button
-              className="rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:bg-quiet aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-              key={k}
-              aria-pressed={filter === k}
-              onClick={() => choose(k)}
-            >
+            <button key={k} aria-pressed={filter === k} onClick={() => choose(k)}>
               {k}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
-          <Search size={16} className="text-muted-foreground" />
-          <Input
-            nativeInput
-            type="search"
-            aria-label="Find documents"
-            placeholder="Name, item or number"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="ac-tools">
+          <ControlSelect
+            aria-label="Document month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+          >
+            <option value="">All months</option>
+            {month && !months.includes(month) && <option value={month}>{month}</option>}
+            {months.map((value) => (
+              <option key={value} value={value}>
+                {new Date(value + "-01T00:00:00").toLocaleDateString("en-IN", {
+                  month: "short",
+                  year: "numeric",
+                })}
+              </option>
+            ))}
+          </ControlSelect>
+          <label className="ac-search">
+            <Search size={15} />
+            <Input
+              unstyled
+              nativeInput
+              type="search"
+              aria-label="Find documents"
+              placeholder="Name, item or number"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
         </div>
       </div>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ControlSelect
-          aria-label="Document month"
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-        >
-          <option value="">All months</option>
-          {month && !months.includes(month) && <option value={month}>{month}</option>}
-          {months.map((value) => (
-            <option key={value} value={value}>
-              {new Date(value + "-01T00:00:00").toLocaleDateString("en-IN", {
-                month: "short",
-                year: "numeric",
-              })}
-            </option>
-          ))}
-        </ControlSelect>
-        <span role="status" className="mr-auto px-1 text-xs text-muted-foreground tabular-nums">
-          {rows.length === all.length ? all.length : rows.length + " of " + all.length}{" "}
-          {sale ? (all.length === 1 ? "invoice" : "invoices") : all.length === 1 ? "bill" : "bills"}
-        </span>
-        {(filter !== "All" || month || search) && rows.length > 0 && (
-          <Button size="sm" variant="ghost-muted" onClick={() => clearFilters()}>
-            Clear filters
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          aria-haspopup="dialog"
-          onClick={() => setDialog("views")}
-        >
-          <Bookmark /> Saved views{views.length ? " · " + views.length : ""}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-haspopup="dialog"
-          onClick={() => setDialog("columns")}
-        >
-          <Columns3 /> Columns
-        </Button>
-        <Button
-          size="sm"
-          variant={preview ? "secondary" : "outline"}
-          aria-pressed={preview}
-          onClick={() => change({ preview: !preview })}
-        >
-          <PanelRight /> Split preview
-        </Button>
-      </div>
+      {!rows.length && (
+        <div className="rv-toolbar">
+          {tally}
+          {tools}
+        </div>
+      )}
       {temporary && (
         <p role="status" className="mb-3 text-xs text-loss">
           Storage unavailable. Changes to views and columns will last until you leave this register.
@@ -444,6 +461,8 @@ function Register({ p, storageKey }: { p: ScreenProps; storageKey: string }) {
       )}
       {rows.length ? (
         <RegisterResults
+          tools={tools}
+          tally={tally}
           key={JSON.stringify([filter, month, search])}
           rows={rows}
           p={p}

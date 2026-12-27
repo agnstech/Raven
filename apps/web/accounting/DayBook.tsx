@@ -1,4 +1,5 @@
-import { Modal } from "./Common";
+import { PortalStep } from "./PortalStep";
+
 import { DateField } from "./DateField";
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import {
@@ -285,7 +286,7 @@ export function DayBook(p: ScreenProps) {
       <header className="ac-row">
         <h1>Day Book</h1>
         <div className="ac-tools">
-          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+          <Button variant="ghost-muted" aria-expanded={info} onClick={() => setInfo(!info)}>
             <Info /> More info
           </Button>
           <Button
@@ -298,7 +299,7 @@ export function DayBook(p: ScreenProps) {
         </div>
       </header>
       {info && (
-        <Modal title="Day Book balances" close={() => setInfo(false)}>
+        <PortalStep guide title="Day Book balances" close={() => setInfo(false)}>
           <div className="grid gap-3">
             <p>
               Cash and bank balances cover the full date range. Inflows and outflows include
@@ -313,7 +314,7 @@ export function DayBook(p: ScreenProps) {
               available.
             </p>
           </div>
-        </Modal>
+        </PortalStep>
       )}
       <div className="ac-row">
         <div className="ac-tools">

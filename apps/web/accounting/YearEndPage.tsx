@@ -1,3 +1,4 @@
+import { PortalStep } from "./PortalStep";
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Info, LockKeyhole, CheckCircle2, CircleAlert } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -57,7 +58,7 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           </small>
         </div>
         <div className="ac-tools">
-          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+          <Button variant="ghost-muted" aria-expanded={info} onClick={() => setInfo(!info)}>
             <Info /> More info
           </Button>
           <ControlSelect
@@ -92,7 +93,7 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
         </div>
       </header>
       {info && (
-        <Modal title="Year-end closing" close={() => setInfo(false)}>
+        <PortalStep guide title="Year-end closing" close={() => setInfo(false)}>
           <div className="grid gap-4">
             <p>
               Only posted entries count. Check stock valuation, tax adjustments and bank differences
@@ -104,7 +105,7 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
               Do not reimport these balances.
             </p>
           </div>
-        </Modal>
+        </PortalStep>
       )}
       <div className="ac-summary">
         <div className="ac-row">

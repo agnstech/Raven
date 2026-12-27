@@ -78,14 +78,6 @@
   background-color: #222224;
   border-color: #3d3d40;
 }
-.dash-header button.white-action {
-  background: #f1f1f1;
-  color: #171717;
-  border-color: transparent;
-}
-.dash-header button.white-action:hover {
-  background: #d9d9dc;
-}
 .surface {
   border: 1px solid #272728;
   background: #151516;
@@ -108,7 +100,7 @@
   gap: 6px;
   font-size: 12.5px;
 }
-.metric svg {
+.metric > div > svg {
   color: #929296;
 }
 .metric svg:last-child {

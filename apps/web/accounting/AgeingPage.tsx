@@ -1,3 +1,4 @@
+import { PortalStep } from "./PortalStep";
 import { canPost } from "./members";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -11,7 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { FollowUps, ReminderEditor } from "./FollowUps";
-import { Modal } from "./Common";
+
 import { displayDate, money, today, type Invoice, type ScreenProps } from "./books";
 import {
   ageingCsv,
@@ -234,7 +235,7 @@ export function AgeingPage(p: ScreenProps) {
           </small>
         </div>
         <div className="ac-tools">
-          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+          <Button variant="ghost-muted" aria-expanded={info} onClick={() => setInfo(!info)}>
             <Info /> More info
           </Button>
           <Button variant="outline" disabled={!active} onClick={() => download(report)}>
@@ -243,7 +244,7 @@ export function AgeingPage(p: ScreenProps) {
         </div>
       </header>
       {info && (
-        <Modal title="Outstanding balances" close={() => setInfo(false)}>
+        <PortalStep guide title="Outstanding balances" close={() => setInfo(false)}>
           <div className="grid gap-3">
             <p>
               Receivables show what customers owe you. Payables show what you owe suppliers. Only
@@ -261,7 +262,7 @@ export function AgeingPage(p: ScreenProps) {
               reminder. Supplier reminders are for internal use.
             </p>
           </div>
-        </Modal>
+        </PortalStep>
       )}
       <div className="ac-row">
         <div className="ac-tabs" role="group" aria-label="Balance type">

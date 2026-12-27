@@ -1,4 +1,6 @@
 ﻿import { useState, useEffect } from "react";
+import { ChevronRight } from "lucide-react";
+import { ControlSelect } from "./ControlSelect";
 import { Button } from "~/components/ui/button";
 import { today } from "./books.ts";
 import {
@@ -48,9 +50,23 @@ export function FilingTracker({ storage, month }: { storage: string; month: stri
     }
   }
   return (
-    <section className="gst-preflight">
+    <details className="gst-preflight rv-filing">
+      <summary>
+        <ChevronRight size={15} />
+        <strong>Filing tracker</strong>
+        <span>{validPeriod(period) ? period : "Choose period"}</span>
+        {forms.map((form) => {
+          const last = history.find((entry) => entry.period === period && entry.form === form);
+          return (
+            <span className="rv-filing-status" key={form}>
+              <b>{form}</b>
+              {last ? last.status + " · " + deadline(last, today()) : "No update"}
+            </span>
+          );
+        })}
+      </summary>
       <header className="ac-row">
-        <h2>Filing tracker</h2>
+        <h2>Manual filing updates</h2>
         <label>
           Tax period{" "}
           <input
@@ -94,7 +110,7 @@ export function FilingTracker({ storage, month }: { storage: string; month: stri
               <small>
                 {last?.status ?? "Unknown"} · {deadline(last, today())}
               </small>
-              <select
+              <ControlSelect
                 aria-label={form + " manual status"}
                 name="status"
                 defaultValue={last?.status ?? "Unknown"}
@@ -102,7 +118,7 @@ export function FilingTracker({ storage, month }: { storage: string; month: stri
                 {statuses.map((value) => (
                   <option key={value}>{value}</option>
                 ))}
-              </select>
+              </ControlSelect>
               <label>
                 Due{" "}
                 <input
@@ -135,6 +151,6 @@ export function FilingTracker({ storage, month }: { storage: string; month: stri
           </div>
         ))}
       </details>
-    </section>
+    </details>
   );
 }

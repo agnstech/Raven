@@ -1,3 +1,5 @@
+import { RegisterSummary } from "./RegisterSummary";
+import { Users, ArrowLeftRight } from "lucide-react";
 import { SalesTerms } from "./billingTerms";
 import { canPost } from "./members";
 import { LedgerExport as Export } from "./LedgerExport";
@@ -297,6 +299,17 @@ function Contacts(p: ScreenProps) {
         matches(q, x.name, x.phone, x.email, x.taxId, x.address),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
+  const totals = useMemo(() => {
+    let receivable = 0n,
+      payable = 0n;
+    for (const party of p.books.parties) {
+      const amounts = balance(party.id);
+      receivable += BigInt(amounts.sale);
+      payable += BigInt(amounts.purchase);
+    }
+    return { receivable, payable };
+  }, [balance, p.books.parties]);
+
   const add = canPost(p.member) && (
     <button className="ac-btn primary" onClick={() => p.editParty(undefined, undefined, role)}>
       <Plus size={16} />
@@ -329,6 +342,49 @@ function Contacts(p: ScreenProps) {
         />
         {add}
       </Heading>
+      {!!p.books.parties.length && (
+        <RegisterSummary
+          label="All contacts and outstanding invoices"
+          items={[
+            {
+              label: "All contacts",
+              icon: Users,
+              tone: "purple",
+              value: p.books.parties.length.toLocaleString("en-IN"),
+              selected: tab === "All" && !unsettled && !q,
+              action: () => {
+                change("All");
+                setUnsettled(false);
+                set("");
+              },
+            },
+            {
+              label: "Invoice receivables",
+              icon: ArrowDownLeft,
+              tone: "mint",
+              value: money(totals.receivable),
+              selected: tab === "Customers" && unsettled && !q,
+              action: () => {
+                change("Customers");
+                setUnsettled(true);
+                set("");
+              },
+            },
+            {
+              label: "Bill payables",
+              icon: ArrowUpRight,
+              tone: "amber",
+              value: money(totals.payable),
+              selected: tab === "Suppliers" && unsettled && !q,
+              action: () => {
+                change("Suppliers");
+                setUnsettled(true);
+                set("");
+              },
+            },
+          ]}
+        />
+      )}
       <div className="ac-row">
         <Tabs options={["All", "Customers", "Suppliers"]} value={tab} onChange={change} />
         <label className="flex items-center gap-2 text-sm">
@@ -1489,6 +1545,14 @@ function Payments(p: ScreenProps) {
     )
     .sort(byDate)
     .reverse();
+  const received = rows.reduce(
+    (sum, row) => (row.type === "Received" ? sum + BigInt(row.amount) : sum),
+    0n,
+  );
+  const paid = rows.reduce(
+    (sum, row) => (row.type === "Paid" ? sum + BigInt(row.amount) : sum),
+    0n,
+  );
   const headers = ["Date", "Contact", "Invoice", "Direction", "Account", "Reference", "Amount"];
   return (
     <>
@@ -1539,6 +1603,21 @@ function Payments(p: ScreenProps) {
         <Find label="Search payments" value={q} set={set} />
       </div>
       {period.controls}
+      {!period.invalid && !reversed && rows.length > 0 && (
+        <RegisterSummary
+          label="Matching invoice payments"
+          items={[
+            { label: "Received", icon: ArrowDownLeft, tone: "mint", value: money(received) },
+            { label: "Paid", icon: ArrowUpRight, tone: "amber", value: money(paid) },
+            {
+              label: "Net movement",
+              icon: ArrowLeftRight,
+              tone: "blue",
+              value: money(received - paid),
+            },
+          ]}
+        />
+      )}
       {!period.invalid &&
         (rows.length ? (
           <Grid register="payments" headers={[...headers, "Print"]} numeric={["Amount"]}>

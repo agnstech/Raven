@@ -2,7 +2,8 @@ import { useState } from "react";
 import { BookmarkPlus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { labelClass, Modal, useConfirmation } from "./Common";
+import { PortalStep } from "./PortalStep";
+import { labelClass, useConfirmation } from "./Common";
 import type { Filters, Layout, SavedView } from "./registerViews";
 
 function summary(view: Filters & Layout) {
@@ -34,7 +35,7 @@ export function RegisterViewsDialog({
   const { dialog, request } = useConfirmation();
   const duplicate = views.some((item) => item.name.toLowerCase() === name.trim().toLowerCase());
   return (
-    <Modal title="Saved views" close={close}>
+    <PortalStep back="Close panel" title="Saved views" close={close}>
       {dialog}
       <form
         onSubmit={(event) => {
@@ -137,6 +138,6 @@ export function RegisterViewsDialog({
           ))}
         </ul>
       )}
-    </Modal>
+    </PortalStep>
   );
 }

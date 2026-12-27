@@ -1,3 +1,5 @@
+import { RegisterSummary } from "./RegisterSummary";
+import { PackageSearch, PackageX, Warehouse, ScanBarcode, Barcode } from "lucide-react";
 import { Warehouses } from "./Warehouses";
 import { InventoryBarcodes } from "./InventoryBarcodes";
 import { canPost } from "./members";
@@ -625,7 +627,9 @@ export function InventoryPage(p: ScreenProps) {
   const [warehouses, setWarehouses] = useState(false);
   const [barcodeMode, setBarcodeMode] = useState<"scan" | "labels" | null>(null);
   const [search, setSearch] = useState("");
-  const [view, setView] = useState<"all" | "reorder" | "valuation" | "reconciliation">("all");
+  const [view, setView] = useState<"all" | "reorder" | "empty" | "valuation" | "reconciliation">(
+    "all",
+  );
   const [from, setFrom] = useState("");
   const [to, setTo] = useState(today);
   const [asOf, setAsOf] = useState(today);
@@ -803,7 +807,10 @@ export function InventoryPage(p: ScreenProps) {
   const all = Array.from(balances.values());
   const low = all.filter((row) => row.onHand <= row.item.reorderLevel);
   const query = search.trim().toLowerCase();
-  const rows = (view === "reorder" ? low : all).filter(({ item }) => stockMatches(item, query));
+  const empty = all.filter((row) => row.onHand <= 0n);
+  const rows = (view === "empty" ? empty : view === "reorder" ? low : all).filter(({ item }) =>
+    stockMatches(item, query),
+  );
   const matches = valuation ? report?.rows : rows;
   const single = query && matches?.length === 1 ? matches[0]?.item : undefined;
   return (
@@ -812,21 +819,27 @@ export function InventoryPage(p: ScreenProps) {
         <h1>Inventory</h1>
         <div className="ac-tools">
           <button className="ac-btn" onClick={() => setWarehouses(true)}>
-            Warehouses
+            <Warehouse size={15} /> Warehouses
           </button>
           {all.length > 0 && (
             <>
               <button className="ac-btn" onClick={() => setBarcodeMode("scan")}>
-                Scan item
+                <ScanBarcode size={15} /> Scan item
               </button>
               <button className="ac-btn" onClick={() => setBarcodeMode("labels")}>
-                Barcode labels
+                <Barcode size={15} /> Barcode labels
               </button>
             </>
           )}
           {!valuation && !reconciliation && rows.length > 0 && (
             <LedgerExport
-              name={view === "reorder" ? "inventory-reorder" : "inventory"}
+              name={
+                view === "empty"
+                  ? "inventory-empty"
+                  : view === "reorder"
+                    ? "inventory-reorder"
+                    : "inventory"
+              }
               rows={() => [
                 [
                   "Item",
@@ -886,13 +899,50 @@ export function InventoryPage(p: ScreenProps) {
         </div>
       ) : (
         <>
+          {!valuation && !reconciliation && (
+            <RegisterSummary
+              label="Stock by availability"
+              items={[
+                {
+                  label: "All items",
+                  value: quantity(all.length),
+                  icon: Package,
+                  tone: "blue",
+                  selected: view === "all",
+                  action: () => {
+                    setSearch("");
+                    setView("all");
+                  },
+                },
+                {
+                  label: "To reorder",
+                  value: quantity(low.length),
+                  icon: PackageSearch,
+                  tone: "amber",
+                  selected: view === "reorder",
+                  action: () => {
+                    setSearch("");
+                    setView("reorder");
+                  },
+                },
+                {
+                  label: "Zero or negative stock",
+                  value: quantity(empty.length),
+                  icon: PackageX,
+                  tone: "purple",
+                  selected: view === "empty",
+                  action: () => {
+                    setSearch("");
+                    setView("empty");
+                  },
+                },
+              ]}
+            />
+          )}
           <div className="ac-row">
             <div className="ac-tabs">
-              <button aria-pressed={view === "all"} onClick={() => setView("all")}>
-                All items · {all.length}
-              </button>
-              <button aria-pressed={view === "reorder"} onClick={() => setView("reorder")}>
-                To reorder · {low.length}
+              <button aria-pressed={!valuation && !reconciliation} onClick={() => setView("all")}>
+                Stock list
               </button>
               <button aria-pressed={valuation} onClick={() => setView("valuation")}>
                 Stock valuation
@@ -993,7 +1043,13 @@ export function InventoryPage(p: ScreenProps) {
           ) : (
             <div className="ac-empty">
               <Package />
-              <h2>{query ? "No matching items" : "No items to reorder"}</h2>
+              <h2>
+                {query
+                  ? "No matching items"
+                  : view === "empty"
+                    ? "All items have positive stock"
+                    : "No items to reorder"}
+              </h2>
               <button
                 className="ac-link"
                 onClick={() => {

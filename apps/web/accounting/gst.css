@@ -438,7 +438,7 @@ p.gst-warning svg {
 
 .gst-preflight {
   padding: 14px 16px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 .gst-preflight :is(h3, p) {
@@ -455,7 +455,7 @@ p.gst-warning svg {
 }
 .gst-track,
 .gst-category {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding: 8px 0;
 }
 .gst-track {
@@ -465,13 +465,13 @@ p.gst-warning svg {
 .gst-preflight input[list],
 .gst-track input,
 .gst-track select {
-  background: var(--background);
+  background: var(--color-background);
   color: inherit;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   padding: 5px 8px;
   border-radius: 6px;
   font-size: 13px;
 }
-.gst-track button:not([type="submit"]) {
+.gst-track button:not([type="submit"], .control-select) {
   text-decoration: underline;
 }

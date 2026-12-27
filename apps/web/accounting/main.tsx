@@ -52,6 +52,7 @@ import {
   ChevronRight,
   Building2,
 } from "lucide-react";
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -88,6 +89,7 @@ import {
 } from "./books";
 import "./theme.css";
 import "./workspace.css";
+import "./desktop.css";
 
 // An older open tab can request a lazy module that was replaced during an update.
 // Leave the shell usable and never reload over unexported work automatically.
@@ -236,8 +238,10 @@ const sectionStarts = new Map<string, string>([
   ["payments", "Money"],
   ["contacts", "Business"],
   ["ledger", "Reports"],
+  ["gst", "GST & transport"],
+  ["ageing", "Review & close"],
 ]);
-const entries = navigation.slice(1, -4);
+const entries = navigation.slice(0, -4);
 const sidebarLinks = entries.map(([page, title, Icon], i) => ({
   page,
   title,
@@ -246,13 +250,18 @@ const sidebarLinks = entries.map(([page, title, Icon], i) => ({
     .slice(0, i + 1)
     .reduce((previous, [id]) => sectionStarts.get(id) ?? previous, "Workspace"),
 }));
+function revealNavigationItem(button: HTMLButtonElement | null) {
+  if (!button) return;
+  const group = button.closest("details");
+  if (group) group.open = true;
+  button.scrollIntoView({ block: "nearest" });
+}
 const home: Route = { page: "home" };
 type Dialog =
   | "company"
   | "newCompany"
   | "search"
   | "help"
-  | "create"
   | { payment: Invoice; suggestion?: PaymentSuggestion }
   | { contact: ContactAction };
 type OpenBooks = Books & { company: Company };
@@ -749,9 +758,17 @@ function Shell({
     if (previous?.focus?.isConnected) previous.focus.focus({ preventScroll: true });
     document.title = company.name + " · " + (label ?? route.page) + " · Raven";
   }, [route, company.name, label]);
-  const links = sidebarLinks.filter(({ page }) =>
-    member ? canOpen(member, sectionRoute(page)) : !prefs.hidden.includes(page),
+  const links = sidebarLinks.filter(
+    ({ page }) =>
+      page === "home" ||
+      (member ? canOpen(member, sectionRoute(page)) : !prefs.hidden.includes(page)),
   );
+  const groups = new Map<string, typeof links>();
+  for (const link of links) {
+    const group = groups.get(link.group);
+    if (group) group.push(link);
+    else groups.set(link.group, [link]);
+  }
   const sidebar = (
     <aside className="rail" aria-label="Navigation">
       <div className="rail-brand">
@@ -761,24 +778,27 @@ function Shell({
         </button>
       </div>
       <div className="rail-scroll">
-        <h3>Workspace</h3>
-        <button aria-current={active === "home" ? "page" : undefined} onClick={() => go(home)}>
-          <LayoutDashboard />
-          Overview
-        </button>
-        {links.map(({ page, title, Icon, group }, i) => (
-          <div key={page}>
-            {group !== (links[i - 1]?.group ?? "Workspace") && <h3>{group}</h3>}
-
-            <button
-              aria-current={active === page ? "page" : undefined}
-              onClick={() => go(sectionRoute(page))}
-            >
-              <Icon />
-              {title}
-              {page === "sales" && overdue > 0 && <b>{overdue}</b>}
-            </button>
-          </div>
+        {Array.from(groups, ([group, items]) => (
+          <details key={group} open className="rail-section">
+            <summary>
+              {group}
+              <ChevronRight size={12} />
+            </summary>
+            {items.map(({ page, title, Icon }) => (
+              <button
+                key={page}
+                ref={active === page ? revealNavigationItem : undefined}
+                aria-current={active === page ? "page" : undefined}
+                onClick={() => go(sectionRoute(page))}
+              >
+                <Icon />
+                <span>{title}</span>
+                {page === "sales" && overdue > 0 && (
+                  <b aria-label={overdue + " overdue"}>{overdue}</b>
+                )}
+              </button>
+            ))}
+          </details>
         ))}
       </div>
       {!member && (
@@ -847,41 +867,81 @@ function Shell({
             </button>
             <ChevronRight />
             <span className="crumb-section">
-              {active === "home" || active === "daybook" || active === "control"
-                ? "Workspace"
-                : [
-                      "ledger",
-                      "reports",
-                      "ageing",
-                      "yearEnd",
-                      "audit",
-                      "gst",
-                      "gstrmatch",
-                      "portal",
-                    ].includes(active)
-                  ? "Reports"
-                  : ["settings", "template", "import", "openings"].includes(active)
-                    ? "Preferences"
-                    : ["contacts", "inventory"].includes(active)
-                      ? "Business"
-                      : "Accounting"}
+              {sidebarLinks.find((link) => link.page === active)?.group ?? "Preferences"}
             </span>
             <ChevronRight className="crumb-section" />
             <strong>{label}</strong>
           </div>
           <button className="desk-search" aria-label="Search" onClick={() => setModal("search")}>
             <Search size={14} />
-            <span>Search</span>
+            <span>Search or jump to…</span>
             <kbd>Ctrl K</kbd>
           </button>
           {!restricted && (
-            <button
-              aria-label="Quick create"
-              className="icon-btn quick"
-              onClick={() => setModal("create")}
-            >
-              <Plus size={16} />
-            </button>
+            <Menu>
+              <MenuTrigger aria-label="Quick create" className="icon-btn quick">
+                <Plus size={16} />
+                <span>Create</span>
+              </MenuTrigger>
+              <MenuPopup align="end" className="rv-create">
+                {[
+                  {
+                    label: "Quotation",
+                    icon: FileCheck2,
+                    action: () => go({ page: "quotations", create: true }),
+                  },
+                  {
+                    label: "Sales invoice",
+                    icon: FileText,
+                    action: () => go({ page: "compose", kind: "sale" }),
+                  },
+                  {
+                    label: "Purchase order",
+                    icon: ClipboardList,
+                    action: () => go({ page: "orders", create: true }),
+                  },
+                  {
+                    label: "Receipt or payment",
+                    icon: ArrowLeftRight,
+                    action: () => go({ page: "allocate" }),
+                  },
+                  {
+                    label: "Advance",
+                    icon: Wallet,
+                    action: () => go({ page: "advances", create: true }),
+                  },
+                  {
+                    label: "Purchase bill",
+                    icon: ReceiptText,
+                    action: () => go({ page: "compose", kind: "purchase" }),
+                  },
+                  {
+                    label: "Capture bill from file",
+                    icon: FileInput,
+                    action: () => go({ page: "capture" }),
+                  },
+                  {
+                    label: "Voucher or expense",
+                    icon: ScrollText,
+                    action: () => go({ page: "vouchers", create: true }),
+                  },
+                  {
+                    label: "Stock item",
+                    icon: Boxes,
+                    action: () => go({ page: "inventory", create: true }),
+                  },
+                  { label: "Contact", icon: Users, action: () => p.editParty() },
+                  ...(!member
+                    ? [{ label: "Company", icon: Building2, action: () => setModal("newCompany") }]
+                    : []),
+                ].map(({ icon: Icon, label, action }) => (
+                  <MenuItem key={label} onClick={action}>
+                    <Icon size={15} />
+                    {label}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
           )}
           {member ? (
             <>
@@ -1189,71 +1249,6 @@ function Shell({
             busy={busy}
             done={close}
           />
-        </Modal>
-      )}
-      {!restricted && modal === "create" && (
-        <Modal title="Create new" close={close}>
-          {[
-            {
-              label: "Quotation",
-              icon: FileCheck2,
-              action: () => go({ page: "quotations", create: true }),
-            },
-            {
-              label: "Sales invoice",
-              icon: FileText,
-              action: () => go({ page: "compose", kind: "sale" }),
-            },
-            {
-              label: "Purchase order",
-              icon: ClipboardList,
-              action: () => go({ page: "orders", create: true }),
-            },
-            {
-              label: "Receipt or payment",
-              icon: ArrowLeftRight,
-              action: () => go({ page: "allocate" }),
-            },
-            {
-              label: "Advance",
-              icon: Wallet,
-              action: () => go({ page: "advances", create: true }),
-            },
-            {
-              label: "Purchase bill",
-              icon: ReceiptText,
-              action: () => go({ page: "compose", kind: "purchase" }),
-            },
-            {
-              label: "Capture bill from file",
-              icon: FileInput,
-              action: () => go({ page: "capture" }),
-            },
-            {
-              label: "Voucher or expense",
-              icon: ScrollText,
-              action: () => go({ page: "vouchers", create: true }),
-            },
-            {
-              label: "Stock item",
-              icon: Boxes,
-              action: () => go({ page: "inventory", create: true }),
-            },
-            { label: "Contact", icon: Users, action: () => p.editParty() },
-            ...(!member
-              ? [{ label: "Company", icon: Building2, action: () => setModal("newCompany") }]
-              : []),
-          ].map(({ icon: Icon, label, action }) => (
-            <button
-              key={label}
-              className="flex w-full items-center gap-3 rounded-lg p-3 text-left font-medium hover:bg-quiet"
-              onClick={action}
-            >
-              <Icon size={17} className="text-primary" />
-              {label}
-              <ArrowUpRight className="ml-auto text-muted-foreground" size={15} />
-            </button>
-          ))}
         </Modal>
       )}
       {typeof modal === "object" &&

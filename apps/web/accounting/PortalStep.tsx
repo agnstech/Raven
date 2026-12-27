@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import "./portalStep.css";
 import { InlineButton } from "~/components/ui/button";
 
-// Keep the invoice header and the originating controls mounted while editing.
+// Inline reviews share keyboard dismissal and restore focus to the triggering control.
 export function PortalStep({
   title,
   close,

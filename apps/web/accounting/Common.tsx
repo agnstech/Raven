@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { ArrowRight, Check, Copy as CopyIcon, Pencil, X } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { money, today, type Invoice, type ScreenProps } from "./books";
+import { today, type Invoice, type ScreenProps } from "./books";
 import { outstanding } from "./financialStatements";
 
 export function UnfinishedDocuments({
@@ -303,9 +303,6 @@ export function Initial({ name }: { name: string }) {
         .toUpperCase()}
     </span>
   );
-}
-export function Amount({ value }: { value: number }) {
-  return <span className="font-semibold tracking-[-.025em] tabular-nums">{money(value)}</span>;
 }
 export const labelClass = "grid min-w-0 gap-1.5 text-[13px] font-medium text-foreground";
 export const textBox =

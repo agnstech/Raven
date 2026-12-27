@@ -1,8 +1,8 @@
-export const maxPurchaseFiles = 50;
+const maxPurchaseFiles = 50;
 
 export async function checkPurchaseFiles(files: File[], signal: AbortSignal) {
   if (!files.length || files.length > maxPurchaseFiles)
-    throw new Error("Choose between 1 and 50 files at a time.");
+    throw new Error(`Choose between 1 and ${maxPurchaseFiles} files at a time.`);
   const seen = new Map<string, number>();
   const entries: { id: number; file: File; problem: string }[] = [];
   for (const file of files) {
