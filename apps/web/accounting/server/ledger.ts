@@ -1,3 +1,4 @@
+import type { Transport } from "../ewayTransport.ts";
 import { nextMonthlyDate, recurringDueDate } from "../recurring.ts";
 import { validateAddresses, validateMovementDistance } from "../ewayAddress.ts";
 import { inspectGstin } from "../gstin.ts";
@@ -49,6 +50,66 @@ function check(condition: unknown, message = "Invalid command.", status = 400): 
 function record(value: unknown): asserts value is Record<string, unknown> {
   check(value !== null && typeof value === "object" && !Array.isArray(value));
 }
+function optionalText(value: unknown, limit: number) {
+  if (value === undefined) return;
+  if (typeof value !== "string" || value.length > limit || /\p{Cc}/u.test(value))
+    throw new Problem("Check the transport details.");
+  return value.trim() || undefined;
+}
+
+export function shipmentTransport(data: unknown, invoiceDate: string, today: string): Transport {
+  record(data);
+  const { distance } = data;
+  if (
+    typeof distance !== "number" ||
+    !Number.isInteger(distance) ||
+    distance < 0 ||
+    distance > 4000
+  )
+    throw new Problem("Check the transport distance.");
+  const { mode = "1", vehicleType = "R" } = data;
+  if (mode !== "1" && mode !== "2" && mode !== "3" && mode !== "4")
+    throw new Problem("Choose road, rail, air or ship.");
+  const vehicle = optionalText(data.vehicle, 32)?.toUpperCase().replace(/[ -]/g, "");
+  if (vehicleType !== "R" && vehicleType !== "O")
+    throw new Problem("Choose regular or over-dimensional transport.");
+  if (mode === "1") {
+    if (!vehicle || !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{6,15}$/.test(vehicle))
+      throw new Problem("Enter a valid road vehicle number.");
+  } else if (vehicle || data.vehicleType !== undefined) {
+    throw new Problem("Vehicle details apply only to road transport.");
+  }
+  const transporterId = optionalText(data.transporterId, 15)?.toUpperCase();
+  if (transporterId && inspectGstin(transporterId).kind !== "standard")
+    throw new Problem("Enter a valid transporter GSTIN.");
+  const transporterName = optionalText(data.transporterName, 100);
+  if (transporterName && (transporterName.length < 3 || transporterName.includes('"')))
+    throw new Problem("Enter a transporter name of 3 to 100 characters without double quotes.");
+  const documentNo = optionalText(data.documentNo, 15);
+  const documentDate = optionalText(data.documentDate, 10);
+  if ((mode !== "1" || documentNo || documentDate) && (!documentNo || !documentDate))
+    throw new Problem("Enter both the transport document number and date.");
+  if (documentNo && !/^[A-Za-z0-9/-]+$/.test(documentNo))
+    throw new Problem("Use letters, digits, slashes or hyphens in the transport document number.");
+  if (
+    documentDate &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(documentDate) ||
+      documentDate < invoiceDate ||
+      documentDate > today ||
+      !Number.isFinite(Date.parse(documentDate)) ||
+      new Date(documentDate).toISOString().slice(0, 10) !== documentDate)
+  )
+    throw new Problem("Enter a transport document date from the invoice date through today.");
+  return {
+    mode,
+    distance,
+    ...(mode === "1" && vehicle && ({ vehicle, vehicleType } as const)),
+    ...(transporterId && { transporterId }),
+    ...(transporterName && { transporterName }),
+    ...(documentNo && documentDate && { documentNo, documentDate }),
+  } as const;
+}
+
 export function shipmentAddresses(
   value: unknown,
   invoice: Pick<Invoice, "shipTo" | "party">,
@@ -1144,10 +1205,27 @@ export class Ledger {
             "Enter a 12 or 14 digit individual e-way bill number.",
           );
         const ack = field(c.ack === undefined ? "" : c.ack, 15);
-        const vehicle = field(c.vehicle === undefined ? "" : c.vehicle, 20).toUpperCase();
-        check(!irn || c.movement === undefined, "Shipment details belong to an e-way bill.");
+        check(
+          !irn || (c.movement === undefined && c.transport === undefined),
+          "Shipment details belong to an e-way bill.",
+        );
+        const transport =
+          c.transport === undefined
+            ? undefined
+            : shipmentTransport(c.transport, invoice.date, indiaDate());
+        const vehicle = field(
+          c.vehicle === undefined ? (transport?.vehicle ?? "") : c.vehicle,
+          20,
+        ).toUpperCase();
+        check(!transport || vehicle === (transport.vehicle ?? ""), "Check the shipment vehicle.");
         const movement =
-          c.movement === undefined ? undefined : shipmentAddresses(c.movement, invoice);
+          c.movement === undefined && !transport
+            ? undefined
+            : shipmentAddresses(
+                c.movement === undefined ? {} : c.movement,
+                invoice,
+                transport?.distance,
+              );
         const validThrough = c.validThrough === undefined ? "" : c.validThrough;
         check(
           typeof validThrough === "string" &&
@@ -1188,7 +1266,8 @@ export class Ledger {
           ...(ack ? { ack } : {}),
           ...(validThrough ? { validThrough } : {}),
           ...(vehicle ? { vehicle } : {}),
-          ...(movement && { movement }),
+          ...(movement && Object.keys(movement).length > 0 && { movement }),
+          ...(transport && { transport }),
         };
         describe(
           invoice.number + " - " + (irn ? "IRN" : "E-way bill") + " ending " + number.slice(-6),

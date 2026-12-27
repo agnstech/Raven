@@ -1,7 +1,7 @@
 import { today, totals, type Invoice } from "./books.ts";
 import { gstStateCode, inspectGstin } from "./gstin.ts";
 import { isHsnCode } from "./inventory.ts";
-import { eligible } from "./ewayTransport.ts";
+import { eligible, modes } from "./ewayTransport.ts";
 import type { PortalRecord } from "./portal.ts";
 
 // A recorded number, even an expired one, rules out creating another bill here.
@@ -124,4 +124,55 @@ export function portalChecks(invoice: Invoice): string[] {
     warnings.push("Check line quantities, prices and tax rates before comparing totals.");
   }
   return warnings;
+}
+
+export const routes = [
+  "Regular",
+  "Bill To / Ship To",
+  "Bill From / Dispatch From",
+  "Combination",
+] as const;
+export const unknownDispatch = "Not recorded";
+type Dispatch = Pick<PortalRecord, "movement" | "vehicle" | "transport">;
+
+export function dispatchFields({ movement, vehicle, transport }: Dispatch) {
+  const ship = movement?.shipTo || movement?.shipToOnIrn;
+  const route =
+    movement || transport
+      ? routes[movement?.dispatchFrom ? (ship ? 3 : 2) : ship ? 1 : 0]
+      : unknownDispatch;
+  return {
+    Movement: route,
+    Mode: transport ? modes[transport.mode] : unknownDispatch,
+    Vehicle: vehicle || transport?.vehicle || "",
+    "Vehicle type":
+      transport?.vehicleType === "O"
+        ? "Over-dimensional"
+        : transport?.vehicleType === "R"
+          ? "Regular"
+          : "",
+    Transporter: transport?.transporterName ?? "",
+    "Transporter ID": transport?.transporterId ?? "",
+    Distance: transport
+      ? transport.distance === 0
+        ? "Automatic"
+        : transport.distance + " km"
+      : "",
+    "Transport document": transport?.documentNo ?? "",
+    "Document date": transport?.documentDate ?? "",
+  };
+}
+
+export function matchesDispatch(record: Dispatch, route: string, mode: string, term: string) {
+  const fields = dispatchFields(record);
+  if ((route && fields.Movement !== route) || (mode && fields.Mode !== mode)) return false;
+  const compact = (value: string) => value.toLowerCase().replace(/[ -]/g, "");
+  const needle = compact(term);
+  return (
+    !term ||
+    (!!needle && compact(fields.Vehicle).includes(needle)) ||
+    [fields.Transporter, fields["Transporter ID"], fields["Transport document"]].some((value) =>
+      value.toLowerCase().includes(term.toLowerCase()),
+    )
+  );
 }

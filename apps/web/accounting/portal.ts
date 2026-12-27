@@ -1,3 +1,4 @@
+import type { Transport } from "./ewayTransport.ts";
 import type { ShipmentAddresses } from "./ewayAddress.ts";
 
 // The GST portal dates receipts in India regardless of the workstation's time zone.
@@ -13,6 +14,7 @@ type Reference = {
   ack?: string;
   validThrough?: string;
   vehicle?: string;
+  transport?: Transport;
   movement?: ShipmentAddresses;
 };
 type Retired = { inactive: "cancelled" | "mistake"; reason: string };

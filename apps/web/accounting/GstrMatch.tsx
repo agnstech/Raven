@@ -22,6 +22,8 @@ import {
   filter2B,
   match2B,
   maxBytes2B,
+  openSuppliers2B,
+  supplierCsv2B,
   parse2B,
   reviewOptions2B,
   reviewStates2B,
@@ -47,6 +49,7 @@ type Statement = {
 type Source = Statement | "demo";
 const reviews = createDraftStore<{
   statement: Statement;
+  supplier: string;
   filter: string;
   query: string;
   review: string;
@@ -433,19 +436,25 @@ function Review({
   const [filter, setFilter] = useState(previous?.filter ?? "All");
   const [query, setQuery] = useState(previous?.query ?? "");
   const [review, setReview] = useState(previous?.review ?? "All");
+  const [supplier, setSupplier] = useState(previous?.supplier ?? "");
   const [decisions, setDecisions] = useState<Decisions2B>(() => previous?.decisions ?? new Map());
   useEffect(() => {
     if (source !== "demo")
-      reviews.set(companyId, { statement: source, filter, query, review, decisions });
-  }, [companyId, source, filter, query, review, decisions]);
+      reviews.set(companyId, { statement: source, supplier, filter, query, review, decisions });
+  }, [companyId, source, supplier, filter, query, review, decisions]);
   const [limit, setLimit] = useState(50);
+  const suppliers = useMemo(() => openSuppliers2B(groups, decisions), [groups, decisions]);
   const { counts, visible, totals } = useMemo(() => {
+    if (supplier) {
+      const visible = suppliers.get(supplier)?.issues ?? [];
+      return { visible, totals: totals2B(visible), counts: new Map<string, number>() };
+    }
     const exceptions = filter === "Exceptions";
     const result = filter2B(groups, decisions, exceptions ? "All" : filter, review, query);
     if (!exceptions) return result;
     const visible = result.visible.filter((group) => group.status !== "Matched");
     return { counts: result.counts, visible, totals: totals2B(visible) };
-  }, [groups, decisions, filter, review, query]);
+  }, [groups, decisions, filter, review, query, supplier, suppliers]);
   const discrepancies = groups.length - (counts.get("Matched") ?? 0);
   function mark(group: MatchGroup, status: ReviewState2B) {
     setDecisions((current) => {
@@ -481,80 +490,125 @@ function Review({
           ))}
         </div>
       )}
-      <div className="ac-row gm-controls">
-        <label className="ac-search">
-          <Search size={15} />
-          <Input
-            unstyled
-            type="search"
-            aria-label="Search invoices"
-            placeholder="Supplier, GSTIN or number"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(50);
-            }}
-          />
-        </label>
-        <div className="ac-tools">
+      {(supplier || suppliers.size > 0) && (
+        <div className="gm-supplier">
           <ControlSelect
-            aria-label="Filter by match result"
-            value={filter}
+            aria-label="Supplier with open issues"
+            value={supplier}
             onChange={(event) => {
-              setFilter(event.target.value);
+              setSupplier(event.target.value);
               setLimit(50);
             }}
           >
-            {["All", "Exceptions", ...buckets2B].map((label) => (
-              <option key={label} value={label}>
-                {label === "All" ? "All results" : label} (
-                {label === "Exceptions" ? discrepancies : (counts.get(label) ?? 0)})
+            <option value="">All suppliers</option>
+            {supplier && !suppliers.has(supplier) && (
+              <option value={supplier}>{supplier} · 0 open</option>
+            )}
+            {[...suppliers].map(([id, entry]) => (
+              <option key={id} value={id}>
+                {entry.name.slice(0, 36)} · {entry.issues.length} open · {id}
               </option>
             ))}
           </ControlSelect>
-          <ControlSelect
-            aria-label="Filter by review status"
-            value={review}
-            onChange={(event) => {
-              setReview(event.target.value);
-              setLimit(50);
-            }}
-          >
-            <option value="All">All review states</option>
-            {reviewStates2B.map((state) => (
-              <option key={state} value={state}>
-                {state} ({counts.get(state) ?? 0})
-              </option>
-            ))}
-          </ControlSelect>
-          {(query || review !== "All" || filter !== "All") && (
-            <Button
-              variant="ghost-muted"
-              size="sm"
-              onClick={() => {
-                setQuery("");
-                setReview("All");
-                setFilter("All");
+          {supplier ? (
+            <>
+              <small>{supplier} · Open issues only · Review notes excluded</small>
+              <Button
+                variant="outline"
+                disabled={!visible.length}
+                onClick={() => {
+                  const csv = supplierCsv2B(visible, decisions, supplier, month, company);
+                  if (csv)
+                    download(
+                      (invoices ? "" : "demo-") + "gstr-2b-follow-up-" + month + "-" + supplier,
+                      csv,
+                    );
+                }}
+              >
+                <Download /> Follow-up CSV
+              </Button>
+            </>
+          ) : (
+            <small>Choose a supplier to review open issues and download a follow-up CSV.</small>
+          )}
+        </div>
+      )}
+      {!supplier && (
+        <div className="ac-row gm-controls">
+          <label className="ac-search">
+            <Search size={15} />
+            <Input
+              unstyled
+              type="search"
+              aria-label="Search invoices"
+              placeholder="Supplier, GSTIN or number"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setLimit(50);
+              }}
+            />
+          </label>
+          <div className="ac-tools">
+            <ControlSelect
+              aria-label="Filter by match result"
+              value={filter}
+              onChange={(event) => {
+                setFilter(event.target.value);
                 setLimit(50);
               }}
             >
-              Clear filters
+              {["All", "Exceptions", ...buckets2B].map((label) => (
+                <option key={label} value={label}>
+                  {label === "All" ? "All results" : label} (
+                  {label === "Exceptions" ? discrepancies : (counts.get(label) ?? 0)})
+                </option>
+              ))}
+            </ControlSelect>
+            <ControlSelect
+              aria-label="Filter by review status"
+              value={review}
+              onChange={(event) => {
+                setReview(event.target.value);
+                setLimit(50);
+              }}
+            >
+              <option value="All">All review states</option>
+              {reviewStates2B.map((state) => (
+                <option key={state} value={state}>
+                  {state} ({counts.get(state) ?? 0})
+                </option>
+              ))}
+            </ControlSelect>
+            {(query || review !== "All" || filter !== "All") && (
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                onClick={() => {
+                  setQuery("");
+                  setReview("All");
+                  setFilter("All");
+                  setLimit(50);
+                }}
+              >
+                Clear filters
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={!visible.length}
+              onClick={() =>
+                download(
+                  (invoices ? "" : "demo-") + "gstr-2b-review-" + month,
+                  export2B(visible, month, company, decisions),
+                )
+              }
+            >
+              <Download /> Export CSV
             </Button>
-          )}
-          <Button
-            variant="outline"
-            disabled={!visible.length}
-            onClick={() =>
-              download(
-                (invoices ? "" : "demo-") + "gstr-2b-review-" + month,
-                export2B(visible, month, company, decisions),
-              )
-            }
-          >
-            <Download /> Export CSV
-          </Button>
+          </div>
         </div>
-      </div>
+      )}
       {visible.length ? (
         <div className="gm-register">
           <div className="gm-row gm-head" aria-hidden="true">
@@ -585,10 +639,11 @@ function Review({
         </div>
       ) : (
         <div className="ac-empty">
-          <h2>No groups match these filters</h2>
+          <h2>{supplier ? "No open issues for this GSTIN" : "No groups match these filters"}</h2>
           <Button
             variant="outline"
             onClick={() => {
+              setSupplier("");
               setQuery("");
               setFilter("All");
               setReview("All");

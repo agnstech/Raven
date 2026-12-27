@@ -246,8 +246,22 @@ export function gstReport(books: Register, month = "") {
   const { sale, purchase, entries, months } = journal(books, month);
   const invoices = new Map<string, Invoice>();
   const rows: GstRow[] = [];
+  const first = new Map<string, Invoice | Note>();
+  const conflicts = new Map<string, Invoice | Note>();
   function add(invoice: Invoice, note?: Note) {
     const doc = note ?? invoice;
+    // Number uniqueness follows the issue year, even when reviewing one posting month.
+    if (invoice.kind === "sale" && doc.number.trim()) {
+      const year = Number(doc.date.slice(0, 4)) - (doc.date.slice(5, 7) < "04" ? 1 : 0);
+      const key = [invoice.company.taxId.trim(), year, note ? "note" : "invoice", doc.number.trim()]
+        .join("|")
+        .toUpperCase();
+      const previous = first.get(key);
+      if (previous) {
+        conflicts.set(previous.id, doc);
+        conflicts.set(doc.id, previous);
+      } else first.set(key, doc);
+    }
     const entry = entries.get(doc.id);
     const date = entry?.date ?? doc.date;
     months.add(date.slice(0, 7));
@@ -268,6 +282,14 @@ export function gstReport(books: Register, month = "") {
   for (const note of books.notes) {
     const invoice = invoices.get(note.invoiceId);
     if (invoice && !note.reversed) add(invoice, note);
+  }
+  for (const row of rows) {
+    const other = conflicts.get(row.doc.id);
+    if (other)
+      row.flags.push({
+        check: "Document",
+        message: `Duplicate ${row.type.toLowerCase()} number this financial year. Compare ${other.number} dated ${other.date}.`,
+      });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date) || a.doc.number.localeCompare(b.doc.number));
   const advances = advanceMovements(books, invoices, month, months);

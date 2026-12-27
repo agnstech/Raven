@@ -120,6 +120,60 @@ export function gstWorkpapers(report: ReturnType<typeof gstReport>, companyTaxId
 
 type Papers = ReturnType<typeof gstWorkpapers>;
 
+export function sectionEntries(papers: Papers, section: GstGroup) {
+  return papers.entries.filter(({ bucket, row, reasons }) =>
+    section === papers.gstr3b[0]
+      ? row.invoice.kind === "sale" && !reasons.length
+      : bucket === section,
+  );
+}
+
+export function codeSources(papers: Papers, code: Breakdown) {
+  return papers.entries.flatMap(({ row, reasons }) => {
+    if (row.invoice.kind !== "sale" || reasons.length) return [];
+    const sign = row.note ? -1n : 1n;
+    let subtotal = 0n;
+    let tax = 0n;
+    let count = 0;
+    for (const line of row.lines) {
+      if (line.item?.hsn?.trim() !== code.hsn || line.item.taxBps !== code.rate) continue;
+      count++;
+      subtotal += sign * BigInt(line.subtotal!);
+      tax += sign * BigInt(line.tax!);
+    }
+    return count ? [{ row, count, subtotal, tax }] : [];
+  });
+}
+
+export function hsnCsv(papers: Papers, codes: Breakdown[]) {
+  const rows = [
+    gstCsvLine([
+      "Posting month",
+      "Review GSTIN",
+      "Scope",
+      "HSN / SAC",
+      "GST %",
+      "Pre-tax INR",
+      "GST INR",
+    ]),
+  ];
+  for (const code of codes) {
+    rows.push(
+      gstCsvLine([
+        papers.month,
+        papers.gstin,
+        (papers.salesGap ? "Sales differ from ledger. " : "") +
+          "B2B candidates less credit notes. Held documents excluded.",
+        code.hsn,
+        String(code.rate / 100),
+        code.subtotal,
+        code.tax,
+      ]),
+    );
+  }
+  return "\ufeff" + rows.join("\r\n");
+}
+
 export function gstr1Csv(papers: Papers) {
   const output = [
     gstCsvLine([

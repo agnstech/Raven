@@ -627,3 +627,62 @@ export function export2B(
   });
   return "\uFEFF" + lines.join("\r\n");
 }
+
+export function openSuppliers2B(groups: readonly MatchGroup[], decisions: Decisions2B) {
+  const suppliers = new Map<string, { name: string; issues: MatchGroup[] }>();
+  for (const group of groups) {
+    const status = reviewStatus2B(group, decisions);
+    if (!status || status === "Reviewed") continue;
+    const docs = [...group.books, ...group.statement];
+    const first = docs[0];
+    if (!first || inspectGstin(first.gstin).kind !== "standard") continue;
+    const gstin = first.gstin.trim().toUpperCase();
+    if (docs.some((doc) => doc.gstin.trim().toUpperCase() !== gstin)) continue;
+    const supplier = suppliers.get(gstin) ?? { name: first.supplier, issues: [] };
+    supplier.issues.push(group);
+    suppliers.set(gstin, supplier);
+  }
+  return suppliers;
+}
+
+export function supplierCsv2B(
+  groups: readonly MatchGroup[],
+  decisions: Decisions2B,
+  gstin: string,
+  month: string,
+  company: string,
+) {
+  const issues = openSuppliers2B(groups, decisions).get(gstin)?.issues;
+  if (!issues?.length) return null;
+  const lines = [
+    csvLine([
+      "Buyer",
+      "Statement month",
+      "Supplier GSTIN",
+      "Group",
+      "Result",
+      "Fields to confirm",
+      "Source",
+      "Invoice number",
+      ...columns2B.map((k) => fields2B[k]),
+    ]),
+  ];
+  issues.forEach((group, i) => {
+    for (const doc of [...group.books, ...group.statement]) {
+      lines.push(
+        csvLine([
+          company,
+          month,
+          gstin,
+          String(i + 1),
+          group.status,
+          group.differences.map((k) => fields2B[k]).join(", "),
+          "bill" in doc ? "Buyer records" : "GSTR-2B",
+          doc.reference,
+          ...columns2B.map((k) => doc[k]),
+        ]),
+      );
+    }
+  });
+  return "\uFEFF" + lines.join("\r\n");
+}

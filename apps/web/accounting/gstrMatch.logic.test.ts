@@ -5,6 +5,8 @@ import {
   export2B,
   filter2B,
   match2B,
+  openSuppliers2B,
+  supplierCsv2B,
   parse2B,
   reviewOptions2B,
   reviewStatus2B,
@@ -384,4 +386,50 @@ it("withholds reference hints for ambiguous or differing documents", () => {
   ]) {
     expect(match2B([purchase], rows, "2026-03").some((group) => group.candidate)).toBe(false);
   }
+});
+
+it("scopes follow-up to open groups for one exact GSTIN and omits private fields", () => {
+  const id = bill.party.taxId;
+  const group = match2B([bill], [], "2026-03")[0]!;
+  const other = match2B(
+    [{ ...bill, party: { ...bill.party, taxId: bill.company.taxId } }],
+    [],
+    "2026-03",
+  )[0]!;
+  const reviewed = { ...group, key: "closed", status: "Only in books" as const };
+  const decisions: Decisions2B = new Map([
+    [reviewed.key, { status: "Reviewed", books: reviewed.books }],
+    [group.key, { status: "Follow up", books: group.books }],
+  ]);
+  const groups = [
+    group,
+    other,
+    reviewed,
+    { ...group, status: "Matched" as const },
+    { ...group, books: [...group.books, ...other.books] },
+  ];
+  expect(openSuppliers2B(groups, decisions).get(id)?.issues).toEqual([group]);
+  const csv = supplierCsv2B(groups, decisions, id, "2026-03", "=buyer")!;
+  expect(csv.split("\r\n")).toHaveLength(2);
+  expect(csv).toContain("'=buyer");
+  expect(csv).toContain(id);
+  for (const value of [
+    bill.company.taxId,
+    bill.number,
+    group.reason,
+    "Follow up",
+    "Reviewed",
+    bill.party.name,
+  ])
+    expect(csv).not.toContain(value);
+  expect(supplierCsv2B(groups, decisions, id.slice(0, 10), "2026-03", "Buyer")).toBeNull();
+});
+
+it("keeps duplicate source rows and neutralizes spreadsheet formulas in references", () => {
+  const doc = { ...statement[0]!, reference: "  =1+1" };
+  const groups = match2B([], [doc, { ...doc, line: 42 }], "2026-03");
+  const csv = supplierCsv2B(groups, new Map(), bill.party.taxId, "2026-03", "Buyer")!;
+  expect(csv.split("\r\n")).toHaveLength(3);
+  expect(csv.match(/'  =1\+1/g)).toHaveLength(2);
+  expect(csv).not.toContain("CSV line");
 });

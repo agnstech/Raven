@@ -26,7 +26,15 @@ import { LedgerExport } from "./LedgerExport";
 import { PagedRegister } from "./PagedRegister";
 import { displayDate, money, type Invoice, type ScreenProps } from "./books";
 import { indiaDate, type PortalCommand, type PortalRecord } from "./portal";
-import { dispatchReview, portalChecks } from "./portalReview";
+import { modes } from "./ewayTransport";
+import {
+  dispatchFields,
+  matchesDispatch,
+  routes,
+  unknownDispatch,
+  dispatchReview,
+  portalChecks,
+} from "./portalReview";
 import { manualGstPortals } from "./gstProvider";
 import "./accounts.css";
 import "./portalRegister.css";
@@ -66,14 +74,6 @@ function registerRows(
         invoice.party.name,
         invoice.party.taxId,
         invoice.shipTo,
-        ...records.flatMap((r) => [
-          r.number,
-          r.ack,
-          r.vehicle,
-          r.reason,
-          r.movement?.dispatchFrom && fullAddress(r.movement.dispatchFrom),
-          r.movement?.shipTo && fullAddress(r.movement.shipTo),
-        ]),
       ]
         .join(" ")
         .toLowerCase();
@@ -119,6 +119,18 @@ const references = [
   { label: "With history", matches: (row: Row) => row.history.length > 0 },
 ];
 
+function referenceMatches(r: PortalRecord, term: string) {
+  return (
+    [
+      r.number,
+      r.ack,
+      r.reason,
+      r.movement?.dispatchFrom && fullAddress(r.movement.dispatchFrom),
+      r.movement?.shipTo && fullAddress(r.movement.shipTo),
+    ].some((value) => value?.toLowerCase().includes(term)) || matchesDispatch(r, "", "", term)
+  );
+}
+
 function exportRows(rows: Row[]) {
   return [
     [
@@ -134,7 +146,7 @@ function exportRows(rows: Row[]) {
       "E-way bill numbers",
       "Issue dates",
       "Valid through",
-      "Vehicles",
+      ...Object.keys(dispatchFields({})),
       "Invoice ship to",
       "Dispatch from (submitted)",
       "Ship to (submitted)",
@@ -150,8 +162,16 @@ function exportRows(rows: Row[]) {
       irn?.number ?? "",
       irn?.date ?? "",
       irn?.ack ?? "",
-      ...(["number", "date", "validThrough", "vehicle"] as const).map((key) =>
+      ...(["number", "date", "validThrough"] as const).map((key) =>
         bills.map((bill) => bill[key] ?? "—").join(" | "),
+      ),
+      ...Object.keys(dispatchFields({})).map((key) =>
+        bills
+          .map((bill) => {
+            const fields = dispatchFields(bill);
+            return fields[key as keyof typeof fields] || "—";
+          })
+          .join(" | "),
       ),
       invoice.shipTo ?? "",
       bills
@@ -179,6 +199,8 @@ function exportRows(rows: Row[]) {
 
 function Register({ books, go, member, busy, route }: ScreenProps) {
   const [info, setInfo] = useState(false);
+  const [movement, setMovement] = useState("");
+  const [mode, setMode] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof filters)[number]>(allInvoices);
   const [reference, setReference] = useState<(typeof references)[number]>(allReferences);
@@ -207,14 +229,36 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
     [all, month],
   );
   const term = query.trim().toLowerCase();
-  const matches = all.filter(
-    (row) =>
-      row.invoice.date.startsWith(month) && row.search.includes(term) && reference.matches(row),
-  );
+  const matches = all.flatMap((row) => {
+    if (!row.invoice.date.startsWith(month) || !reference.matches(row)) return [];
+    const general = row.search.includes(term) || (row.irn && referenceMatches(row.irn, term));
+    if (!movement && !mode && general) return [row];
+    const bills = row.bills.filter(
+      (bill) =>
+        matchesDispatch(bill, movement, mode, "") && (general || referenceMatches(bill, term)),
+    );
+    if (!movement && !mode && (general || row.history.some((r) => referenceMatches(r, term))))
+      return [row];
+    if (!bills.length) return [];
+    return [
+      {
+        ...row,
+        ...dispatchReview(
+          row.invoice,
+          [...bills, ...row.history, ...(row.irn ? [row.irn] : [])],
+          books.company.taxId,
+          currentDate,
+        ),
+      },
+    ];
+  });
   const rows = matches.filter(status.matches);
   const [preview, setPreview] = useState("");
-  const filtered = query || status !== allInvoices || month || reference !== allReferences;
+  const filtered =
+    movement || mode || query || status !== allInvoices || month || reference !== allReferences;
   function clearFilters() {
+    setMovement("");
+    setMode("");
     setQuery("");
     setStatus(allInvoices);
     setReference(allReferences);
@@ -248,8 +292,8 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
           <Input
             unstyled
             type="search"
-            aria-label="Search invoices and references"
-            placeholder="Search invoices and references"
+            aria-label="Search invoices, references, vehicles and transporters"
+            placeholder="Invoice, reference, vehicle or transporter"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -296,6 +340,38 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
           ))}
         </ControlSelect>
       </div>
+      <details className="portal-transport">
+        <summary>{["Transport filters", movement, mode].filter(Boolean).join(" · ")}</summary>
+        <div>
+          <ControlSelect
+            aria-label="Movement type"
+            value={movement}
+            onChange={(e) => setMovement(e.target.value)}
+          >
+            <option value="">All movements</option>
+            {[...routes, unknownDispatch].map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </ControlSelect>
+          <ControlSelect
+            aria-label="Transport mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value)}
+          >
+            <option value="">All modes</option>
+            {[...Object.values(modes), unknownDispatch].map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </ControlSelect>
+          <small>
+            Matches saved e-way bills only. Missing details are not inferred from the vehicle.
+          </small>
+        </div>
+      </details>
       <div className="ac-row">
         <small role="status">
           {rows.length === all.length ? rows.length : rows.length + " of " + all.length}{" "}
@@ -320,7 +396,7 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
         </div>
       )}
       <PagedRegister
-        key={status.label + reference.label + month + term}
+        key={status.label + reference.label + month + term + movement + mode}
         rows={rows}
         label="Portal register pages"
       >
@@ -585,7 +661,7 @@ function PortalGuide({ close }: { close: () => void }) {
 
 type Reference = Pick<
   PortalRecord,
-  "kind" | "number" | "date" | "ack" | "vehicle" | "validThrough" | "movement"
+  "kind" | "number" | "date" | "ack" | "vehicle" | "validThrough" | "movement" | "transport"
 >;
 
 function ReferenceData({ record, invoice }: { record: Reference; invoice: Invoice }) {
@@ -596,7 +672,17 @@ function ReferenceData({ record, invoice }: { record: Reference; invoice: Invoic
         <span>Issued {displayDate(record.date)}</span>
         {record.ack && <span>Ack. {record.ack}</span>}
         {record.validThrough && <span>Valid through {displayDate(record.validThrough)}</span>}
-        {record.vehicle && (
+        {record.kind === "eway" &&
+          Object.entries(dispatchFields(record)).map(
+            ([label, value]) =>
+              value &&
+              !(label === "Movement" && record.movement) && (
+                <span key={label}>
+                  {label} <bdi>{value}</bdi>
+                </span>
+              ),
+          )}
+        {record.kind !== "eway" && record.vehicle && (
           <span>
             Vehicle <bdi>{record.vehicle}</bdi>
           </span>

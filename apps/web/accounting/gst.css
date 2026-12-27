@@ -125,6 +125,95 @@ p.gst-warning svg {
   min-width: 150px;
   white-space: normal;
 }
+.gst-drill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  text-align: left;
+  font-weight: 550;
+  border-radius: 4px;
+}
+.gst-ledger-summary summary {
+  padding: 9px 12px;
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.gst-ledger-summary summary span {
+  float: right;
+  color: var(--dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.gst-ledger-summary summary svg {
+  color: #68d8ad;
+}
+.gst-ledger-summary[open] summary {
+  margin-bottom: 10px;
+}
+.gst-paper tr:has(.gst-drill) {
+  position: relative;
+}
+.gst-drill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.gst-drill svg {
+  flex: none;
+  color: var(--dim);
+}
+.gst-drill:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.gst-drill[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+  color: var(--violet);
+}
+.gst-paper tr[data-selected] {
+  background: #242329;
+}
+.gst-paper .gst-source {
+  background: #131315;
+}
+.gst-paper .gst-source td:first-child {
+  padding-left: 32px;
+  max-width: 360px;
+}
+.gst-source small {
+  display: block;
+}
+.gst-inactive {
+  color: var(--dim);
+  padding-left: 20px;
+}
+.gst-detail :is(th, td):nth-child(2) {
+  text-align: left;
+}
+@media (min-width: 1100px) {
+  .gst .gst-summary {
+    padding: 11px 16px;
+    gap: 7px;
+  }
+  .gst .gst-summary .gst-split {
+    padding-block: 7px;
+  }
+  .gst .gst-columns {
+    padding-block: 8px;
+  }
+  .gst .gst-register {
+    overflow: clip;
+  }
+  .gst .gst-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}
 .gst-held {
   padding: 12px 16px;
 }

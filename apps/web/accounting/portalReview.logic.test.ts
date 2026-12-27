@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { defaultTemplate, emptyDetails, type Invoice } from "./books.ts";
 import { indiaDate, type PortalRecord } from "./portal.ts";
-import { dispatchReview, portalChecks } from "./portalReview.ts";
+import { dispatchFields, matchesDispatch, dispatchReview, portalChecks } from "./portalReview.ts";
 
 const goods = {
   description: "Parts",
@@ -218,4 +218,39 @@ it("flags a changed seller and a matching seller with an invalid GSTIN", () => {
     "Check seller GSTIN",
   );
   expect(dispatchReview(invalid, [irn], taxId, currentDate).stage).toBe("Check seller GSTIN");
+});
+
+it("keeps dispatch criteria on one consignment and leaves legacy records unknown", () => {
+  const transport = {
+    mode: "1",
+    distance: 0,
+    transporterName: "North Freight",
+    transporterId: "AB12",
+  } as const;
+  const road = { vehicle: "KA-01 AB 1234", transport };
+  const rail = { movement: { shipToOnIrn: true }, transport: { mode: "2", distance: 50 } } as const;
+  expect(dispatchFields({ vehicle: road.vehicle })).toMatchObject({
+    Movement: "Not recorded",
+    Mode: "Not recorded",
+  });
+  expect(dispatchFields(road)).toMatchObject({
+    Movement: "Regular",
+    Mode: "Road",
+    Distance: "Automatic",
+  });
+  expect([road, rail].some((r) => matchesDispatch(r, "Bill To / Ship To", "Road", ""))).toBe(false);
+  expect(matchesDispatch(rail, "Bill To / Ship To", "Rail", "")).toBe(true);
+  for (const term of ["ka01ab", "north", "ab12"])
+    expect(matchesDispatch(road, "", "Road", term)).toBe(true);
+  const dispatchFrom = {
+    name: "Depot",
+    address1: "Road",
+    location: "Delhi",
+    pin: "110001",
+    state: "07",
+  };
+  expect(dispatchFields({ movement: { dispatchFrom } }).Movement).toBe("Bill From / Dispatch From");
+  expect(dispatchFields({ movement: { dispatchFrom, shipToOnIrn: true } }).Movement).toBe(
+    "Combination",
+  );
 });

@@ -25,7 +25,15 @@ import {
   gstReport,
   type GstRow,
 } from "./gst.ts";
-import { gstGuides, gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
+import {
+  sectionEntries,
+  codeSources,
+  hsnCsv,
+  gstGuides,
+  gstWorkpapers,
+  gstr1Csv,
+  gstr3bCsv,
+} from "./gstWorkpapers.ts";
 import "./accounts.css";
 import "./gst.css";
 
@@ -158,7 +166,7 @@ function GstGuide({ view }: { view: "Register" | Form | "Advances" }) {
               <>
                 <p>
                   {view === "GSTR-1"
-                    ? "The CSV lists each candidate line and each held document once."
+                    ? "Select a section to see its documents. Expand an HSN and rate to see matching lines grouped by invoice or credit note. Export HSN CSV includes every visible code group across pages. The GSTR-1 CSV lists each candidate line and each held document once."
                     : "Check GSTR-2B separately for input tax review."}
                 </p>
                 <p>
@@ -612,6 +620,169 @@ function AdvanceWorkpaper({ report, gstin, go }: { report: Report; gstin: string
   );
 }
 
+type Papers = ReturnType<typeof gstWorkpapers>;
+
+function CodeReview({ papers, go }: { papers: Papers; go: Go }) {
+  const [filter, setFilter] = useState("");
+  const [limit, setLimit] = useState(25);
+  const [sourceLimit, setSourceLimit] = useState(25);
+  const [key, setKey] = useState("");
+  const codes = filter
+    ? papers.breakdown.filter((code) => code.hsn.length === 4)
+    : papers.breakdown;
+  const selected = codes.find((code) => code.hsn + "/" + code.rate === key);
+  const sources = useMemo(
+    () => (selected ? codeSources(papers, selected) : []),
+    [papers, selected],
+  );
+  return (
+    <section className="gst-codes">
+      <header className="ac-row">
+        <div>
+          <h2>HSN / SAC by rate</h2>
+          <small>
+            {codes.length} {codes.length === 1 ? "group" : "groups"} · B2B candidates net of credit
+            notes
+          </small>
+        </div>
+        <div className="ac-tools">
+          <ControlSelect
+            aria-label="HSN code length"
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              setLimit(25);
+              setKey("");
+            }}
+          >
+            <option value="">All codes</option>
+            <option value="4">Four-digit codes</option>
+          </ControlSelect>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!codes.length}
+            onClick={() =>
+              download(hsnCsv(papers, codes), papers.month, filter ? "hsn-4-digit" : "hsn")
+            }
+          >
+            <Download /> Export HSN CSV
+          </Button>
+        </div>
+      </header>
+      {filter && (
+        <small>
+          Check the required code length against the previous financial year’s aggregate turnover.{" "}
+          <a
+            className="ac-link"
+            href="https://tutorial.gst.gov.in/downloads/news/updated_advisory_hsn_table12_25042025.pdf"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GST Portal guidance <ArrowUpRight size={13} />
+          </a>
+        </small>
+      )}
+      {codes.length ? (
+        <div className="ac-grid gst-paper" tabIndex={0}>
+          <table aria-label="Net B2B candidates by HSN and rate">
+            <thead>
+              <tr>
+                <th>HSN / SAC</th>
+                <th className="ac-num">Rate</th>
+                <th className="ac-num">Pre-tax</th>
+                <th className="ac-num">GST</th>
+              </tr>
+            </thead>
+            {codes.slice(0, limit).map((code) => {
+              const id = code.hsn + "/" + code.rate;
+              return (
+                <tbody key={id}>
+                  <tr data-selected={selected === code || undefined}>
+                    <td>
+                      <button
+                        className="gst-drill"
+                        aria-expanded={selected === code}
+                        aria-label={code.hsn + " at " + code.rate / 100 + "%"}
+                        onClick={() => {
+                          setKey(key === id ? "" : id);
+                          setSourceLimit(25);
+                        }}
+                      >
+                        <ChevronRight size={14} aria-hidden />
+                        {code.hsn}
+                      </button>
+                    </td>
+                    <td className="ac-num">{code.rate / 100}%</td>
+                    <td className="ac-num">{amount(code.subtotal)}</td>
+                    <td className="ac-num">{amount(code.tax)}</td>
+                  </tr>
+                  {selected === code && (
+                    <>
+                      <tr className="gst-source">
+                        <td colSpan={4}>
+                          <small>
+                            {sources.length} {sources.length === 1 ? "document" : "documents"} ·
+                            Amounts include only matching lines
+                          </small>
+                        </td>
+                      </tr>
+                      {sources.slice(0, sourceLimit).map(({ row, subtotal, tax, count }) => (
+                        <tr key={row.doc.id} className="gst-source">
+                          <td>
+                            <InlineButton
+                              onClick={() =>
+                                go(
+                                  row.note
+                                    ? { page: "notes", id: row.note.id }
+                                    : { page: "invoice", id: row.invoice.id },
+                                )
+                              }
+                            >
+                              <bdi>{row.doc.number}</bdi>
+                              <ArrowUpRight size={13} />
+                            </InlineButton>
+                            <small>
+                              {displayDate(row.doc.date)} · <bdi>{row.invoice.party.name}</bdi>
+                            </small>
+                          </td>
+                          <td className="ac-num">
+                            {count} {count === 1 ? "line" : "lines"}
+                          </td>
+                          <td className="ac-num">{amount(subtotal)}</td>
+                          <td className="ac-num">{amount(tax)}</td>
+                        </tr>
+                      ))}
+                      {sources.length > sourceLimit && (
+                        <tr>
+                          <td colSpan={4}>
+                            <InlineButton onClick={() => setSourceLimit(sourceLimit + 25)}>
+                              Show more documents
+                            </InlineButton>
+                          </td>
+                        </tr>
+                      )}
+                    </>
+                  )}
+                </tbody>
+              );
+            })}
+          </table>
+          {codes.length > limit && (
+            <div className="gst-more">
+              <Button variant="outline" onClick={() => setLimit(limit + 25)}>
+                Show more codes
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <small>No four-digit codes in these B2B candidates.</small>
+      )}
+    </section>
+  );
+}
+
 function Workpaper({
   report,
   gstin,
@@ -625,7 +796,7 @@ function Workpaper({
 }) {
   const papers = useMemo(() => gstWorkpapers(report, gstin), [report, gstin]);
   const [limit, setLimit] = useState(25);
-  const [codeLimit, setCodeLimit] = useState(25);
+  const [selected, setSelected] = useState("");
   const [open, setOpen] = useState("");
   const salesOnly = form === "GSTR-1";
   const groups = salesOnly ? papers.gstr1 : papers.gstr3b;
@@ -635,19 +806,25 @@ function Workpaper({
   const exportCsv = salesOnly ? gstr1Csv : gstr3bCsv;
   const [reason, setReason] = useState("");
   const [search, setSearch] = useState("");
+  const section = groups.find((group) => group.label === selected && group.count);
+  const scope = section ? sectionEntries(papers, section) : held;
   const reasonCounts = new Map<string, number>();
-  for (const entry of held) {
+  for (const entry of scope) {
     for (const issue of new Set(entry.reasons)) {
       reasonCounts.set(issue, (reasonCounts.get(issue) ?? 0) + 1);
     }
   }
   const activeReason = reasonCounts.has(reason) ? reason : "";
-  const matches = held.filter(
+  const matches = scope.filter(
     ({ row, reasons }) =>
       (!activeReason || reasons.includes(activeReason)) &&
       (!search || filterGst([row], "", "", search).length > 0),
   );
-  function filterHeld(issue: string, query: string) {
+  function selectSection(label: string) {
+    setSelected(selected === label ? "" : label);
+    filterSection("", "");
+  }
+  function filterSection(issue: string, query: string) {
     setReason(issue);
     setSearch(query);
     setLimit(25);
@@ -670,7 +847,10 @@ function Workpaper({
         <div>
           <h2>{form} workpaper</h2>
           <small>
-            {report.month} · {papers.gstin || "Missing company GSTIN"} · Offline review only
+            {report.month} · {papers.gstin || "Missing company GSTIN"} ·{" "}
+            {salesOnly
+              ? "Taxable B2B sales and registered credit notes"
+              : "Net B2B sales and book purchases"}
           </small>
         </div>
         <Button
@@ -681,11 +861,6 @@ function Workpaper({
           <Download /> Export {form} CSV
         </Button>
       </header>
-      <p>
-        {salesOnly
-          ? "Taxable B2B sales and registered credit notes"
-          : "Net outward figures cover B2B candidates only. Purchases are book amounts."}
-      </p>
       {(papers.salesGap || (!salesOnly && papers.purchasesGap)) && (
         <p className="gst-warning">
           <TriangleAlert size={15} aria-hidden />
@@ -715,8 +890,22 @@ function Workpaper({
           </thead>
           <tbody>
             {groups.map((group) => (
-              <tr key={group.label}>
-                <td>{group.label}</td>
+              <tr key={group.label} data-selected={section === group || undefined}>
+                <td>
+                  {group.count ? (
+                    <button
+                      type="button"
+                      className="gst-drill"
+                      aria-expanded={section === group}
+                      onClick={() => selectSection(group.label)}
+                    >
+                      <ChevronRight size={14} aria-hidden />
+                      {group.label}
+                    </button>
+                  ) : (
+                    <span className="gst-inactive">{group.label}</span>
+                  )}
+                </td>
                 <td className="ac-num">{group.count}</td>
                 {amounts.map(([key]) => (
                   <td className="ac-num" key={key}>
@@ -728,7 +917,76 @@ function Workpaper({
           </tbody>
         </table>
       </div>
-      <small>Held documents excluded · No credit eligibility or tax payable calculation</small>
+      <small>
+        Held documents are excluded from candidates · No credit eligibility or tax payable
+        calculation
+      </small>
+      {scope.length > 0 && (
+        <section className="gst-register">
+          <header className="gst-held">
+            <div className="ac-row">
+              <h2>{section ? section.label : held.length + " held for review"}</h2>
+              {section && (
+                <InlineButton onClick={() => selectSection("")}>Close section</InlineButton>
+              )}
+              <small aria-live="polite">
+                {matches.length} of {scope.length} match · Filters only affect this list
+              </small>
+            </div>
+            <div className="gst-filters gst-held-filters">
+              {reasonCounts.size > 0 && (
+                <ControlSelect
+                  aria-label="Reason held for review"
+                  value={activeReason}
+                  onChange={(e) => filterSection(e.target.value, search)}
+                >
+                  <option value="">All hold reasons</option>
+                  {Array.from(reasonCounts, ([issue, count]) => (
+                    <option key={issue} value={issue}>
+                      ({count}) {issue}
+                    </option>
+                  ))}
+                </ControlSelect>
+              )}
+              <label className="ac-search">
+                <Search size={15} />
+                <Input
+                  unstyled
+                  type="search"
+                  aria-label="Search workpaper documents"
+                  placeholder="Number, party, GSTIN, HSN"
+                  value={search}
+                  onChange={(e) => filterSection(activeReason, e.target.value)}
+                />
+              </label>
+              {(activeReason || search) && (
+                <Button size="sm" variant="outline" onClick={() => filterSection("", "")}>
+                  Clear filters
+                </Button>
+              )}
+            </div>
+          </header>
+          {!matches.length && <p className="gst-held">No documents match these filters.</p>}
+          {matches.length > 0 && <ColumnHead />}
+          {matches.slice(0, limit).map(({ row, reasons }) => (
+            <DocumentRow
+              key={row.doc.id}
+              row={row}
+              go={go}
+              issues={reasons}
+              expanded={open === row.doc.id}
+              toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+            />
+          ))}
+          {matches.length > limit && (
+            <div className="gst-more">
+              <Button variant="outline" onClick={() => setLimit(limit + 25)}>
+                Show more documents
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
       <div className="ac-row">
         <a className="ac-link" href={gstGuides[form]} target="_blank" rel="noreferrer">
           GST Portal guide <ArrowUpRight size={14} />
@@ -751,104 +1009,7 @@ function Workpaper({
           </Button>
         )}
       </div>
-      {salesOnly && papers.breakdown.length > 0 && (
-        <section className="gst-codes">
-          <header className="ac-row">
-            <h2>HSN / SAC by rate</h2>
-            <small>{papers.breakdown.length} groups · B2B candidates net of credit notes</small>
-          </header>
-          <div className="ac-grid gst-paper" tabIndex={0}>
-            <table aria-label="Net B2B candidates by HSN and rate">
-              <thead>
-                <tr>
-                  <th>HSN / SAC</th>
-                  <th className="ac-num">Rate</th>
-                  <th className="ac-num">Pre-tax</th>
-                  <th className="ac-num">GST</th>
-                </tr>
-              </thead>
-              <tbody>
-                {papers.breakdown.slice(0, codeLimit).map((item) => (
-                  <tr key={item.hsn + "/" + item.rate}>
-                    <td>{item.hsn}</td>
-                    <td className="ac-num">{item.rate / 100}%</td>
-                    <td className="ac-num">{amount(item.subtotal)}</td>
-                    <td className="ac-num">{amount(item.tax)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {papers.breakdown.length > codeLimit && (
-              <div className="gst-more">
-                <Button variant="outline" onClick={() => setCodeLimit(codeLimit + 25)}>
-                  Show more codes
-                </Button>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-      {held.length > 0 && (
-        <section className="gst-register">
-          <header className="gst-held">
-            <div className="ac-row">
-              <h2>{held.length} held for review</h2>
-              <small aria-live="polite">
-                {matches.length} of {held.length} match · Filters only affect this list
-              </small>
-            </div>
-            <div className="gst-filters gst-held-filters">
-              <ControlSelect
-                aria-label="Reason held for review"
-                value={activeReason}
-                onChange={(e) => filterHeld(e.target.value, search)}
-              >
-                <option value="">All hold reasons</option>
-                {Array.from(reasonCounts, ([issue, count]) => (
-                  <option key={issue} value={issue}>
-                    ({count}) {issue}
-                  </option>
-                ))}
-              </ControlSelect>
-              <label className="ac-search">
-                <Search size={15} />
-                <Input
-                  unstyled
-                  type="search"
-                  aria-label="Search held documents"
-                  placeholder="Number, party, GSTIN, HSN"
-                  value={search}
-                  onChange={(e) => filterHeld(activeReason, e.target.value)}
-                />
-              </label>
-              {(activeReason || search) && (
-                <Button size="sm" variant="outline" onClick={() => filterHeld("", "")}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
-          </header>
-          {!matches.length && <p className="gst-held">No held documents match these filters.</p>}
-          {matches.length > 0 && <ColumnHead />}
-          {matches.slice(0, limit).map(({ row, reasons }) => (
-            <DocumentRow
-              key={row.doc.id}
-              row={row}
-              go={go}
-              issues={reasons}
-              expanded={open === row.doc.id}
-              toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
-            />
-          ))}
-          {matches.length > limit && (
-            <div className="gst-more">
-              <Button variant="outline" onClick={() => setLimit(limit + 25)}>
-                Show more documents
-              </Button>
-            </div>
-          )}
-        </section>
-      )}
+      {salesOnly && papers.breakdown.length > 0 && <CodeReview papers={papers} go={go} />}
     </>
   );
 }
@@ -866,6 +1027,15 @@ export function GstPage({ books, go, route }: ScreenProps) {
   const advanceCount = report.advances.reduce((sum, group) => sum + group.rows.length, 0);
   const hasLedgerActivity = [report.sale, report.purchase].some(
     (side) => side.ledgerBase !== 0n || side.ledgerTax !== 0n,
+  );
+  const balanced = [report.sale, report.purchase].every(
+    (side) => side.subtotal === side.ledgerBase && side.tax === side.ledgerTax,
+  );
+  const overview = (
+    <div className="gst-summaries">
+      <Summary sales data={report.sale} go={go} />
+      <Summary sales={false} data={report.purchase} go={go} />
+    </div>
   );
   return (
     <div className="ac gst">
@@ -896,10 +1066,20 @@ export function GstPage({ books, go, route }: ScreenProps) {
           </ControlSelect>
         </div>
       </header>
-      <div className="gst-summaries">
-        <Summary sales data={report.sale} go={go} />
-        <Summary sales={false} data={report.purchase} go={go} />
-      </div>
+      {balanced && report.rows.length > 0 && (view === "GSTR-1" || view === "GSTR-3B") ? (
+        <details className="gst-ledger-summary" key={month}>
+          <summary>
+            Ledger totals · Output GST {amount(report.sale.tax)} · Input GST{" "}
+            {amount(report.purchase.tax)}{" "}
+            <span>
+              <Check size={14} aria-hidden /> Register matches ledger
+            </span>
+          </summary>
+          {overview}
+        </details>
+      ) : (
+        overview
+      )}
       {report.rows.some((r) => !r.posted) && (
         <p className="gst-warning">
           <TriangleAlert size={15} aria-hidden />* Missing postings use the document date. Check

@@ -2,7 +2,14 @@ import { expect, it } from "vite-plus/test";
 import type { Advance } from "./advances.ts";
 import { defaultTemplate, emptyDetails, type Invoice, type Posting } from "./books.ts";
 import { filterGst, gstAdvanceCsv, gstCheckCounts, gstCsv, gstReport } from "./gst.ts";
-import { gstWorkpapers, gstr1Csv, gstr3bCsv } from "./gstWorkpapers.ts";
+import {
+  codeSources,
+  gstWorkpapers,
+  gstr1Csv,
+  gstr3bCsv,
+  hsnCsv,
+  sectionEntries,
+} from "./gstWorkpapers.ts";
 import type { Note } from "./notes.ts";
 
 const invoice: Invoice = {
@@ -71,10 +78,52 @@ function post(doc: Invoice, adjustment?: Note): Posting[] {
   }));
 }
 
+it("holds both duplicate sales across posting months only within one registration and issue year", () => {
+  const earlier = { ...invoice, id: "earlier", date: "2025-04-01", number: "inv-1" };
+  const next = { ...invoice, id: "next", date: "2026-04-01" };
+  const other = {
+    ...invoice,
+    id: "other",
+    company: { ...invoice.company, taxId: invoice.party.taxId },
+  };
+  const purchase: Invoice = { ...invoice, id: "purchase", kind: "purchase" };
+  const invoices = [invoice, earlier, next, other, purchase];
+  const books = {
+    invoices,
+    notes: [{ ...note, number: invoice.number }],
+    postings: [...invoices.flatMap((i) => post(i)), ...post(invoice, note)],
+  };
+  const duplicates = filterGst(gstReport(books).rows, "", "Document", "");
+  expect(duplicates.map((r) => r.doc.id)).toEqual(["i", "earlier"]);
+  const secondNote = { ...note, id: "another-note", number: invoice.number, date: "2026-05-01" };
+  const notes = [...books.notes, secondNote];
+  expect(
+    filterGst(gstReport({ ...books, notes }, "2026-04").rows, "", "Document", "").map(
+      (r) => r.doc.id,
+    ),
+  ).toEqual([note.id]);
+  expect(
+    filterGst(
+      gstReport({ ...books, notes: [...books.notes, { ...secondNote, reversed: true }] }, "2026-04")
+        .rows,
+      "",
+      "Document",
+      "",
+    ),
+  ).toEqual([]);
+  for (const month of ["2025-04", "2026-03"]) {
+    const papers = gstWorkpapers(gstReport(books, month), invoice.company.taxId);
+    expect(papers.salesGap).toBe(false);
+    expect(papers.gstr1[0]?.count).toBe(0);
+    expect(gstr1Csv(papers)).toContain("Duplicate invoice number");
+  }
+});
+
 it("isolates invalid lines while preserving recorded totals and filtering address gaps", () => {
   const broken = {
     ...invoice,
     id: "broken",
+    number: "INV-2",
     items: [{ ...invoice.items[0]!, quantity: -1 }],
     party: { ...invoice.party, address: "" },
   };
@@ -153,6 +202,12 @@ it("keeps issue and return periods independent and respects frozen rounding on l
   expect(papers.negativeOutward).toBe(true);
   expect(gstr3bCsv(papers)).toContain("Negative outward amounts");
   expect(papers.breakdown).toEqual([{ hsn: "8708", rate: 500, subtotal: -26n, tax: -1n }]);
+  expect(codeSources(papers, papers.breakdown[0]!)).toMatchObject([
+    { count: 1, subtotal: -13n, tax: -1n },
+    { count: 1, subtotal: -13n, tax: 0n },
+  ]);
+  expect(sectionEntries(papers, papers.gstr3b[0]!)).toHaveLength(2);
+  expect(hsnCsv(papers, papers.breakdown)).toContain('"8708","5","-0.26","-0.01"');
   expect(gstr1Csv(papers)).toContain('"CN1","2026-04-01","INV-1"');
   expect(gstr3bCsv(papers)).toContain('"2","-0.26","0.00","0.00","-0.01","0.00","-0.01"');
   expect(() => gstWorkpapers(gstReport(books), invoice.company.taxId)).toThrow("posting month");
@@ -306,7 +361,7 @@ it("leaves legacy or contradictory tax unallocated and flags incomplete snapshot
     items: [{ ...invoice.items[0]!, hsn: "" }],
   };
   const result = gstReport({
-    invoices: [bad, { ...invoice, id: "bad", taxMode: "none", total: 30 }],
+    invoices: [bad, { ...invoice, id: "bad", number: "INV-2", taxMode: "none", total: 30 }],
     notes: [],
     postings: [],
   });
@@ -430,6 +485,15 @@ it("keeps HSN rates distinct, totals each sale once in CSV and excludes purchase
   ]);
   expect(papers.gstr3b[0]).toMatchObject({ count: 1, subtotal: 139n, tax: 20n });
   expect(papers.gstr3b[1]).toMatchObject({ count: 2, subtotal: 26n, igst: 1n });
+  expect(codeSources(papers, papers.breakdown[1]!)).toMatchObject([
+    { count: 1, subtotal: 100n, tax: 18n },
+  ]);
+  expect(
+    sectionEntries(papers, papers.gstr3b[1]!)
+      .map((e) => e.row.type)
+      .sort(),
+  ).toEqual(["Bill", "Debit note"]);
+  expect(hsnCsv(papers, papers.breakdown.slice(1))).not.toContain('"8708","5",');
   const csv = gstr1Csv(papers);
   expect(csv.split("\r\n")).toHaveLength(3);
   expect(csv.match(/"1\.59"/g)).toHaveLength(1);

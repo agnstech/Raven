@@ -237,7 +237,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "GST review GSTR-1 GSTR-3B HSN SAC GSTIN e-invoice IRP IRN CGST SGST IGST",
     page: "gst",
     steps:
-      "Ask Chat “Check GST last month” or choose a posting month in GST review. Compare ledger totals. Register → Flagged or a specific check. CSV covers all matches. Monthly totals stay fixed. Check Advances and GSTR-2B. Export GSTR-1 or GSTR-3B workpapers. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
+      "Ask Chat “Check GST last month” or choose a posting month in GST review. Compare ledger totals. Register → Flagged or a specific check. CSV covers all matches. Select a GSTR-1 or GSTR-3B section to inspect its documents. Expand an HSN by rate or export the filtered HSN CSV. Check Advances and GSTR-2B. Export GSTR-1 or GSTR-3B workpapers. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
   },
   {
     title: "Generate or cancel an e-way bill",
@@ -253,7 +253,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "e-invoice eway portal IRN GSTIN offline reference acknowledgement vehicle cancellation",
     page: "portal",
     steps:
-      "E-invoice & e-way bills → filter by invoice month → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Marking inactive does not cancel a bill on the portal.",
+      "E-invoice & e-way bills → search by vehicle or transporter, or use Transport filters for movement and mode → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Marking inactive does not cancel a bill on the portal.",
   },
   {
     title: "Match GSTR-2B",
@@ -261,7 +261,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "GST match GSTR2B ITC input tax credit B2B supplier purchase reconciliation mismatch CSV follow up reviewed",
     page: "gstrmatch",
     steps:
-      "GSTR-2B matching → Statement month → Open. Use regular B2B CSV or complete GSTR-2B JSON with invoice amounts and supplier summaries. Check recipient GSTIN and month. Match by supplier GSTIN, bill number and April–March FY. Expand discrepancies → Follow up or Reviewed. Reviews stay in this tab. Export filtered CSV before replacing, clearing, locking or reloading.",
+      "GSTR-2B matching → Statement month → Open. Use regular B2B CSV or complete GSTR-2B JSON with invoice amounts and supplier summaries. Check recipient GSTIN and month. Match by supplier GSTIN, bill number and April–March FY. Expand discrepancies → Follow up or Reviewed. Select one supplier for a Follow-up CSV of open issues without internal notes. Reviews stay in this tab. Export filtered CSV before replacing, clearing, locking or reloading.",
   },
   {
     title: "Apply or refund an advance",

@@ -29,6 +29,7 @@ type Status = {
     date: string;
     validThrough: string;
     existing: boolean;
+    transport?: Transport;
     vehicle?: string;
   };
 };
@@ -161,6 +162,7 @@ export function EwayBill({ p, invoice, irn, from }: Props) {
         date,
         validThrough,
         ...(vehicle && { vehicle }),
+        ...(receipt.existing === false && receipt.transport && { transport: receipt.transport }),
         ...(!receipt.existing &&
           (dispatchFrom || shipTo || shipToOnIrn) && {
             movement: {

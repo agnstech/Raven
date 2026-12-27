@@ -2,60 +2,10 @@ import { inspectGstin } from "../../gstin.ts";
 import { indiaDate } from "../../portal.ts";
 import type { LocalAccess } from "../access.ts";
 import { gstConfigured, lookupGstin } from "../gstLookup.ts";
-import { Problem, shipmentAddresses } from "../ledger.ts";
+import { Problem, shipmentAddresses, shipmentTransport } from "../ledger.ts";
 import type { Workspace } from "../workspace.ts";
 import { windowsProtection } from "../windowsProtection.ts";
 import { verifyKey, lookup, generateFromIrn, cancelEway } from "./gstinApi.ts";
-
-function optionalText(value: unknown, limit: number) {
-  if (value === undefined) return;
-  if (typeof value !== "string" || value.length > limit || /\p{Cc}/u.test(value))
-    throw new Problem("Check the transport details.");
-  return value.trim() || undefined;
-}
-
-function transport(data: Record<string, unknown>, invoiceDate: string, today: string) {
-  const { mode = "1", vehicleType = "R" } = data;
-  if (mode !== "1" && mode !== "2" && mode !== "3" && mode !== "4")
-    throw new Problem("Choose road, rail, air or ship.");
-  const vehicle = optionalText(data.vehicle, 32)?.toUpperCase().replace(/[ -]/g, "");
-  if (vehicleType !== "R" && vehicleType !== "O")
-    throw new Problem("Choose regular or over-dimensional transport.");
-  if (mode === "1") {
-    if (!vehicle || !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{6,15}$/.test(vehicle))
-      throw new Problem("Enter a valid road vehicle number.");
-  } else if (vehicle || data.vehicleType !== undefined) {
-    throw new Problem("Vehicle details apply only to road transport.");
-  }
-  const transporterId = optionalText(data.transporterId, 15)?.toUpperCase();
-  if (transporterId && inspectGstin(transporterId).kind !== "standard")
-    throw new Problem("Enter a valid transporter GSTIN.");
-  const transporterName = optionalText(data.transporterName, 100);
-  if (transporterName && (transporterName.length < 3 || transporterName.includes('"')))
-    throw new Problem("Enter a transporter name of 3 to 100 characters without double quotes.");
-  const documentNo = optionalText(data.documentNo, 15);
-  const documentDate = optionalText(data.documentDate, 10);
-  if ((mode !== "1" || documentNo || documentDate) && (!documentNo || !documentDate))
-    throw new Problem("Enter both the transport document number and date.");
-  if (documentNo && !/^[A-Za-z0-9/-]+$/.test(documentNo))
-    throw new Problem("Use letters, digits, slashes or hyphens in the transport document number.");
-  if (
-    documentDate &&
-    (!/^\d{4}-\d{2}-\d{2}$/.test(documentDate) ||
-      documentDate < invoiceDate ||
-      documentDate > today ||
-      !Number.isFinite(Date.parse(documentDate)) ||
-      new Date(documentDate).toISOString().slice(0, 10) !== documentDate)
-  )
-    throw new Problem("Enter a transport document date from the invoice date through today.");
-  return {
-    mode,
-    ...(mode === "1" && vehicle && ({ vehicle, vehicleType } as const)),
-    ...(transporterId && { transporterId }),
-    ...(transporterName && { transporterName }),
-    ...(documentNo && documentDate && { documentNo, documentDate }),
-  } as const;
-}
 
 function fields(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -326,20 +276,16 @@ export function gstService(
       throw new Problem("Review the GSTIN and approve this live request.", 403);
     if (data.revision !== books.revision)
       throw new Problem("Refresh and review this invoice again.", 409);
-    const { username, password, distance } = data;
-    const shipment = transport(data, invoice.date, today);
+    const { username, password } = data;
+    const shipment = shipmentTransport(data, invoice.date, today);
     if (
       typeof username !== "string" ||
       !/^[!-~]{1,128}$/.test(username) ||
       typeof password !== "string" ||
-      !/^[!-~]{1,256}$/.test(password) ||
-      typeof distance !== "number" ||
-      !Number.isInteger(distance) ||
-      distance < 0 ||
-      distance > 4000
+      !/^[!-~]{1,256}$/.test(password)
     )
-      throw new Problem("Check your e-invoice API credentials and distance.");
-    const addresses = shipmentAddresses(data, invoice, distance);
+      throw new Problem("Check your e-invoice API credentials.");
+    const addresses = shipmentAddresses(data, invoice, shipment.distance);
     if (
       submitting.has(irn) ||
       (previous !== undefined && (!pending || data.checkedPortal !== true))
@@ -357,7 +303,7 @@ export function gstService(
       const result = await api
         .generateFromIrn(
           token,
-          { gstin, username, password, ...shipment, ...addresses, irn, distance },
+          { gstin, username, password, ...shipment, ...addresses, irn },
           beginDispatch(irn),
         )
         .catch(() => {
@@ -369,8 +315,11 @@ export function gstService(
           409,
         );
       const receipt = {
-        ...result,
-        ...(!result.existing && addresses),
+        number: result.number,
+        date: result.date,
+        validThrough: result.validThrough,
+        existing: result.existing,
+        ...(!result.existing && { ...addresses, transport: shipment }),
         ...(!result.existing && shipment.vehicle && { vehicle: shipment.vehicle }),
       };
       const encrypted = await protection

@@ -5,6 +5,10 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.gm h1 {
+  font-size: 23px;
+  font-weight: 610;
+}
 .gm .gm-month {
   display: flex;
   align-items: center;
@@ -373,4 +377,18 @@
   .gm .gm-month {
     flex-wrap: wrap;
   }
+}
+
+.gm-supplier {
+  display: grid;
+  grid-template-columns: minmax(0, 390px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.gm-supplier > :first-child {
+  min-width: 0;
+  width: 100%;
+}
+.gm-supplier small {
+  color: var(--dim);
 }

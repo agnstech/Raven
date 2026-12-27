@@ -504,6 +504,7 @@ NodeTest.test(
         validThrough: indiaDay(-1),
         existing: false,
         vehicle: details.vehicle,
+        transport: { mode: "1", distance: 0, vehicle: details.vehicle, vehicleType: "R" },
         dispatchFrom,
         shipTo,
       },

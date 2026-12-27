@@ -158,6 +158,39 @@ NodeTest.test("malformed portal numbers, dates and optional fields leave books i
   }
 });
 
+NodeTest.test(
+  "the register keeps only validated shipment fields and leaves manual bills alone",
+  (t) => {
+    const { company, document, ledger, rejects, save } = setup(t);
+    const books = document(company());
+    const id = books.invoices[0]!.id;
+    const transport = {
+      mode: "2",
+      distance: 128,
+      transporterId: "29ACGPI2251K1ZJ",
+      transporterName: "Rail Carrier",
+      documentNo: "RR/42",
+      documentDate: invoiceDate,
+    } as const;
+    rejects(books, { ...irn(id), transport });
+    rejects(books, { ...eway(id), transport, vehicle: "KA01AB1234" });
+    rejects(books, { ...eway(id), transport: { ...transport, distance: 4001 } });
+    rejects(books, { ...eway(id), transport: { ...transport, documentNo: "" } });
+    const submitted = { ...transport, password: "secret", extra: true };
+    const saved = save(books, { ...eway(id), transport: submitted });
+    const manual = save(saved, { ...eway(id, longerEwayNumber), vehicle: "KA01AB1234" });
+    const records = ledger.read(manual.company!.id).portalRecords!;
+    NodeAssert.deepEqual(
+      records.find((entry) => entry.number === ewayNumber)?.transport,
+      transport,
+    );
+    NodeAssert.equal(
+      records.find((entry) => entry.number === longerEwayNumber)?.transport,
+      undefined,
+    );
+  },
+);
+
 NodeTest.test("active references block void and retirement preserves duplicate history", (t) => {
   const { company, document, rejects, save } = setup(t);
   const original = document(document(company()));
