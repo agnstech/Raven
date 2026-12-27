@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronRight, LockKeyhole, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  LockKeyhole,
+  Search,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { Input } from "~/components/ui/input";
 import { Modal } from "./Common";
 import { displayDate, today, type ScreenProps } from "./books";
 import { indiaDate } from "./portal";
 import { formatPaise } from "./financialStatements";
-import { controlQueue, type Queue } from "./controlQueue";
+import { ControlBoard } from "./ControlBoard";
+import { ControlSelect } from "./ControlSelect";
+import { controlQueue, type Queue, type Task } from "./controlQueue";
 import { previousMonth } from "./monthClose";
 import { ApprovalQueue } from "./ApprovalQueue";
 import { loadStatus } from "./BackupStatus";
@@ -53,6 +62,7 @@ function Protection({ go }: Pick<ScreenProps, "go">) {
   );
 }
 
+const all = "All actions";
 function WorkList({
   groups,
   go,
@@ -62,107 +72,136 @@ function WorkList({
   go: ScreenProps["go"];
   initial: string;
 }) {
-  const [selection, select] = useState(initial);
+  const [selection, select] = useState(initial || all);
   const [query, search] = useState("");
   const [offset, move] = useState(0);
-  const current =
-    groups.find((g) => g.label === selection) ?? groups.find((g) => g.rows.length) ?? groups[0]!;
   const term = query.trim().toLowerCase();
+  const options = useMemo(() => {
+    const forecast = groups.find((g) => g.label === "30-day forecast");
+    return forecast
+      ? [
+          ...groups,
+          { label: "Expected receipts", rows: forecast.rows.filter((r) => r.kind === "sale") },
+          { label: "Expected payments", rows: forecast.rows.filter((r) => r.kind === "purchase") },
+        ]
+      : groups;
+  }, [groups]);
+  const entries = useMemo(() => {
+    const current = options.find((g) => g.label === selection);
+    if (current) return current.rows.map((row) => ({ row, label: current.label }));
+    const result: { row: Task; label: string }[] = [];
+    let available = groups.filter((g) => g.label !== "30-day forecast" && g.rows.length);
+    for (let i = 0; available.length; i++) {
+      for (const g of available) result.push({ row: g.rows[i]!, label: g.label });
+      available = available.filter((g) => g.rows.length > i + 1);
+    }
+    return result;
+  }, [options, selection, groups]);
   const rows = useMemo(
     () =>
       term
-        ? current.rows.filter((r) =>
-            (r.name + " " + r.detail + " " + r.value).toLowerCase().includes(term),
+        ? entries.filter(({ row: r, label }) =>
+            [label, r.name, r.detail, r.value].join(" ").toLowerCase().includes(term),
           )
-        : current.rows,
-    [current, term],
+        : entries,
+    [entries, term],
   );
   const start = offset >= rows.length ? 0 : offset;
   const end = Math.min(start + 25, rows.length);
   return (
-    <div className="cc-work">
-      <div role="group" aria-label="Review categories" className="cc-list">
-        {groups.map((g) => (
-          <button
-            key={g.label}
-            aria-pressed={current === g}
-            onClick={() => {
-              select(g.label);
+    <section className="cc-work" id="cc-work" tabIndex={-1}>
+      <header className="ac-row">
+        <h2>
+          Action list <span>{rows.length.toLocaleString("en-IN")}</span>
+        </h2>
+        <div className="ac-tools">
+          <label className="ac-search">
+            <Search size={15} />
+            <Input
+              unstyled
+              type="search"
+              placeholder="Search actions"
+              aria-label="Search actions"
+              value={query}
+              onChange={(e) => {
+                search(e.target.value);
+                move(0);
+              }}
+            />
+          </label>
+          <ControlSelect
+            aria-label="Action category"
+            value={selection}
+            onChange={(e) => {
+              select(e.target.value);
               search("");
               move(0);
             }}
           >
-            <span>{g.label}</span>
-            <span>{g.rows.length.toLocaleString("en-IN")}</span>
-          </button>
-        ))}
-      </div>
-      <div className="cc-results">
-        <header className="ac-row">
-          <h2>{current.label}</h2>
-          <Input
-            type="search"
-            className="max-w-52"
-            placeholder="Filter this list"
-            aria-label={"Filter " + current.label}
-            value={query}
-            onChange={(e) => {
-              search(e.target.value);
-              move(0);
-            }}
-          />
-        </header>
-        {!rows.length ? (
-          <div className="cc-empty">
-            <strong>{term ? "No matching entries" : "Nothing to review here"}</strong>
-            <small>
-              {term
-                ? "Try another name, detail or amount."
-                : "Choose another category to continue."}
-            </small>
-          </div>
-        ) : (
-          <>
-            {rows.slice(start, end).map((r) => (
-              <button
-                className="cc-entry"
-                key={JSON.stringify([r.route, r.detail, r.name])}
-                onClick={() => go(r.route)}
-              >
-                <span>
-                  <strong>{r.name}</strong>
-                  <small>{r.detail}</small>
-                </span>
-                <span>{r.value}</span>
-                <ChevronRight size={15} />
-              </button>
+            <option value={all}>{all}</option>
+            {options.map((g) => (
+              <option key={g.label} value={g.label}>
+                {g.label} ({g.rows.length})
+              </option>
             ))}
-            {rows.length > 25 && (
-              <div className="ac-row p-3">
-                <small>
-                  {start + 1}–{end} of {rows.length.toLocaleString("en-IN")}
-                </small>
-                <div className="ac-tools">
-                  <button className="ac-btn" disabled={!start} onClick={() => move(start - 25)}>
-                    Previous
-                  </button>
-                  <button
-                    className="ac-btn"
-                    disabled={end === rows.length}
-                    onClick={() => move(end)}
-                  >
-                    Next
-                  </button>
-                </div>
+          </ControlSelect>
+        </div>
+      </header>
+      {!rows.length ? (
+        <div className="cc-empty">
+          <strong>{term ? "No matching actions" : "Nothing to review here"}</strong>
+          <small>
+            {term
+              ? "Try another name, detail or amount."
+              : selection === all
+                ? "There are no open items in this view."
+                : "Choose another category to continue."}
+          </small>
+        </div>
+      ) : (
+        <>
+          <div className="cc-columns" aria-hidden="true">
+            <span>Category</span>
+            <span>Party or item</span>
+            <span>Details</span>
+            <span>Amount or status</span>
+          </div>
+          {rows.slice(start, end).map(({ row: r, label }, i) => (
+            <button
+              className="cc-entry"
+              key={label + ":" + JSON.stringify(r.route) + ":" + (i + start)}
+              onClick={() => go(r.route)}
+            >
+              <span>{label}</span>
+              <strong>{r.name}</strong>
+              <small>
+                {r.overdue && <span className="cc-late">Overdue</span>}
+                {r.detail}
+              </small>
+              <span>{r.value}</span>
+              <ChevronRight size={14} />
+            </button>
+          ))}
+          {rows.length > 25 && (
+            <div className="ac-row p-3">
+              <small>
+                {start + 1}–{end} of {rows.length.toLocaleString("en-IN")}
+              </small>
+              <div className="ac-tools">
+                <button className="ac-btn" disabled={!start} onClick={() => move(start - 25)}>
+                  Previous
+                </button>
+                <button className="ac-btn" disabled={end === rows.length} onClick={() => move(end)}>
+                  Next
+                </button>
               </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
-
 export default function ControlCentre(p: ScreenProps & { stale: boolean }) {
   const { books, route, go, member, stale } = p;
   const [clock, tick] = useState(() => Date.now());
@@ -321,40 +360,22 @@ export default function ControlCentre(p: ScreenProps & { stale: boolean }) {
           </small>
         </>
       ) : (
-        <>
-          <div className="cc-metrics">
-            <button onClick={() => go({ page: "ledger" })}>
-              <small>Cash &amp; bank today</small>
-              <strong>{formatPaise(forecast.opening)}</strong>
-            </button>
-            <button onClick={() => choose({ label: "30-day forecast", key: selection.key + 1 })}>
-              <small>Receipts · 30 days</small>
-              <strong>{formatPaise(forecast.receipts)}</strong>
-            </button>
-            <button onClick={() => choose({ label: "30-day forecast", key: selection.key + 1 })}>
-              <small>Payments · 30 days</small>
-              <strong>{formatPaise(forecast.payments)}</strong>
-            </button>
-            <button onClick={() => choose({ label: "30-day forecast", key: selection.key + 1 })}>
-              <small>Projected · {displayDate(forecast.end)}</small>
-              <strong>{formatPaise(forecast.closing)}</strong>
-            </button>
-          </div>
-          <div className="ac-row">
-            <small>
-              Assumes issued invoices and bills settle on time. Excludes overdue amounts, opening
-              dues and new activity.
-            </small>
-            {pending > 0 && member?.role !== "viewer" && (
-              <button
-                className="ac-link"
-                onClick={() => document.getElementById("cc-approvals")?.scrollIntoView()}
-              >
-                {pending} awaiting approval ↓
-              </button>
-            )}
-          </div>
-        </>
+        <ControlBoard
+          books={books}
+          go={go}
+          forecast={forecast}
+          groups={groups}
+          pending={member?.role === "viewer" ? 0 : pending}
+          show={(label) => {
+            const approvals = label === "Approvals";
+            if (!approvals) choose({ label, key: selection.key + 1 });
+            requestAnimationFrame(() => {
+              const el = document.getElementById(approvals ? "cc-approvals" : "cc-work");
+              el?.focus({ preventScroll: true });
+              el?.scrollIntoView({ block: "start" });
+            });
+          }}
+        />
       )}
       <WorkList
         key={closing + ":" + selection.key}
@@ -363,7 +384,7 @@ export default function ControlCentre(p: ScreenProps & { stale: boolean }) {
         go={go}
       />
       {!closing && (
-        <div id="cc-approvals">
+        <div id="cc-approvals" tabIndex={-1}>
           <ApprovalQueue {...p} busy={p.busy || stale} />
         </div>
       )}

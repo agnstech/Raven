@@ -10,7 +10,14 @@ import { monthReview } from "./monthClose";
 import { reviewStatement } from "./reconciliation";
 import { dueRecurring } from "./recurring";
 
-export type Task = { name: string; detail: string; value: string; route: Route };
+export type Task = {
+  kind?: Invoice["kind"];
+  overdue?: boolean;
+  name: string;
+  detail: string;
+  value: string;
+  route: Route;
+};
 export type Queue = { label: string; rows: Task[] };
 const group = (label: string): Queue => ({ label, rows: [] });
 const byDue = (a: Invoice, b: Invoice) =>
@@ -88,6 +95,7 @@ export function controlQueue(
     const hold = holds.has(d.kind + "/" + d.partyId);
     return {
       name: d.party.name,
+      overdue: d.dueDate < day,
       detail: [d.number, "Due " + displayDate(d.dueDate), hold ? "Check unused advance" : ""]
         .filter(Boolean)
         .join(" · "),
@@ -99,6 +107,7 @@ export function controlQueue(
   for (const d of forecast.sources.toSorted(byDue))
     projected.rows.push({
       ...invoiceTask(d),
+      kind: d.kind,
       value: (d.kind === "sale" ? "+" : "−") + formatPaise(outstanding(d)),
     });
   for (const d of flagged)
@@ -114,6 +123,7 @@ export function controlQueue(
         continue;
       (d.kind === "customer" ? collect : pay).rows.push({
         name: names.get(d.partyId) ?? d.reference,
+        overdue: !!d.due && d.due < day,
         detail: "Opening due · " + d.reference + " · " + displayDate(d.due),
         value: formatPaise(d.left),
         route: { page: "openings" },

@@ -1,8 +1,9 @@
 import { LiveRequest } from "./LiveRequest";
+import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Modal } from "./Common";
+import { PortalStep } from "./PortalStep";
 import { money, type Invoice, type ScreenProps } from "./books";
 import { irnChecks, prepareIrn } from "./irnRequest";
 
@@ -42,16 +43,29 @@ export function IrnExport({
         Prepare e-invoice
       </Button>
       {open && (
-        <Modal title={"Prepare e-invoice · " + invoice.number} close={close}>
+        <PortalStep
+          step={
+            issues.length
+              ? "Invoice checks"
+              : json
+                ? "2 of 2 · Review invoice"
+                : "1 of 2 · Confirm addresses"
+          }
+          title={"Prepare e-invoice · " + invoice.number}
+          close={close}
+        >
           <div className="irn-review">
             <p>
               Regular domestic B2B sales only. Confirm eligibility, reporting deadline, GSTINs and
               that no IRN exists. Use the portal for reverse charge, SEZ or special supplies.
             </p>
             {issues.length ? (
-              <ul className="list-disc pl-5 text-loss">
+              <ul className="irn-checklist">
                 {Array.from(new Set(issues)).map((issue) => (
-                  <li key={issue}>{issue}</li>
+                  <li key={issue}>
+                    <TriangleAlert size={14} />
+                    {issue}
+                  </li>
                 ))}
               </ul>
             ) : json ? (
@@ -60,7 +74,15 @@ export function IrnExport({
                   {invoice.items.length} lines · GST {money(invoice.tax)} · Total{" "}
                   {money(invoice.total)}
                 </strong>
-                <pre tabIndex={0}>{json}</pre>
+                <p>
+                  Seller · {invoice.company.name} · {cities[0]} · {invoice.company.taxId}
+                  <br />
+                  Buyer · {invoice.party.name} · {cities[1]} · {invoice.party.taxId}
+                </p>
+                <details>
+                  <summary>Inspect INV-01 JSON</summary>
+                  <pre tabIndex={0}>{json}</pre>
+                </details>
                 <p>
                   Check each line, tax split and address. This file contains business data.
                   Downloading sends nothing and creates no IRN. After registration, use Add IRN to
@@ -123,7 +145,7 @@ export function IrnExport({
               </>
             )}
           </div>
-        </Modal>
+        </PortalStep>
       )}
     </div>
   );

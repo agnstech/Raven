@@ -15,7 +15,7 @@ import { Button, InlineButton } from "~/components/ui/button";
 import { ReviewFlag } from "./ReviewFlag";
 import { Input } from "~/components/ui/input";
 import { displayDate, today, type ScreenProps } from "./books.ts";
-import { Modal } from "./Common";
+import { PortalStep } from "./PortalStep";
 import { ControlSelect } from "./ControlSelect";
 import { PagedRegister } from "./PagedRegister";
 import { formatPaise as amount } from "./financialStatements.ts";
@@ -114,78 +114,69 @@ function Summary({ data, sales, go }: { data: Report["sale"]; sales: boolean; go
   );
 }
 
-function GstGuide({ view }: { view: "Register" | Form | "Advances" }) {
-  const [open, setOpen] = useState(false);
+function GstGuide({ view, close }: { view: "Register" | Form | "Advances"; close: () => void }) {
   return (
-    <>
-      <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <Info /> More info
-      </Button>
-      {open && (
-        <Modal wide title={"GST review · " + view} close={() => setOpen(false)}>
-          <div className="gst-guide">
+    <PortalStep guide title={"GST review · " + view} close={close}>
+      <div className="gst-guide">
+        <p>
+          Raven uses saved tax amounts and document tax modes. Local invoices assign any spare paise
+          to SGST. Returns use the saved split when available. This review runs locally and does not
+          submit anything to the GST portal.
+        </p>
+        {view === "Register" ? (
+          <>
             <p>
-              Raven uses saved tax amounts and document tax modes. Local invoices assign any spare
-              paise to SGST. Returns use the saved split when available. This review runs locally
-              and does not submit anything to the GST portal.
+              Choose a check to see the affected documents. A document can appear under several
+              checks. CSV includes all matching documents. Period totals stay fixed. GSTR-2B uses
+              the statement month and e-way bills use the invoice month.
             </p>
-            {view === "Register" ? (
-              <>
-                <p>
-                  Choose a check to see the affected documents. A document can appear under several
-                  checks. CSV includes all matching documents. Period totals stay fixed. GSTR-2B
-                  uses the statement month and e-way bills use the invoice month.
-                </p>
-                <b>IRP data readiness</b>
-                <p>
-                  <b>For outward documents</b> · Confirm applicability separately. Check seller and
-                  buyer GSTINs, legal names and addresses, document type, number and date, place of
-                  supply, HSN / SAC, rates and amounts against the originals.
-                </p>
-                <p>
-                  <b>Additional IRP fields</b> · Raven stores free-text addresses and place of
-                  supply. Verify structured locations, PINs, state codes, supply type and the goods
-                  or services indicator separately. These checks cannot establish IRP acceptance.
-                </p>
-                <p>
-                  Raven’s purchase debit notes reduce purchases. Keep them separate from
-                  supplier-issued outward notes. Input tax here is the recorded amount only. Credit
-                  eligibility is not assessed.
-                </p>
-                <p>Sources · GST Portal GSTR-1 guide and IRIS IRP notified e-invoice schema.</p>
-              </>
-            ) : view === "Advances" ? (
-              <>
-                <p>
-                  Classify customer advances as goods or services. For services, check same-period
-                  invoices and refunds before reviewing GSTR-1 table 11A. Match applications to
-                  earlier declarations and invoices for 11B. Verify place of supply and rate
-                  manually.
-                </p>
-                <p>
-                  Reversed movements are removed from their original dates. This workpaper shows
-                  gross book amounts only. It leaves GST totals unchanged and calculates no tax or
-                  input credit.
-                </p>
-              </>
-            ) : (
-              <>
-                <p>
-                  {view === "GSTR-1"
-                    ? "Select a section to see its documents. Expand an HSN and rate to see matching lines grouped by invoice or credit note. Export HSN CSV includes every visible code group across pages. The GSTR-1 CSV lists each candidate line and each held document once."
-                    : "Check GSTR-2B separately for input tax review."}
-                </p>
-                <p>
-                  Verify registration, place of supply, note treatment, reverse charge, exports and
-                  other special cases separately. Raven does not check GSTIN status, calculate
-                  eligible credit or tax payable, or produce upload files.
-                </p>
-              </>
-            )}
-          </div>
-        </Modal>
-      )}
-    </>
+            <b>IRP data readiness</b>
+            <p>
+              <b>For outward documents</b> · Confirm applicability separately. Check seller and
+              buyer GSTINs, legal names and addresses, document type, number and date, place of
+              supply, HSN / SAC, rates and amounts against the originals.
+            </p>
+            <p>
+              <b>Additional IRP fields</b> · Raven stores free-text addresses and place of supply.
+              Verify structured locations, PINs, state codes, supply type and the goods or services
+              indicator separately. These checks cannot establish IRP acceptance.
+            </p>
+            <p>
+              Raven’s purchase debit notes reduce purchases. Keep them separate from supplier-issued
+              outward notes. Input tax here is the recorded amount only. Credit eligibility is not
+              assessed.
+            </p>
+            <p>Sources · GST Portal GSTR-1 guide and IRIS IRP notified e-invoice schema.</p>
+          </>
+        ) : view === "Advances" ? (
+          <>
+            <p>
+              Classify customer advances as goods or services. For services, check same-period
+              invoices and refunds before reviewing GSTR-1 table 11A. Match applications to earlier
+              declarations and invoices for 11B. Verify place of supply and rate manually.
+            </p>
+            <p>
+              Reversed movements are removed from their original dates. This workpaper shows gross
+              book amounts only. It leaves GST totals unchanged and calculates no tax or input
+              credit.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              {view === "GSTR-1"
+                ? "Select a section to see its documents. Expand an HSN and rate to see matching lines grouped by invoice or credit note. Export HSN CSV includes every visible code group across pages. The GSTR-1 CSV lists each candidate line and each held document once."
+                : "Check GSTR-2B separately for input tax review."}
+            </p>
+            <p>
+              Verify registration, place of supply, note treatment, reverse charge, exports and
+              other special cases separately. Raven does not check GSTIN status, calculate eligible
+              credit or tax payable, or produce upload files.
+            </p>
+          </>
+        )}
+      </div>
+    </PortalStep>
   );
 }
 
@@ -1216,6 +1207,7 @@ export function GstPage({ books, go, route, member }: ScreenProps) {
   const storage = filingKey(books.company.id, member?.id);
   const current = today().slice(0, 7);
   const [month, setMonth] = useState(route.page === "gst" && route.month ? route.month : current);
+  const [help, setHelp] = useState(false);
   const [view, setView] = useState<"Register" | Form | "Advances">("Register");
   const report = useMemo(() => gstReport(books, month), [books, month]);
   const months = [...new Set([current, ...report.months, ...(month ? [month] : [])])]
@@ -1244,7 +1236,9 @@ export function GstPage({ books, go, route, member }: ScreenProps) {
           <small>Posting month · Issued documents less active returns · Offline review</small>
         </div>
         <div className="ac-tools">
-          <GstGuide view={view} />
+          <Button variant="outline" size="sm" aria-expanded={help} onClick={() => setHelp(!help)}>
+            <Info /> More info
+          </Button>
           <ControlSelect
             aria-label="Posting month"
             value={month}
@@ -1265,6 +1259,7 @@ export function GstPage({ books, go, route, member }: ScreenProps) {
           </ControlSelect>
         </div>
       </header>
+      {help && <GstGuide view={view} close={() => setHelp(false)} />}
       {view === "Register" && (
         <>
           <FilingTracker key={storage + month} storage={storage} month={month} />

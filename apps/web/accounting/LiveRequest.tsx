@@ -5,7 +5,7 @@ import { Input } from "~/components/ui/input";
 import { SignedInOwner } from "./AccessPanel";
 import { gstRequest } from "./GstLookup";
 import { ControlSelect } from "./ControlSelect";
-import { Modal } from "./Common";
+import { PortalStep } from "./PortalStep";
 import type { Invoice, ScreenProps } from "./books";
 import { changeRequest, operations, type Operation } from "./ewayChange";
 
@@ -264,7 +264,11 @@ export function BillChanges({ p, invoice, number }: Props & { number: string }) 
         Manage bill
       </Button>
       {open && (
-        <Modal title={"Manage bill · " + number} close={() => toggle(false)}>
+        <PortalStep
+          step={details ? "2 of 2 · Review change" : "1 of 2 · Choose a change"}
+          title={"Manage bill · " + number}
+          close={() => toggle(false)}
+        >
           <div className="irn-review">
             {details ? (
               <>
@@ -310,7 +314,7 @@ export function BillChanges({ p, invoice, number }: Props & { number: string }) 
                   <p>Check the portal to confirm the extension window before submitting.</p>
                 )}
                 <form
-                  className="irn-review"
+                  className="irn-review portal-fields"
                   key={operation}
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -368,7 +372,7 @@ export function BillChanges({ p, invoice, number }: Props & { number: string }) 
               </>
             )}
           </div>
-        </Modal>
+        </PortalStep>
       )}
     </>
   );

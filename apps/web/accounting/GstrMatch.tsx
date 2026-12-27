@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, Eye, FileSpreadsheet, Info, Search, Upload } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Modal, useConfirmation } from "./Common";
+import { PortalStep } from "./PortalStep";
+import { useConfirmation } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { ReviewFlag } from "./ReviewFlag";
 import { createDraftStore } from "./draftStore";
@@ -83,11 +84,11 @@ function Guide() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Info /> More info
       </Button>
       {open && (
-        <Modal wide title="GSTR-2B matching guide" close={() => setOpen(false)}>
+        <PortalStep guide title="GSTR-2B matching guide" close={() => setOpen(false)}>
           <div className="gm-guide">
             <h3>Matching rules and tax rounding</h3>
             <p>
@@ -123,7 +124,7 @@ function Guide() {
             <h3>Prepare a CSV worksheet</h3>
             <WorksheetSteps />
           </div>
-        </Modal>
+        </PortalStep>
       )}
     </>
   );
@@ -165,7 +166,12 @@ function BillPreview({
   go: ScreenProps["go"];
 }) {
   return (
-    <Modal wide title={"Purchase bill " + bill.number} close={close}>
+    <PortalStep
+      key={bill.id}
+      back="Back to review"
+      title={"Purchase bill " + bill.number}
+      close={close}
+    >
       <div className="gm-preview">
         <div>
           <strong>
@@ -226,9 +232,6 @@ function BillPreview({
         <div className="ac-row">
           <small>Read-only preview</small>
           <div className="ac-tools">
-            <Button variant="outline" onClick={close}>
-              Back to review
-            </Button>
             <Button
               onClick={() => {
                 close();
@@ -240,7 +243,7 @@ function BillPreview({
           </div>
         </div>
       </div>
-    </Modal>
+    </PortalStep>
   );
 }
 
@@ -287,8 +290,8 @@ function Comparison({ group, invoices, status, onReview, proposal, onPlan, go }:
                     invoices ? (
                       <button
                         className="ac-link"
-                        aria-haspopup="dialog"
-                        onClick={() => setBillId(doc.id)}
+                        aria-expanded={billId === doc.id}
+                        onClick={() => setBillId(billId === doc.id ? undefined : doc.id)}
                       >
                         Open <bdi>{doc.bill}</bdi>
                         <Eye size={14} />

@@ -1,6 +1,7 @@
 ﻿import { expect, it } from "vite-plus/test";
 import type { Books, Invoice, Posting } from "./books";
 import { localAnswer } from "./chatActions";
+import { cashTimeline } from "./cashTimeline";
 import { cashProjection } from "./localReports";
 
 const day = "2026-01-15";
@@ -97,4 +98,31 @@ it("respects the requested number of days overdue when preparing follow-ups", ()
   expect(answer?.text).toContain("at30");
   expect(answer?.text).not.toContain("at29");
   expect(localAnswer("Show invoices over 30 days overdue", books, day)?.links).toHaveLength(1);
+});
+
+it("reconciles the chart to posted cash and open documents across both date boundaries", () => {
+  const books = fixture(
+    [
+      invoice("due now", { paid: 9000 }),
+      invoice("overdue", { date: "2025-12-30", dueDate: "2026-01-14" }),
+      invoice("pay later", { kind: "purchase", dueDate: "2026-02-13" }),
+      invoice("outside", { dueDate: "2026-02-14" }),
+    ],
+    [
+      { date: "2025-12-01", account: "Cash", debit: 500, credit: 0 },
+      { date: "2025-12-17", account: "Bank", debit: 100, credit: 0 },
+      { date: day, account: "Bank", debit: 0, credit: 800 },
+      { date: day, account: "Expenses", debit: 800, credit: 0 },
+      { date: "2026-01-16", account: "Bank", debit: 200, credit: 0 },
+    ],
+  );
+  const forecast = cashProjection(books, day);
+  const { posted, projected } = cashTimeline(books.postings, forecast);
+  expect(posted).toHaveLength(30);
+  expect(posted[0]).toEqual({ day: "2025-12-17", balance: 600n });
+  expect(posted.at(-1)).toEqual({ day, balance: -200n });
+  expect(projected).toHaveLength(30);
+  expect(projected[0]).toEqual({ day, balance: 800n });
+  expect(projected.at(-1)).toEqual({ day: "2026-02-13", balance: forecast.closing });
+  expect(forecast.closing).toBe(-9200n);
 });

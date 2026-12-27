@@ -34,7 +34,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "control",
     keywords: "follow up cash projection stock low due credit authorise drafts permission",
     steps:
-      "Choose a category to open its entries. Select a forecast amount for the supporting documents. Below the list, the owner can require approval for staff billing. Staff save and submit the draft. The owner can approve and issue it or return it with a reason.",
+      "See daily tasks together or filter the action list. Select an expected amount for its supporting documents. Use the arrow keys on Cash outlook to compare posted and projected balances. Below the list, the owner can require approval for staff billing. Staff save and submit the draft. The owner can approve and issue it or return it with a reason.",
   },
   {
     title: "Review and close a month",

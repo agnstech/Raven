@@ -1,0 +1,27 @@
+.portal-step,
+.portal-guide {
+  width: 100%;
+  min-width: 0;
+  scroll-margin: 14px;
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  outline: none;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.portal-step > header,
+.portal-guide > header {
+  margin-bottom: 8px;
+}
+.portal-step > small {
+  display: block;
+  margin-bottom: 16px;
+}
+.portal-step > form,
+.portal-step > div,
+.portal-guide > div {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}

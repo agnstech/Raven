@@ -78,7 +78,7 @@
   color: var(--dim);
   font-size: 13px;
 }
-.portal-warnings strong {
+.portal-warnings > summary {
   color: var(--ink);
   font-weight: 530;
 }
@@ -228,4 +228,73 @@
   background: var(--muted);
   font-size: 0.8rem;
   white-space: pre-wrap;
+}
+
+.portal-register .ac-grid tr.portal-expanded td[colspan]:last-child {
+  text-align: left !important;
+  white-space: normal !important;
+  grid-area: auto !important;
+  grid-column: 1/-1 !important;
+  background: #19191c;
+  padding: 16px 20px !important;
+  overflow-wrap: anywhere;
+}
+.portal-register summary {
+  cursor: pointer;
+}
+.portal-warnings summary {
+  font-weight: 530;
+  color: var(--ink);
+}
+.portal-warnings summary span {
+  font-weight: 450;
+  font-size: 12px;
+  color: var(--dim);
+}
+.portal-warnings[open] summary span {
+  display: none;
+}
+.portal-layout[hidden],
+.portal-layout:has(.portal-step) > :not(:has(.portal-step)),
+.portal-panel:has(.portal-step) > :not(:has(.portal-step)),
+.portal-panel:has(.portal-step) > div > :not(.portal-step) {
+  display: none;
+}
+.portal-panel:has(.portal-step) {
+  grid-column: 1/-1;
+  padding: 0;
+  border: none;
+}
+.portal-panel:has(.portal-step) > div {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.portal-step .irn-review > button {
+  justify-self: end;
+}
+.portal-step .irn-review label {
+  display: grid;
+  gap: 5px;
+}
+.portal-step .irn-review .control-select {
+  width: 100%;
+}
+.portal-step .portal-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.portal-fields > :is(button, p) {
+  grid-column: 1/-1;
+}
+.irn-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #dedee3;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.irn-checklist svg {
+  color: #d8ad73;
+  flex-shrink: 0;
 }

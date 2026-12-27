@@ -4,8 +4,8 @@ import { CancelEway } from "./CancelEway";
 import { EwayBill } from "./EwayBill";
 import { MovementSummary, fullAddress } from "./EwayMovement";
 import { canPost } from "./members";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
+import { PortalStep } from "./PortalStep";
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Copy, labelClass, Modal } from "./Common";
+import { Copy, labelClass } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { DateField } from "./DateField";
 import { formatPaise } from "./financialStatements";
@@ -267,7 +267,7 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
     setMonth("");
     setPreview("");
   }
-  const selected = rows.find((row) => row.invoice.id === preview);
+
   const issued = rows.filter((row) => row.invoice.status === "issued");
   const value = issued.reduce((sum, row) => sum + BigInt(row.invoice.total), 0n);
   return (
@@ -281,7 +281,7 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
           </small>
         </div>
         <div className="ac-tools">
-          <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setInfo(true)}>
+          <Button size="sm" variant="outline" aria-expanded={info} onClick={() => setInfo(!info)}>
             <Info /> More info
           </Button>
           <LedgerExport name="portal-register" rows={rows.length ? () => exportRows(rows) : []} />
@@ -440,120 +440,160 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
                               : (expiring ?? latestBill);
                     const end = bill?.validThrough;
                     return (
-                      <tr key={invoice.id}>
-                        <td>
-                          <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
-                            {invoice.number} <ArrowUpRight size={13} />
-                          </InlineButton>
-                          <small className="block">{displayDate(invoice.date)}</small>
-                          {invoice.status === "void" && (
-                            <span className="portal-inactive">Void</span>
-                          )}
-                          {!!history.length && (
-                            <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                              <History size={12} /> {history.length} inactive
+                      <Fragment key={invoice.id}>
+                        <tr>
+                          <td>
+                            <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
+                              {invoice.number} <ArrowUpRight size={13} />
+                            </InlineButton>
+                            <small className="block">{displayDate(invoice.date)}</small>
+                            {invoice.status === "void" && (
+                              <span className="portal-inactive">Void</span>
+                            )}
+                            {!!history.length && (
+                              <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                                <History size={12} /> {history.length} inactive
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <bdi>{invoice.party.name}</bdi>
+                            <span className="block text-xs text-muted-foreground">
+                              {invoice.party.taxId}
                             </span>
-                          )}
-                        </td>
-                        <td>
-                          <bdi>{invoice.party.name}</bdi>
-                          <span className="block text-xs text-muted-foreground">
-                            {invoice.party.taxId}
-                          </span>
-                        </td>
-                        <td className="ac-num">{money(invoice.total)}</td>
-                        <td data-label="IRN">
-                          {irn ? (
-                            <>
-                              <span className="portal-saved">
-                                {irn.number.slice(0, 4)}…{irn.number.slice(-6)}
-                              </span>
-                              <small className="block">{displayDate(irn.date)}</small>
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground">None saved</span>
-                          )}
-                        </td>
-                        <td data-label="E-way bills">
-                          {bill ? (
-                            <>
-                              <span className="portal-saved">
-                                {bill.number}
-                                {bills.length > 1 && " + " + (bills.length - 1)}
-                              </span>
-                              <small
-                                className="block"
-                                data-expiry={
-                                  end && end <= currentDate
-                                    ? end === currentDate
-                                      ? "today"
-                                      : "expired"
-                                    : undefined
+                          </td>
+                          <td className="ac-num">{money(invoice.total)}</td>
+                          <td data-label="IRN">
+                            {irn ? (
+                              <>
+                                <span className="portal-saved">
+                                  {irn.number.slice(0, 4)}…{irn.number.slice(-6)}
+                                </span>
+                                <small className="block">{displayDate(irn.date)}</small>
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">None saved</span>
+                            )}
+                          </td>
+                          <td data-label="E-way bills">
+                            {bill ? (
+                              <>
+                                <span className="portal-saved">
+                                  {bill.number}
+                                  {bills.length > 1 && " + " + (bills.length - 1)}
+                                </span>
+                                <small
+                                  className="block"
+                                  data-expiry={
+                                    end && end <= currentDate
+                                      ? end === currentDate
+                                        ? "today"
+                                        : "expired"
+                                      : undefined
+                                  }
+                                >
+                                  {!end
+                                    ? "Expiry unknown"
+                                    : end === currentDate
+                                      ? "Expires today"
+                                      : (end < currentDate ? "Expired " : "Through ") +
+                                        displayDate(end)}
+                                </small>
+                              </>
+                            ) : !member &&
+                              (stage === "Ready for transport" || stage === "Review delivery") ? (
+                              <Button
+                                variant="outline"
+                                size="compact"
+                                disabled={busy}
+                                aria-label={
+                                  (stage === "Review delivery"
+                                    ? "Review delivery for "
+                                    : "Generate e-way bill for ") + invoice.number
+                                }
+                                onClick={() =>
+                                  go({
+                                    page: "portal",
+                                    invoiceId: invoice.id,
+                                    generateFrom: "list",
+                                    ...(month && { month }),
+                                  })
                                 }
                               >
-                                {!end
-                                  ? "Expiry unknown"
-                                  : end === currentDate
-                                    ? "Expires today"
-                                    : (end < currentDate ? "Expired " : "Through ") +
-                                      displayDate(end)}
-                              </small>
-                            </>
-                          ) : !member &&
-                            (stage === "Ready for transport" || stage === "Review delivery") ? (
+                                <Truck />{" "}
+                                {stage === "Review delivery"
+                                  ? "Review delivery"
+                                  : "Generate e-way bill"}
+                              </Button>
+                            ) : (
+                              <span className="text-muted-foreground">
+                                {stage === "No IRN" || !stage ? "—" : stage}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {(irn || bills.length > 0 || history.length > 0) && (
+                              <Button
+                                size="compact"
+                                variant="outline"
+                                aria-expanded={preview === invoice.id}
+                                aria-label={"Details for " + invoice.number}
+                                onClick={() => setPreview(preview === invoice.id ? "" : invoice.id)}
+                              >
+                                Details
+                              </Button>
+                            )}
                             <Button
-                              variant="outline"
+                              variant="ghost-muted"
                               size="compact"
-                              disabled={busy}
-                              aria-label={
-                                (stage === "Review delivery"
-                                  ? "Review delivery for "
-                                  : "Generate e-way bill for ") + invoice.number
-                              }
+                              aria-label={"Open register for " + invoice.number}
                               onClick={() =>
                                 go({
                                   page: "portal",
                                   invoiceId: invoice.id,
-                                  generateFrom: "list",
                                   ...(month && { month }),
                                 })
                               }
                             >
-                              <Truck />{" "}
-                              {stage === "Review delivery"
-                                ? "Review delivery"
-                                : "Generate e-way bill"}
+                              Open <ArrowRight />
                             </Button>
-                          ) : (
-                            <span className="text-muted-foreground">
-                              {stage === "No IRN" || !stage ? "—" : stage}
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          {(irn || bills.length > 0 || history.length > 0) && (
-                            <Button
-                              size="compact"
-                              variant="outline"
-                              aria-haspopup="dialog"
-                              aria-label={"Details for " + invoice.number}
-                              onClick={() => setPreview(invoice.id)}
-                            >
-                              Details
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost-muted"
-                            size="compact"
-                            aria-label={"Open register for " + invoice.number}
-                            onClick={() =>
-                              go({ page: "portal", invoiceId: invoice.id, ...(month && { month }) })
-                            }
-                          >
-                            Open <ArrowRight />
-                          </Button>
-                        </td>
-                      </tr>
+                          </td>
+                        </tr>
+                        {preview === invoice.id && (
+                          <tr className="portal-expanded">
+                            <td colSpan={6}>
+                              <div className="grid gap-4">
+                                <div>
+                                  <bdi>{invoice.party.name}</bdi> · {displayDate(invoice.date)} ·{" "}
+                                  {money(invoice.total)}
+                                  {invoice.status === "void" && (
+                                    <span className="portal-inactive">Void</span>
+                                  )}
+                                </div>
+                                {!irn && !bills.length && (
+                                  <small>No active references saved.</small>
+                                )}
+                                {[...(irn ? [irn] : []), ...bills, ...history].map((record) => (
+                                  <section key={record.id} className="grid min-w-0 gap-1">
+                                    <h2>
+                                      {kinds[record.kind]}{" "}
+                                      {record.inactive && (
+                                        <span className="portal-inactive">
+                                          {inactiveLabels[record.inactive]}
+                                        </span>
+                                      )}
+                                    </h2>
+                                    <ReferenceData record={record} invoice={invoice} />
+                                    {record.inactive && (
+                                      <small className="wrap-anywhere">{record.reason}</small>
+                                    )}
+                                  </section>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   },
                 )}
@@ -562,41 +602,6 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
           </div>
         )}
       </PagedRegister>
-      {selected && (
-        <Modal title={"References · " + selected.invoice.number} close={() => setPreview("")}>
-          <div className="grid gap-4">
-            <div>
-              <bdi>{selected.invoice.party.name}</bdi> · {displayDate(selected.invoice.date)} ·{" "}
-              {money(selected.invoice.total)}
-              {selected.invoice.status === "void" && <span className="portal-inactive">Void</span>}
-            </div>
-            {!selected.irn && !selected.bills.length && <small>No active references saved.</small>}
-            {[...(selected.irn ? [selected.irn] : []), ...selected.bills, ...selected.history].map(
-              (record) => (
-                <section key={record.id} className="grid min-w-0 gap-1">
-                  <h2>
-                    {kinds[record.kind]}{" "}
-                    {record.inactive && (
-                      <span className="portal-inactive">{inactiveLabels[record.inactive]}</span>
-                    )}
-                  </h2>
-                  <ReferenceData record={record} invoice={selected.invoice} />
-                  {record.inactive && <small className="wrap-anywhere">{record.reason}</small>}
-                </section>
-              ),
-            )}
-            <Button
-              variant="outline"
-              onClick={() => {
-                setPreview("");
-                go({ page: "portal", invoiceId: selected.invoice.id, ...(month && { month }) });
-              }}
-            >
-              Open invoice register <ArrowRight />
-            </Button>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }
@@ -604,10 +609,10 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
 function PortalGuide({ close }: { close: () => void }) {
   const portals = manualGstPortals();
   return (
-    <Modal title="Recording portal references" close={close}>
+    <PortalStep guide title="Recording portal references" close={close}>
       <div className="text-[13px] leading-5">
         <p>
-          Use Open to record an externally issued IRN or e-way bill. Details shows all saved
+          Use Open to record an externally issued IRN or e-way bill. Expand Details to see all saved
           references, including inactive entries. Marking a reference inactive keeps it in history
           and changes nothing on the portal.
         </p>
@@ -657,7 +662,7 @@ function PortalGuide({ close }: { close: () => void }) {
           </>
         )}
       </div>
-    </Modal>
+    </PortalStep>
   );
 }
 
@@ -715,7 +720,7 @@ function InvoiceDetails({ p, invoice }: Details) {
           </small>
         </div>
         <div className="ac-tools">
-          <Button variant="outline" aria-haspopup="dialog" onClick={() => setInfo(true)}>
+          <Button variant="outline" aria-expanded={info} onClick={() => setInfo(!info)}>
             <Info /> More info
           </Button>
           <Button variant="outline" onClick={() => p.go({ page: "invoice", id: invoice.id })}>
@@ -725,19 +730,23 @@ function InvoiceDetails({ p, invoice }: Details) {
       </header>
       {info && <PortalGuide close={() => setInfo(false)} />}
       {invoice.status === "issued" && warnings.length > 0 && (
-        <section className="portal-warnings">
-          <strong className="flex items-center gap-2">
+        <details className="portal-warnings">
+          <summary className="flex items-center gap-2">
             <TriangleAlert size={15} />
-            Items to review
-          </strong>
+            {warnings.length} {warnings.length === 1 ? "item" : "items"} to review{" "}
+            <span className="ml-auto">Show checks</span>
+          </summary>
           <ul>
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
             ))}
           </ul>
-        </section>
+        </details>
       )}
-      <div className="portal-layout">
+      {invoice.status === "issued" && action && (
+        <ReferenceEditor p={p} invoice={invoice} {...action} close={() => setAction(undefined)} />
+      )}
+      <div className="portal-layout" hidden={!!action && invoice.status === "issued"}>
         {invoice.status === "void" && (
           <p className="text-muted-foreground">Voided invoice. Reference history is read-only.</p>
         )}
@@ -850,22 +859,11 @@ function InvoiceDetails({ p, invoice }: Details) {
           a live cancellation request to the portal.
         </small>
       </div>
-      {invoice.status === "issued" &&
-        action &&
-        createPortal(
-          <ReferenceDialog
-            p={p}
-            invoice={invoice}
-            {...action}
-            close={() => setAction(undefined)}
-          />,
-          document.body,
-        )}
     </>
   );
 }
 
-function ReferenceDialog({
+function ReferenceEditor({
   p,
   invoice,
   kind,
@@ -937,22 +935,15 @@ function ReferenceDialog({
 
   const heading = record ? "Mark reference inactive" : irn ? "Add IRN" : "Add e-way bill";
   return (
-    <Modal
-      wide
+    <PortalStep
       key={String(review)}
       title={review ? "Review changes" : heading}
+      step={review ? "2 of 2 · Confirm local record" : "1 of 2 · Reference details"}
       close={() => {
         if (!saving) close();
       }}
     >
-      <div className="mb-4 rounded-lg bg-background p-3 text-[13px] wrap-anywhere">
-        <strong>
-          {invoice.number} · <bdi>{invoice.party.name}</bdi>
-        </strong>
-        <p className="text-muted-foreground">
-          {displayDate(invoice.date)} · {money(invoice.total)}
-        </p>
-      </div>
+      {" "}
       {error && (
         <p className="mb-3 text-[13px] text-destructive" role="alert">
           {error}
@@ -1109,7 +1100,7 @@ function ReferenceDialog({
           </div>
         </form>
       )}
-    </Modal>
+    </PortalStep>
   );
 }
 
