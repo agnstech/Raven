@@ -20,7 +20,7 @@ import { InlineButton } from "~/components/ui/button";
 import { today, displayDate, money, type ScreenProps, type Invoice } from "./books";
 import { reviewExpenses, type ExpenseFinding } from "./expenseReview";
 import { formatPaise, invoiceSummary, netTotal, outstanding, sumOpen } from "./financialStatements";
-import { Badge, Initial } from "./Common";
+import { Badge, Initial, Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { cashData } from "./cashMovement";
 import { PagedRegister } from "./PagedRegister";
@@ -671,6 +671,7 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
     };
   }, [vouchers]);
   const [filter, setFilter] = useState<(typeof expenseFilters)[number]>("All");
+  const [showChecks, setShowChecks] = useState(false);
   const [all, setAll] = useState(false);
   const preview = 3;
   const count = groups.All.length;
@@ -736,19 +737,25 @@ function ExpenseReview({ vouchers, go }: { vouchers: Voucher[]; go: ScreenProps[
           </ul>
         )}
       </PagedRegister>
-      <details>
-        <summary>How expenses are checked</summary>
-        <p>
-          Raven checks all dates locally and skips reversed vouchers. Possible duplicates share a
-          date, amount, expense account, payment account and reference. If both references are
-          blank, the memos must match. Case and extra spaces are ignored.
-        </p>
-        <p>
-          A high amount is at least 3× the median of the last five expenses on the same expense
-          account from earlier dates. This check needs all five. Matches can be legitimate.
-          Reviewing them leaves your books unchanged.
-        </p>
-      </details>
+      <button className="expense-info" onClick={() => setShowChecks(true)}>
+        How expenses are checked
+      </button>
+      {showChecks && (
+        <Modal title="How expenses are checked" close={() => setShowChecks(false)}>
+          <div className="space-y-3 text-sm leading-relaxed text-muted-foreground">
+            <p>
+              Raven checks all dates locally and skips reversed vouchers. Possible duplicates share
+              a date, amount, expense account, payment account and reference. If both references are
+              blank, the memos must match. Case and extra spaces are ignored.
+            </p>
+            <p>
+              A high amount is at least 3× the median of the last five expenses on the same expense
+              account from earlier dates. This check needs all five. Matches can be legitimate.
+              Reviewing them leaves your books unchanged.
+            </p>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

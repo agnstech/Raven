@@ -1,6 +1,15 @@
+import { Modal } from "./Common";
 import { DateField } from "./DateField";
 import { memo, useDeferredValue, useMemo, useState } from "react";
-import { ArrowUpRight, Banknote, ChevronRight, Download, Landmark, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  Banknote,
+  ChevronRight,
+  Download,
+  Info,
+  Landmark,
+  Search,
+} from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { PagedRegister } from "./PagedRegister";
@@ -23,54 +32,41 @@ type Report = ReturnType<typeof dayBookReport>;
 function Balances({ balances }: Pick<Report, "balances">) {
   const adjustments = !!(balances.Cash.adjustments || balances.Bank.adjustments);
   return (
-    <div
-      role="region"
-      aria-label="Cash and bank balances"
-      tabIndex={0}
-      className="day-panel overflow-x-auto"
-    >
-      <table className="day-table" aria-label="Cash and bank balances for the full period">
-        <thead>
-          <tr>
-            <th>Full period</th>
-            <th>Opening</th>
-            {adjustments && <th>Opening entries</th>}
-            <th>Inflow</th>
-            <th>Outflow</th>
-            <th>Closing</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(["Cash", "Bank"] as const).map((account) => {
-            const b = balances[account];
-            const Icon = account === "Cash" ? Banknote : Landmark;
-            return (
-              <tr key={account}>
-                <td>
-                  <span className="flex items-center gap-2 font-medium">
-                    <Icon size={16} className="text-muted-foreground" />
-                    {account}
-                  </span>
-                </td>
-                <td>{money(b.opening)}</td>
-                {adjustments && <td>{money(b.adjustments)}</td>}
-                <td className={b.inflow ? "text-gain" : "text-muted-foreground"}>
-                  {money(b.inflow)}
-                </td>
-                <td className={b.outflow ? "text-loss" : "text-muted-foreground"}>
-                  {money(b.outflow)}
-                </td>
-                <td className="text-[15px] font-semibold">{money(b.closing)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <p className="border-t border-border px-3.5 py-2 text-xs text-muted-foreground">
-        Inflows and outflows include transfers and reversals for each account. Filters only narrow
-        the entry list.
-      </p>
-    </div>
+    <section className="day-balances" aria-label="Cash and bank balances for the full period">
+      {(["Cash", "Bank"] as const).map((account) => {
+        const b = balances[account];
+        const Icon = account === "Cash" ? Banknote : Landmark;
+        return (
+          <article className="day-panel" key={account}>
+            <h2>
+              <Icon size={17} />
+              {account} · Closing balance
+            </h2>
+            <strong>{money(b.closing)}</strong>
+            <dl>
+              <div>
+                <dt>Opening</dt>
+                <dd>{money(b.opening)}</dd>
+              </div>
+              {adjustments && (
+                <div>
+                  <dt>Opening entries</dt>
+                  <dd>{money(b.adjustments)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Inflow</dt>
+                <dd className={b.inflow ? "text-gain" : ""}>{money(b.inflow)}</dd>
+              </div>
+              <div>
+                <dt>Outflow</dt>
+                <dd className={b.outflow ? "text-loss" : ""}>{money(b.outflow)}</dd>
+              </div>
+            </dl>
+          </article>
+        );
+      })}
+    </section>
   );
 }
 
@@ -106,8 +102,13 @@ function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
     .join(" · ");
   const balanced = row.debit === row.credit;
   return (
-    <details className="day-entry" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="day-columns">
+    <div className="day-entry">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="day-columns"
+        onClick={() => setOpen(!open)}
+      >
         <ChevronRight aria-hidden size={15} className="text-muted-foreground" />
         <span>{displayDate(row.date)}</span>
         <span>
@@ -128,7 +129,7 @@ function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
         </span>
         <Running label="Cash balance" value={row.cash} change={row.change.Cash} />
         <Running label="Bank balance" value={row.bank} change={row.change.Bank} />
-      </summary>
+      </button>
       {open && (
         <div className="day-detail">
           <div className="ac-row mb-2">
@@ -186,7 +187,7 @@ function Entry({ row, go }: { row: DayBookEntry; go: ScreenProps["go"] }) {
           </table>
         </div>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -240,6 +241,7 @@ const Entries = memo(function Entries({
 });
 
 export function DayBook(p: ScreenProps) {
+  const [info, setInfo] = useState(false);
   const go = useStableCallback(p.go);
   const presets = dayBookPeriods(today());
   const [period, setPeriod] = useState(() => presets.Today!);
@@ -282,14 +284,37 @@ export function DayBook(p: ScreenProps) {
     <div className="ac day-book">
       <header className="ac-row">
         <h1>Day Book</h1>
-        <Button
-          variant="outline"
-          disabled={pending || !rows.length}
-          onClick={() => download(rows, p.books.company.name, from, to)}
-        >
-          <Download /> Export CSV
-        </Button>
+        <div className="ac-tools">
+          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
+          <Button
+            variant="outline"
+            disabled={pending || !rows.length}
+            onClick={() => download(rows, p.books.company.name, from, to)}
+          >
+            <Download /> Export CSV
+          </Button>
+        </div>
       </header>
+      {info && (
+        <Modal title="Day Book balances" close={() => setInfo(false)}>
+          <div className="grid gap-3">
+            <p>
+              Cash and bank balances cover the full date range. Inflows and outflows include
+              transfers and reversals for each account.
+            </p>
+            <p>
+              Search, entry type and ledger filters narrow the entry list, debit and credit totals,
+              and CSV export. Running balances still include all postings.
+            </p>
+            <p>
+              Select an entry to review its ledger postings and open the source record when
+              available.
+            </p>
+          </div>
+        </Modal>
+      )}
       <div className="ac-row">
         <div className="ac-tools">
           <label>
@@ -327,13 +352,7 @@ export function DayBook(p: ScreenProps) {
         <p role="alert">End date must be on or after start date.</p>
       ) : (
         <>
-          <details>
-            <summary className="cursor-pointer text-sm font-medium tabular-nums">
-              Full-period closing balances · Cash {money(report.balances.Cash.closing)} · Bank{" "}
-              {money(report.balances.Bank.closing)}
-            </summary>
-            <Balances balances={report.balances} />
-          </details>
+          <Balances balances={report.balances} />
           <div className="ac-tools">
             <label className="ac-search">
               <Search size={15} />

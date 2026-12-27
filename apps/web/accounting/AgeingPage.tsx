@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Download,
   FilePenLine,
+  Info,
   ReceiptText,
   Search,
 } from "lucide-react";
@@ -55,6 +56,10 @@ function Breakdown({
           <small>{filtered ? "Matching" : "Total"} outstanding</small>
           <strong>{money(report.total)}</strong>
         </button>
+        <button aria-pressed={filter === "Not due"} onClick={() => choose("Not due")}>
+          <small>Not due</small>
+          <strong>{money(report.amounts[0]!)}</strong>
+        </button>
         <button aria-pressed={filter === "Overdue"} onClick={() => choose("Overdue")}>
           <small>Overdue</small>
           <strong className={report.overdue ? "age-late" : ""}>{money(report.overdue)}</strong>
@@ -71,7 +76,7 @@ function Breakdown({
             ),
         )}
       </div>
-      <div className="age-bands">
+      <div className="age-bands" role="group" aria-label="Filter by days overdue">
         {bands.map((label, i) => (
           <button key={label} aria-pressed={filter === label} onClick={() => choose(label)}>
             <span>
@@ -204,6 +209,7 @@ function Detail({
 }
 
 export function AgeingPage(p: ScreenProps) {
+  const [info, setInfo] = useState(false);
   const [kind, setKind] = useState<Invoice["kind"]>("sale");
   const [query, setQuery] = useState("");
   const [selected, select] = useState("");
@@ -228,12 +234,35 @@ export function AgeingPage(p: ScreenProps) {
           <h1>Outstanding balances</h1>
           <small>By due date · As of {displayDate(report.asOf)}</small>
         </div>
-        <Button variant="outline" disabled={!active} onClick={() => download(report)}>
-          <Download /> Export CSV
-        </Button>
+        <div className="ac-tools">
+          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
+          <Button variant="outline" disabled={!active} onClick={() => download(report)}>
+            <Download /> Export CSV
+          </Button>
+        </div>
       </header>
+      {info && (
+        <Modal title="Outstanding balances" close={() => setInfo(false)}>
+          <div className="grid gap-3">
+            <p>
+              Receivables show what customers owe you. Payables show what you owe suppliers. Only
+              issued documents with a remaining balance as of today appear here.
+            </p>
+            <p>
+              Select an amount or age range to filter the list. Search updates the summary. CSV
+              exports and reminder drafts use the current filters.
+            </p>
+            <p>
+              Choose a contact to review open items, record a receipt or payment, or draft a
+              reminder. Supplier reminders are for internal use.
+            </p>
+          </div>
+        </Modal>
+      )}
       <div className="ac-row">
-        <div className="ac-tabs">
+        <div className="ac-tabs" role="group" aria-label="Balance type">
           {(["sale", "purchase"] as const).map((value) => (
             <button
               key={value}
@@ -262,6 +291,23 @@ export function AgeingPage(p: ScreenProps) {
         </label>
       </div>
       <Breakdown report={summary} filtered={!!query.trim()} filter={filter} choose={choose} />
+      {filtered && active && (
+        <div className="ac-row">
+          <small role="status">
+            {filter === "All" ? "Matching balances" : filter} · {money(report.total)}
+          </small>
+          <Button
+            size="compact"
+            variant="ghost-muted"
+            onClick={() => {
+              setQuery("");
+              choose("All");
+            }}
+          >
+            Reset filters
+          </Button>
+        </div>
+      )}
       {active ? (
         <div className="age-layout">
           <section className="age-card age-contacts">
@@ -269,9 +315,7 @@ export function AgeingPage(p: ScreenProps) {
               <h2>
                 {label} · {report.rows.length}
               </h2>
-              <small>
-                {filter === "All" ? "Highest overdue first" : filter + " · " + money(report.total)}
-              </small>
+              <small>Highest overdue first</small>
             </header>
             <div>
               {report.rows.map(({ party, lines, total, overdue }) => (

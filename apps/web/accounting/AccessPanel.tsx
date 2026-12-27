@@ -615,6 +615,7 @@ function CompanyAccess({
     };
   }, [url]);
   function close() {
+    setPreview(false);
     if (pending) return;
     open(undefined);
     setKey("");
@@ -639,6 +640,7 @@ function CompanyAccess({
       setPending(false);
     }
   }
+  const [preview, setPreview] = useState(false);
   const [client, setClient] = useState<Client>("vscode");
   const companyName = companies.find((company) => company.id === id)?.name ?? id;
   const config = info
@@ -667,16 +669,16 @@ function CompanyAccess({
             <>
               <p className="text-[13px] leading-5 text-muted-foreground">
                 {info.enabled
-                  ? "Raven locks on restart or after 12 hours. Lock now closes all sessions. Save your edits first."
+                  ? "Locks on restart or after 12 hours. Save edits before locking all sessions."
                   : "Anyone with access to this PC can open these books. Set one passphrase for all companies."}
               </p>
               {service && (
                 <p className="text-xs leading-5 text-muted-foreground">
-                  Service mode requires a passphrase. You can change it here.
+                  Service mode requires a passphrase.
                 </p>
               )}
               {info.enabled && (
-                <div className="grid gap-1.5">
+                <div className="rs-idle grid gap-1.5">
                   <label className={labelClass}>
                     Lock after inactivity
                     <ControlSelect
@@ -693,8 +695,8 @@ function CompanyAccess({
                     </ControlSelect>
                   </label>
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Applies to all companies. Activity in one tab keeps this browser session open.
-                    Raven warns you 30 seconds before locking.
+                    All companies share this timer. Activity in any tab resets it. Raven warns you
+                    30 seconds before locking.
                   </p>
                 </div>
               )}
@@ -741,6 +743,7 @@ function CompanyAccess({
               : "Open local access · No key required"}
           </p>
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">Company ID</span>
             <code className="break-all text-xs">{id}</code>
             <Copy value={id} />
           </div>
@@ -796,13 +799,20 @@ function CompanyAccess({
                 Download JSON
               </a>
               <Copy value={config} />
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={preview}
+                onClick={() => setPreview(!preview)}
+              >
+                {preview ? "Hide configuration" : "Preview configuration"}
+              </Button>
             </div>
-            <details>
-              <summary className="cursor-pointer">Preview configuration</summary>
+            {preview && (
               <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-quiet p-3 text-xs whitespace-pre-wrap break-all">
                 {config}
               </pre>
-            </details>
+            )}
             <p>
               3.{" "}
               {info?.enabled

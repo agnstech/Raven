@@ -63,6 +63,18 @@ it("bounds file size, sheet count and inflated XML separately", async () => {
   );
 });
 
+it("does not classify a workbook with a hidden second bill as a single sheet", async () => {
+  const zip = await JSZip.loadAsync(await workbook("<row><c><v>1</v></c></row>"));
+  const xml = await zip.file("xl/workbook.xml")!.async("string");
+  zip.file(
+    "xl/workbook.xml",
+    xml.replace("</sheets>", '<sheet name="Other" state="veryHidden" r:id="r3"/></sheets>'),
+  );
+  const visible = await readBillWorkbook(await zip.generateAsync({ type: "uint8array" }));
+  expect(visible).toHaveLength(1);
+  expect(visible[0]?.otherSheets).toBe(true);
+});
+
 it("returns percentage points for GST rates", async () => {
   const bytes = await workbook('<row><c s="4"><v>0.18</v></c><c s="5"><v>0.075</v></c></row>');
   expect((await readBillWorkbook(bytes))[0]?.rows).toEqual([["18", "7.5"]]);

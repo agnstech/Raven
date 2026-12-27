@@ -206,31 +206,38 @@ function ItemEditor({
 }
 
 function ValuationNote() {
+  const [showMethod, setShowMethod] = useState(false);
   return (
     <div className="inv-method">
       <small>
         Management estimate only. This report leaves ledger postings and statutory P&amp;L
         unchanged.
       </small>
-      <details>
-        <summary>How weighted moving average works</summary>
-        <p>
-          Issued purchases add the linked line cost before GST. Each sale removes its share of the
-          stock value, rounded half up to the nearest paise. The displayed average is rounded
-          separately. Same-day documents follow issue order. Drafts, voids and reversed notes are
-          excluded.
-        </p>
-        <p>
-          Purchases and sales are net of returns. Credit notes restore the original sale cost. Debit
-          notes remove the returned purchase cost before GST. If that exceeds the remaining stock
-          value, review the supplier return before relying on the estimate.
-        </p>
-        <p>
-          A dash means unavailable. Edit the item to supply a missing opening cost. When stock runs
-          out, the next receipt starts a new average. After a backorder, only surplus units are
-          valued at the receipt’s average. The earlier sale cost stays unknown.
-        </p>
-      </details>
+      <button className="ac-link" onClick={() => setShowMethod(true)}>
+        How weighted moving average works
+      </button>
+      {showMethod && (
+        <Modal title="How weighted moving average works" close={() => setShowMethod(false)} wide>
+          <div className="space-y-3 text-sm leading-relaxed text-muted-foreground">
+            <p>
+              Issued purchases add the linked line cost before GST. Each sale removes its share of
+              the stock value, rounded half up to the nearest paise. The displayed average is
+              rounded separately. Same-day documents follow issue order. Drafts, voids and reversed
+              notes are excluded.
+            </p>
+            <p>
+              Purchases and sales are net of returns. Credit notes restore the original sale cost.
+              Debit notes remove the returned purchase cost before GST. If that exceeds the
+              remaining stock value, review the supplier return before relying on the estimate.
+            </p>
+            <p>
+              A dash means unavailable. Edit the item to supply a missing opening cost. When stock
+              runs out, the next receipt starts a new average. After a backorder, only surplus units
+              are valued at the receipt’s average. The earlier sale cost stays unknown.
+            </p>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -509,10 +516,8 @@ function Reconciliation({
             </p>
           )}
           {report.details.length > 0 && (
-            <details className="inv-bills" open={report.mismatches > 0}>
-              <summary>
-                Unlinked lines and purchase differences by bill ({report.details.length})
-              </summary>
+            <section className="inv-bills">
+              <h2>Unlinked lines and purchase differences by bill ({report.details.length})</h2>
               <div className="ac-grid" tabIndex={0}>
                 <table aria-label="Purchase reconciliation by bill">
                   <thead>
@@ -550,7 +555,7 @@ function Reconciliation({
                   </tbody>
                 </table>
               </div>
-            </details>
+            </section>
           )}
           {report.rows.length === 0 ? (
             <small>No stock items yet. Unlinked purchases remain in posted costs.</small>

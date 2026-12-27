@@ -44,7 +44,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "import",
     steps:
-      "Settings → Import data → Import CSV → Choose CSV (500 contacts max). Map columns and roles, preview, resolve duplicates and Confirm import.",
+      "Settings → Import data → Import CSV → Open (500 contacts max). Map columns and roles, preview, resolve duplicates and Confirm import.",
   },
   {
     title: "Issue a sales invoice",
@@ -73,7 +73,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft link stock inventory SKU",
     page: "capture",
     steps:
-      "Purchase bills → Capture bill from file. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
+      "Chat → Upload a supplier bill, or Purchase bills → Capture bill from file. Auto and Full access can save matching single-sheet Chat uploads as drafts. Images and single-page PDFs require separate sharing approval and an optional draft check. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
   },
   {
     title: "Refresh shared books without losing draft edits",
@@ -172,7 +172,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "bank reconciliation BRS CSV PDF UPI statement match undo",
     page: "banking",
     steps:
-      "Bank reconciliation → Open CSV or PDF. Use a UTF-8 CSV or an aligned text PDF. If prompted, enter the PDF password locally. For scans or unsupported layouts, export a CSV instead. Verify date, direction, amount and reference → Confirm match. Matching creates no payments.",
+      "Bank reconciliation → Open. Use a UTF-8 CSV or an aligned text PDF. If prompted, enter the PDF password locally. For scans or unsupported layouts, export a CSV instead. Verify date, direction, amount and reference → Confirm match. Matching creates no payments.",
   },
   {
     title: "Track stock",
@@ -221,7 +221,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "GST review GSTR-1 GSTR-3B HSN SAC GSTIN e-invoice IRP IRN CGST SGST IGST",
     page: "gst",
     steps:
-      "GST review → Posting month. Compare net sales and purchases to ledger. Export GSTR-1 or GSTR-3B workpaper CSV. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
+      "Ask Chat “Check GST this month” or “Check GST last month” for local figures and exceptions. Follow GST review to that period. Compare net sales and purchases to ledger. Export GSTR-1 or GSTR-3B workpaper CSV. Raven cannot decide ITC eligibility, file returns or generate IRNs.",
   },
   {
     title: "Record an IRN or e-way bill",
@@ -229,7 +229,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "e-invoice eway portal IRN GSTIN offline reference acknowledgement vehicle cancellation",
     page: "portal",
     steps:
-      "E-invoice & e-way bills → Details → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Raven only records references locally.",
+      "E-invoice & e-way bills → Open → Add IRN or Add e-way bill. Check the issued document, then review and save. Mark inactive with a reason for mistakes or prior portal cancellations. Raven only records references locally.",
   },
   {
     title: "Match GSTR-2B",
@@ -237,7 +237,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "GST match GSTR2B ITC input tax credit B2B supplier purchase reconciliation mismatch CSV follow up reviewed",
     page: "gstrmatch",
     steps:
-      "GSTR-2B matching → Statement month → Choose CSV (UTF-8, one regular B2B invoice per row). Check recipient GSTIN and month. Match by supplier GSTIN, bill number and April–March FY. Expand discrepancies → Follow up or Reviewed. Reviews stay in this tab. Export filtered CSV before replacing, clearing, locking or reloading.",
+      "GSTR-2B matching → Statement month → Open. Use regular B2B CSV or complete GSTR-2B JSON with invoice amounts and supplier summaries. Check recipient GSTIN and month. Match by supplier GSTIN, bill number and April–March FY. Expand discrepancies → Follow up or Reviewed. Reviews stay in this tab. Export filtered CSV before replacing, clearing, locking or reloading.",
   },
   {
     title: "Apply or refund an advance",
@@ -280,7 +280,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "design with AI image upload PNG JPEG style vision model",
     page: "template",
     steps:
-      "Invoice style → Design with AI. Answer a question and add a redacted PNG or JPEG. Review & choose model, approve image sharing, then Generate style. Preview before saving.",
+      "Chat → Design an invoice with AI. Answer a question and add a redacted PNG or JPEG. Review & choose model, approve image sharing, then Generate style. Choose Apply to preview, then Save style.",
   },
   {
     title: "Set up an AI profile",
@@ -296,7 +296,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "providers",
     steps:
-      "Settings → AI providers → expand provider → Advanced setup. Sign in to Codex CLI. Set Claude or compatible API credentials on the server, restart and Refresh. Compatible models are text only.",
+      "Settings → AI providers → select a provider → Advanced setup. Sign in to Codex CLI. Set Claude or compatible API credentials on the server, restart and Refresh. Compatible models are text only.",
   },
   {
     title: "Use a local model",
@@ -319,7 +319,15 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "chat cash movement reminder outstanding low stock local offline",
     page: "home",
     steps:
-      "In Chat without attachments, try “Who owes me money?”, “How much cash came in?”, “Show low stock” or “Draft a payment reminder for” followed by the exact customer name. Review reminders before sharing. Raven never sends them.",
+      "In Chat without attachments, try “Daily briefing” for overdue and due-today amounts, “Who owes me money?”, “How much cash came in?”, “Show low stock” or “Draft a payment reminder for” followed by the exact customer name. Review reminders before sharing. Raven never sends them.",
+  },
+  {
+    title: "Use Chat to open pages and prepare changes",
+    keywords: "assistant agent customer supplier inventory account stock purchase order draft",
+    page: "settings",
+    section: "providers",
+    steps:
+      "Try “Open Year-end close” or “Add supplier Pine Papers” locally. With a connected model, ask for a contact, stock item, ledger account or draft invoice, bill, order or quotation. For drafts, include contact, quantities, unit prices, GST rates, tax treatment and days until due. Send one request without attachments. Verify every suggestion before saving.",
   },
   {
     title: "Draft an invoice or quotation in Chat",
@@ -327,7 +335,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "AI suggestion quote sales offline draft permissions supervised auto edits full access convert",
     page: "sales",
     steps:
-      "Chat without attachments accepts “Invoice Acme for 2 x Chairs at 900 + 18% GST” locally. Add local, interstate or no GST to specify tax treatment. Try “Invoice from QT-00001” for an accepted quotation or “Bill from PO-00001” for a confirmed order. Use Chat permissions to choose Supervised, Auto-accept edits, Auto or Full access. Only supported local requests can save drafts or change document status. Posting needs confirmation.",
+      "Chat without attachments accepts “Invoice Acme for 2 x Chairs at 900 + 18% GST” locally. Add local, interstate or no GST to specify tax treatment. Try “Invoice from QT-00001” for an accepted quotation or “Bill from PO-00001” for a confirmed order. Use Chat permissions to choose Supervised, Auto-accept edits, Auto or Full access. Only supported local requests can run automatically. Model suggestions require review. Posting needs confirmation.",
   },
   {
     title: "Connect an external assistant",

@@ -78,7 +78,9 @@ function setBillField(capture: Capture, field: BillField, value: string, index: 
   if (!existing) capture[field] = incoming;
 }
 
-export function captureFromSheet(rows: string[][]): Capture {
+// Automatic entry must account for every populated column. The manual reviewer
+// can inspect extra fields (currency, document type, discounts) beside the draft.
+export function captureFromSheet(rows: string[][], strict = false): Capture {
   const capture: Capture = {
     supplier: "",
     supplierGstin: "",
@@ -113,6 +115,8 @@ export function captureFromSheet(rows: string[][]): Capture {
         if (extra.length) rowError(index, "use one bill label and value per row.");
         setBillField(capture, field as BillField, value, index);
         checkCaptureRow(capture, blankLine, index);
+      } else if (strict) {
+        rowError(index, "review the unrecognized bill heading before saving.");
       } else if (value) {
         rowError(index, "expected a bill label and value or a Description, Qty and Rate header.");
       }
@@ -122,6 +126,8 @@ export function captureFromSheet(rows: string[][]): Capture {
     if (capture.items.length >= maxLines) rowError(index, "a bill can have up to 50 lines.");
     if (cells.slice(rows[headerRow]!.length).some(Boolean))
       rowError(index, "found values beyond the header columns.");
+    if (strict && cells.some((value, column) => value && ![...positions.values()].includes(column)))
+      rowError(index, "review the extra columns. Only INR purchase invoices are supported.");
     const cell = (field: Column) => cells[positions.get(field) ?? -1] ?? "";
     const item: CaptureLine = {
       description: cell("description"),

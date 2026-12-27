@@ -21,6 +21,7 @@ export const scopes = {
   document: "Current document",
 };
 export interface Turn {
+  activity?: import("./ChatActivity").Activity;
   id: string;
   question: string;
   answer: Reply;

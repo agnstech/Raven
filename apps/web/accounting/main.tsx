@@ -57,7 +57,7 @@ import { SettingsDialog, readPreferences, type DevicePreferences } from "./Setti
 import { GuideDialog } from "./GuideDialog";
 import { Accounts } from "./Accounts";
 import { useWorkspaceSync } from "./workspaceSync";
-import { draftConflicts, type DraftConflict } from "./draftStore";
+import { billingDrafts, draftConflicts, type DraftConflict } from "./draftStore";
 import { DraftReview } from "./DraftReview";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { stockMatches } from "./inventory.ts";
@@ -401,6 +401,7 @@ function Shell({
       /* Tab only. */
     }
   }
+  const [styleRevision, setStyleRevision] = useState(0);
   const [route, navigate] = useState<Route>(home);
   const { stale, backupFailed } = useWorkspaceSync(books.company.id, books.revision);
   const [modal, setModal] = useState<Dialog>();
@@ -778,7 +779,7 @@ function Shell({
               ) : route.page === "portal" ? (
                 <PortalRegister key={JSON.stringify(route)} {...p} />
               ) : route.page === "gstrmatch" ? (
-                <GstrMatch {...p} />
+                <GstrMatch key={route.month ?? "default"} {...p} />
               ) : route.page === "advances" ? (
                 <AdvancesPage key={JSON.stringify(route)} {...p} />
               ) : route.page === "allocate" ? (
@@ -794,7 +795,7 @@ function Shell({
               ) : route.page === "capture" ? (
                 <PurchaseCapture key={books.company.id} {...p} go={(next) => go(next, true)} />
               ) : route.page === "gst" ? (
-                <GstPage {...p} />
+                <GstPage key={route.month ?? "default"} {...p} />
               ) : route.page === "notes" ? (
                 <NotesPage
                   key={
@@ -846,7 +847,7 @@ function Shell({
               ) : route.page === "template" ||
                 route.page === "compose" ||
                 route.page === "invoice" ? (
-                <Billing key={refreshed} {...p} />
+                <Billing key={refreshed + ":" + styleRevision} {...p} />
               ) : (
                 <Accounts {...p} />
               )}
@@ -889,6 +890,21 @@ function Shell({
         {!member && chat !== undefined && (
           <Suspense fallback={<div className="p-6 text-muted-foreground">Opening chat…</div>}>
             <Assistant
+              applyInvoiceStyle={(style) => {
+                if (busy || !canLeaveReview()) return false;
+                const { id, template } = books.company;
+                const key = id + ":template";
+                const current = (billingDrafts.get(key) as typeof template | undefined) ?? template;
+                billingDrafts.set(key, { ...current, ...style }, undefined, {
+                  collection: "template",
+                  companyId: id,
+                  record: template,
+                });
+                setStyleRevision((n) => n + 1);
+                go({ page: "template" }, true);
+                showAsk(false);
+                return true;
+              }}
               onPickingChange={setPicking}
               close={toggleChat}
               p={p}

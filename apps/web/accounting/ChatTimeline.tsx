@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { parseChatMarkdown } from "@t3tools/shared/markdownPipeline";
+import { ChatActivity, type Running } from "./ChatActivity";
 import type { Turn } from "./conversations";
 import type { Route } from "./books";
 import { useCopy } from "./Common";
@@ -96,6 +97,7 @@ function CopyMessage({ text }: { text: string }) {
 export function ChatTimeline({
   turns,
   waiting,
+  activity,
   visible,
   revision,
   follow,
@@ -104,6 +106,7 @@ export function ChatTimeline({
 }: {
   turns: Turn[];
   waiting: string;
+  activity: Running | undefined;
   visible: boolean;
   revision: number;
   follow: (route: Route) => void;
@@ -155,8 +158,11 @@ export function ChatTimeline({
                   <CopyMessage text={t.question} />
                 </div>
               </div>
+              {t.activity && typeof t.activity === "object" && <ChatActivity work={t.activity} />}
               <div className="rt-answer">
-                {t.error ? (
+                {t.activity?.outcome === "stopped" ? (
+                  <p className="text-muted-foreground">{t.answer.text}</p>
+                ) : t.error ? (
                   <p role="alert" className="text-destructive">
                     {t.answer.text}
                   </p>
@@ -218,9 +224,7 @@ export function ChatTimeline({
               <div className="aa-question" data-user-message-bubble="" dir="auto">
                 {waiting}
               </div>
-              <p role="status" className="rt-thinking">
-                Thinking…
-              </p>
+              {activity && <ChatActivity work={activity} />}
             </article>
           )}
         </div>

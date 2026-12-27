@@ -1,6 +1,7 @@
+import { parse2BJson } from "./gstr2bJson.ts";
 import { DateField } from "./DateField";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Download, Eye, FileSpreadsheet, Search, Upload } from "lucide-react";
+import { ChevronRight, Download, Eye, FileSpreadsheet, Info, Search, Upload } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Modal } from "./Common";
@@ -37,6 +38,7 @@ type Statement = {
   version: number;
   name: string;
   rows: StatementRow[];
+  warning?: string;
   month: string;
   recipient: string;
 };
@@ -64,41 +66,78 @@ function download(name: string, content: string) {
 }
 
 function Guide() {
+  const [open, setOpen] = useState(false);
   return (
-    <section className="gm-guide">
-      <div className="ac-row">
-        <h2>Regular B2B invoices only · One invoice per row</h2>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => download("gstr-2b-template", "\uFEFF" + template2B + "\r\n")}
-        >
-          <Download /> CSV template
-        </Button>
-      </div>
-      <details className="gm-scope">
-        <summary>How to prepare the worksheet</summary>
-        <ol>
-          <li>
-            Download GSTR-2B details in Excel from the GST Portal. Check the recipient GSTIN and
-            select the statement month above before choosing a file.
-          </li>
-          <li>
-            Keep regular B2B invoices only, one row per invoice. Remove totals, amendments, notes,
-            imports and reverse-charge supplies. Preserve invoice numbers as text.
-          </li>
-          <li>
-            Save that sheet as UTF-8 CSV with comma separators. Use DD-MM-YYYY or YYYY-MM-DD dates
-            and rupees with up to two decimals. Enter 0 for nil tax.
-          </li>
-        </ol>
-        <code>{template2B}</code>
-        <p>
-          Supplier name and cess columns are optional. Raven has no separate cess field. Any
-          non-zero cess needs review.
-        </p>
-      </details>
-    </section>
+    <>
+      <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Info /> More info
+      </Button>
+      {open && (
+        <Modal wide title="GSTR-2B matching guide" close={() => setOpen(false)}>
+          <div className="gm-guide">
+            <h3>Matching rules and tax rounding</h3>
+            <p>
+              Supplier GSTIN + supplier invoice number in the bill reference + April–March FY. Raven
+              compares all file rows with issued purchases across months. Only bills dated this
+              month appear as missing from 2B.
+            </p>
+            <p>
+              Raven checks regular GSTIN formats, state codes and checksums offline. Confirm
+              registration status separately on the GST Portal.
+            </p>
+            <p>
+              Raven compares the saved bill date, pre-tax subtotal, invoice value and GST split to
+              the paise. Local tax assigns any spare paise to SGST. Review timing differences
+              separately.
+            </p>
+            <h3>Review and export</h3>
+            <p>
+              Expand a discrepancy to update its review status. Duplicate and Check bill groups stay
+              open until the source data is corrected. Reviewing a group leaves its match result
+              unchanged. Counts cover all groups. Filtered totals and CSV include every source row,
+              including duplicates. Tax includes unallocated book tax and any 2B cess. CSV
+              differences appear once per group.
+            </p>
+            <h3>Open portal JSON</h3>
+            <p>
+              Choose the return month and open one complete, unzipped GSTR-2B JSON file. Regular
+              forward-charge B2B invoices must have invoice-level tax amounts and matching supplier
+              summaries (cpsumm.b2b). Split files and item-level formats are unsupported.
+              Amendments, notes, imports and other sections are excluded. Check ITC availability and
+              IMS actions on the portal before claiming credit.
+            </p>
+            <h3>Prepare a CSV worksheet</h3>
+            <WorksheetSteps />
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function WorksheetSteps() {
+  return (
+    <>
+      <ol>
+        <li>
+          Download GSTR-2B details in Excel from the GST Portal. Check the recipient GSTIN and
+          select the statement month before choosing a file.
+        </li>
+        <li>
+          Keep regular B2B invoices only, one row per invoice. Remove totals, amendments, notes,
+          imports and reverse-charge supplies. Preserve invoice numbers as text.
+        </li>
+        <li>
+          Save that sheet as UTF-8 CSV with comma separators. Use DD-MM-YYYY or YYYY-MM-DD dates and
+          rupees with up to two decimals. Enter 0 for nil tax.
+        </li>
+      </ol>
+      <code>{template2B}</code>
+      <p>
+        Supplier name and cess columns are optional. Raven has no separate cess field. Any non-zero
+        cess needs review.
+      </p>
+    </>
   );
 }
 
@@ -329,6 +368,9 @@ function Result({ month, ...props }: GroupReview & { month: string }) {
           {status && <small data-review={status}>{status}</small>}
         </span>
         <ChevronRight size={15} />
+        {(group.status === "Mismatch" || group.status === "Check bill") && (
+          <span className="gm-reason">{group.reason}</span>
+        )}
       </button>
       {open && <Comparison {...props} />}
     </div>
@@ -379,14 +421,17 @@ function Review({
         <div className="gm-totals">
           <div>
             <strong>Filtered totals</strong>
-            <small>Includes duplicate rows</small>
+            <small>{visible.length} groups · Includes duplicates</small>
           </div>
           {[
             { label: "Books", value: totals.books, tax: totals.booksTax },
             { label: "2B", value: totals.statement, tax: totals.statementTax },
             { label: "Books less 2B", value: totals.difference, tax: totals.taxDifference },
           ].map(({ label, value, tax }) => (
-            <div key={label}>
+            <div
+              key={label}
+              className={label === "Books less 2B" && (value || tax) ? "gm-gap" : undefined}
+            >
               <small>{label}</small>
               <strong>{formatPaise(value)}</strong>
               <small>Tax {formatPaise(tax)}</small>
@@ -440,7 +485,21 @@ function Review({
             </div>
           )}
         </div>
-        <div className="ac-tools">
+        <div className="ac-tools gm-controls">
+          {(query || review !== "All" || filter !== "All") && (
+            <Button
+              variant="ghost-muted"
+              size="sm"
+              onClick={() => {
+                setQuery("");
+                setReview("All");
+                setFilter("All");
+                setLimit(50);
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
           <ControlSelect
             aria-label="Filter by review status"
             value={review}
@@ -527,22 +586,19 @@ function Review({
           </Button>
         </div>
       )}
-      <small>
-        Expand a discrepancy to update its review status. Duplicate and Check bill groups stay open
-        until the source data is corrected. Reviewing a group leaves its match result unchanged.
-        Counts cover all groups. Filtered totals and CSV include every source row, including
-        duplicates. Tax includes unallocated book tax and any 2B cess. CSV differences appear once
-        per group.
-      </small>
     </>
   );
 }
 
-function Workspace({ books }: ScreenProps) {
+function Workspace({ books, route }: ScreenProps) {
   const { id, taxId } = books.company;
   const [source, setSource] = useState<Source | undefined>(() => reviews.get(id)?.statement);
   const [month, setMonth] = useState(() =>
-    source && source !== "demo" ? source.month : today().slice(0, 7),
+    source && source !== "demo"
+      ? source.month
+      : route.page === "gstrmatch" && route.month
+        ? route.month
+        : today().slice(0, 7),
   );
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
@@ -575,19 +631,23 @@ function Workspace({ books }: ScreenProps) {
     setReading(true);
     setError("");
     try {
-      if (file.size > maxBytes2B) throw new Error("Use a CSV up to 8 MB.");
+      if (file.size > maxBytes2B) throw new Error("Use a file up to 8 MB.");
       const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const statement =
+        /\.json$/i.test(file.name) || /^\s*[[{]/.test(content)
+          ? parse2BJson(content, taxId, month)
+          : { rows: parse2B(content, taxId) };
       setSource({
         version: source && source !== "demo" ? source.version + 1 : 1,
         name: file.name,
-        rows: parse2B(content, taxId),
+        ...statement,
         month,
         recipient: taxId,
       });
     } catch (err) {
       setError(
         err instanceof TypeError
-          ? "Save the worksheet as UTF-8 CSV."
+          ? "Use UTF-8 CSV or JSON."
           : err instanceof Error
             ? err.message
             : "Unable to read this file.",
@@ -608,20 +668,23 @@ function Workspace({ books }: ScreenProps) {
             B2B purchases
           </small>
         </div>
-        <label className="gm-month">
-          Statement month
-          <DateField
-            nativeInput
-            type="month"
-            required
-            disabled={reading || !!source}
-            value={month}
-            onChange={(e) => {
-              setMonth(e.target.value);
-              setError("");
-            }}
-          />
-        </label>
+        <div className="ac-tools">
+          <Guide />
+          <label className="gm-month">
+            Statement month
+            <DateField
+              nativeInput
+              type="month"
+              required
+              disabled={reading || !!source}
+              value={month}
+              onChange={(e) => {
+                setMonth(e.target.value);
+                setError("");
+              }}
+            />
+          </label>
+        </div>
       </header>
       <section className="ac-row gm-source" data-demo={demo}>
         <div className="ac-tools">
@@ -644,8 +707,7 @@ function Workspace({ books }: ScreenProps) {
                     (source.rows.length === 1 ? " statement row · " : " statement rows · ") +
                     billCount +
                     " issued purchases dated this month"
-                  : billCount +
-                    " issued purchases this month · UTF-8 CSV · 20,000 rows or 8 MB max"}
+                  : billCount + " issued purchases this month · One invoice per row"}
             </small>
           </div>
         </div>
@@ -653,8 +715,8 @@ function Workspace({ books }: ScreenProps) {
           ref={input}
           hidden
           type="file"
-          accept=".csv,text/csv"
-          aria-label="GSTR-2B B2B CSV"
+          accept=".csv,text/csv,.json,application/json"
+          aria-label="GSTR-2B B2B CSV or JSON"
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -693,25 +755,48 @@ function Workspace({ books }: ScreenProps) {
               onClick={() => input.current?.click()}
             >
               <Upload />
-              {reading ? "Reading…" : source ? "Replace CSV" : "Choose CSV"}
+              {reading ? "Reading…" : source ? "Replace" : "Open"}
             </Button>
           )}
         </div>
+        {!source && (
+          <div className="ac-row gm-template">
+            <small>Regular B2B · CSV or JSON · Up to 20,000 rows and 8 MB</small>
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              onClick={() => download("gstr-2b-template", "\uFEFF" + template2B + "\r\n")}
+            >
+              <Download /> CSV template
+            </Button>
+          </div>
+        )}
       </section>
       {!validMonth && <div role="alert">Choose a valid statement month.</div>}
       {!demo && companyIssue && (
-        <div role="alert">
+        <div className="gm-alert" role="alert">
           {companyIssue} Check the GSTIN in Settings. Bills will stay open for review and files
           naming a recipient cannot be loaded.
         </div>
       )}
+      {source && !demo && source.warning && (
+        <div className="gm-alert" role="alert">
+          {source.warning}
+        </div>
+      )}
+      {source && route.page === "gstrmatch" && route.month && route.month !== month && (
+        <div className="gm-alert" role="status">
+          Your open statement is for {month}. Export your review before clearing it to check{" "}
+          {route.month}.
+        </div>
+      )}
       {changedRecipient && (
-        <div role="alert">
-          The company GSTIN changed. Check the recipient and reload the CSV to resume matching.
+        <div className="gm-alert" role="alert">
+          The company GSTIN changed. Check the recipient and reload the file to resume matching.
         </div>
       )}
       {error && (
-        <div role="alert">
+        <div className="gm-alert" role="alert">
           {error} {source ? "The previous statement is still loaded." : "No statement loaded."}
         </div>
       )}
@@ -719,25 +804,9 @@ function Workspace({ books }: ScreenProps) {
         Offline only · No filing, ITC decision or changes to books.{" "}
         {source &&
           !demo &&
-          "Export before replacing or clearing the CSV, locking Raven or reloading. Reviews stay in this tab."}
+          "Export before replacing or clearing the file, locking Raven or reloading. Reviews stay in this tab."}
       </small>
-      {!source && <Guide />}
-      <details className="gm-scope">
-        <summary>Matching rules and tax rounding</summary>
-        <p>
-          Supplier GSTIN + supplier invoice number in the bill reference + April–March FY. Raven
-          compares all file rows with issued purchases across months. Only bills dated this month
-          appear as missing from 2B.
-        </p>
-        <p>
-          Raven checks regular GSTIN formats, state codes and checksums offline. Confirm
-          registration status separately on the GST Portal.
-        </p>
-        <p>
-          Raven compares the saved bill date, pre-tax subtotal, invoice value and GST split to the
-          paise. Local tax assigns any spare paise to SGST. Review timing differences separately.
-        </p>
-      </details>
+
       {source && !changedRecipient && (
         <Review
           key={source === "demo" ? "demo" : source.version}

@@ -2,6 +2,8 @@
 import { emptyDetails, type Party } from "./books.ts";
 import {
   captureDraft,
+  checkedCaptureDraft,
+  suggestedBillMode,
   checkPrintedGst,
   matchCaptureSupplier,
   readCapture,
@@ -30,6 +32,28 @@ function draft(input: Capture, party = supplier) {
 }
 
 describe("purchase capture", () => {
+  it("only prepares a spreadsheet automatically with one exact supplier, printed tax and balanced totals", () => {
+    const books = { parties: [supplier], invoices: [], stockItems: [] };
+    const local = { ...printed, cgst: "18.04", sgst: "18.05" };
+    expect(checkedCaptureDraft(books, local)).toEqual(draft(local));
+    expect(checkedCaptureDraft(books, { ...printed, igst: "36.09" }).taxMode).toBe("interstate");
+    expect(suggestedBillMode({ ...printed, cgst: "0", sgst: "0", igst: "0" })).toBe("");
+    for (const patch of [
+      { supplier: "Different" },
+      { supplierGstin: "" },
+      { reference: "" },
+      { date: "" },
+      { dueDate: "" },
+      { total: "236.60" },
+      { cgst: "18.05" },
+      { sgst: "" },
+      { igst: "36.09" },
+    ])
+      expect(() => checkedCaptureDraft(books, { ...local, ...patch })).toThrow();
+    expect(() =>
+      checkedCaptureDraft({ ...books, parties: [supplier, { ...supplier, id: "other" }] }, local),
+    ).toThrow();
+  });
   it("checks each printed amount even when the grand total and combined GST agree", () => {
     const local = { ...printed, cgst: "18.04", sgst: "18.05", igst: "0" };
     const interstate = { ...printed, cgst: "0", sgst: "", igst: "36.09" };

@@ -66,6 +66,7 @@ export function Modal({
   close,
   children,
   wide = false,
+  split = false,
   descriptionId,
   role,
 }: {
@@ -73,6 +74,7 @@ export function Modal({
   close: () => void;
   children: ReactNode;
   wide?: boolean;
+  split?: boolean;
   descriptionId?: string;
   role?: "alertdialog";
 }) {
@@ -80,7 +82,7 @@ export function Modal({
     <dialog
       className={
         "max-h-[90dvh] w-[94%] overflow-y-auto rounded-2xl border border-border bg-popover p-5 text-foreground shadow-xl sm:p-6 " +
-        (wide ? "max-w-[570px]" : "max-w-[465px]")
+        (split ? "max-w-[1140px]" : wide ? "max-w-[570px]" : "max-w-[465px]")
       }
       aria-label={title}
       aria-describedby={descriptionId}

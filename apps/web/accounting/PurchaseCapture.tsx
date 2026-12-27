@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileUp, Plus, Sparkles, Trash2, ZoomIn } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { money, type DocumentInput, type ScreenProps } from "./books";
+import { money, type Books, type DocumentInput, type ScreenProps } from "./books";
 import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
 import { DateField } from "./DateField";
@@ -10,6 +10,8 @@ import { ImageApproval, prepareReference, type Reference } from "./InvoiceStyleG
 import {
   captureAmounts,
   captureDraft,
+  suggestedBillMode,
+  checkedCaptureDraft,
   checkPrintedGst,
   matchCaptureSupplier,
   type Capture,
@@ -32,7 +34,7 @@ const blankBill: Capture = {
   items: [blankLine],
 };
 type BillImage = Reference & { file: File };
-type BillSheet = { name: string; rows: string[][] };
+type BillSheet = { name: string; rows: string[][]; otherSheets?: boolean };
 
 const SheetPreview = memo(function SheetPreview({ sheet }: { sheet: BillSheet }) {
   const [selected, setSelected] = useState<number>();
@@ -130,7 +132,25 @@ export function PurchaseCapture(p: ScreenProps) {
   return p.member?.role === "viewer" ? null : <CaptureBill {...p} />;
 }
 
-function CaptureBill(p: ScreenProps) {
+type ChatUpload = {
+  file: File;
+  automatic: boolean;
+  close: () => void;
+  saved: (
+    next: Books,
+    expected: DocumentInput,
+    source: "Spreadsheet" | "Image" | "Manual",
+    automatic: boolean,
+    elapsed: number,
+  ) => void;
+};
+export function CaptureBill(p: ScreenProps & { chatUpload?: ChatUpload }) {
+  const chat = p.chatUpload;
+  const processing = useRef(0);
+  const started = useRef(0);
+  const [reviewReason, reason] = useState("");
+  const [source, origin] = useState<"Spreadsheet" | "Image" | "Manual">("Manual");
+  const autoSaving = useRef(false);
   const canUseModel = !p.member;
   const [images, setImages] = useState<BillImage[]>([]);
   const [sheets, setSheets] = useState<BillSheet[]>([]);
@@ -139,7 +159,16 @@ function CaptureBill(p: ScreenProps) {
   const [pdf, setPdf] = useState<{ file: File; thumbnails: (Blob | null)[] }>();
   const [pages, setPages] = useState<number[]>([]);
   const job = useRef<AbortController | null>(null);
-  useEffect(() => () => job.current?.abort(), []);
+  const startUpload = useEffectEvent(() => {
+    if (chat) void open(chat.file, true);
+  });
+  useEffect(() => {
+    startUpload();
+    return () => {
+      job.current?.abort();
+      job.current = null;
+    };
+  }, []);
   const image = images[0];
   const [reading, setReading] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -150,6 +179,7 @@ function CaptureBill(p: ScreenProps) {
   const [discard, setDiscard] = useState(false);
 
   function clear() {
+    reason("");
     setSheets([]);
     selectSheet(0);
     setImages([]);
@@ -162,6 +192,7 @@ function CaptureBill(p: ScreenProps) {
     const controller = new AbortController();
     job.current = controller;
     setReading(true);
+    started.current = Date.now();
     fail("");
     try {
       await work(controller.signal);
@@ -170,12 +201,48 @@ function CaptureBill(p: ScreenProps) {
         fail(e instanceof Error ? e.message : "Couldn’t open the bill.");
     } finally {
       if (job.current === controller) {
+        processing.current += Date.now() - started.current;
         job.current = null;
         setReading(false);
       }
     }
   }
-  function open(file: File) {
+  async function readSheets(workbook: BillSheet[], initial: boolean) {
+    setSheets(workbook);
+    if (!chat || workbook.length !== 1) return;
+    const first = workbook[0]!;
+    if (initial && chat.automatic) {
+      try {
+        if (first.otherSheets)
+          throw new Error(
+            "The workbook has additional worksheets. Review this sheet before saving.",
+          );
+        await prepareDraft(captureFromSheet(first.rows, true), "Spreadsheet", true);
+        return;
+      } catch (e) {
+        reason(e instanceof Error ? e.message : "Review the spreadsheet before saving.");
+      }
+    }
+    await prepareDraft(captureFromSheet(first.rows), "Spreadsheet", false);
+  }
+  async function prepareDraft(data: Capture, kind: "Spreadsheet" | "Image", automatic: boolean) {
+    origin(kind);
+    if (automatic && chat?.automatic && !p.member) {
+      try {
+        const invoice = checkedCaptureDraft(p.books, data);
+        autoSaving.current = true;
+        const next = await p.save({ type: "saveInvoice", invoice, issue: false });
+        chat.saved(next, invoice, kind, true, processing.current + Date.now() - started.current);
+        return;
+      } catch (e) {
+        reason(e instanceof Error ? e.message : "Check the purchases register before retrying.");
+      } finally {
+        autoSaving.current = false;
+      }
+    }
+    setBill(data);
+  }
+  function open(file: File, initial = false) {
     clear();
     return prepare(async (signal) => {
       if (!file.size || file.size > 12_000_000)
@@ -188,12 +255,15 @@ function CaptureBill(p: ScreenProps) {
           const source = new TextDecoder().decode(bytes);
           if (source.includes("\uFFFD")) throw new Error("Save the spreadsheet as UTF-8 CSV.");
           const { headers, rows } = parseCsvTable(source, 199, 40);
-          setSheets([{ name: file.name, rows: [headers, ...rows.map((row) => row.cells)] }]);
+          await readSheets(
+            [{ name: file.name, rows: [headers, ...rows.map((row) => row.cells)] }],
+            initial,
+          );
         } else {
           const { readBillWorkbook } = await import("./billWorkbook");
           signal.throwIfAborted();
           const workbook = await readBillWorkbook(bytes);
-          if (!signal.aborted) setSheets(workbook);
+          if (!signal.aborted) await readSheets(workbook, initial);
         }
       } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
         if ((await file.slice(0, 5).text()) !== "%PDF-")
@@ -203,9 +273,19 @@ function CaptureBill(p: ScreenProps) {
         if (signal.aborted) return;
         setPdf({ file, thumbnails });
         setPages(thumbnails.length === 1 && thumbnails[0] ? [1] : []);
+        if (chat && canUseModel && thumbnails.length === 1 && thumbnails[0]) {
+          const { preparePdfPages } = await import("./billPdf");
+          const selected = await preparePdfPages(file, [1], signal);
+          if (signal.aborted) return;
+          setImages(selected);
+          setSharing(true);
+        }
       } else {
         const reference = await prepareReference(file);
-        if (!signal.aborted) setImages([{ ...reference, file }]);
+        if (!signal.aborted) {
+          setImages([{ ...reference, file }]);
+          if (chat && canUseModel) setSharing(true);
+        }
       }
     });
   }
@@ -219,28 +299,38 @@ function CaptureBill(p: ScreenProps) {
         setImages(selected);
       }
       if (share) setSharing(true);
-      else setBill(blankBill);
+      else {
+        origin("Manual");
+        setBill(blankBill);
+      }
     });
   }
-  const back = () => p.go({ page: "purchases" });
-  return (
+  const back = () => (chat ? chat.close() : p.go({ page: "purchases" }));
+  function leave() {
+    if (p.busy || autoSaving.current) return;
+    if (bill) setDiscard(true);
+    else back();
+  }
+  const content = (
     <div className="bl-root">
-      <header className="bl-head">
-        <button
-          className="bl-link"
-          disabled={p.busy || generating}
-          onClick={() => (bill ? setDiscard(true) : back())}
-        >
-          <ArrowLeft size={14} /> Purchases
-        </button>
-        <h1>{bill ? "Review supplier bill" : "Capture a bill"}</h1>
-        <p className="bl-hint">
-          {p.books.company.name} ·{" "}
-          {bill
-            ? "Check every field against the supplier bill before saving."
-            : "Prepare a purchase draft from one INR invoice with up to 50 lines."}
-        </p>
-      </header>
+      {!chat && (
+        <header className="bl-head">
+          <button
+            className="bl-link"
+            disabled={p.busy || generating}
+            onClick={() => (bill ? setDiscard(true) : back())}
+          >
+            <ArrowLeft size={14} /> Purchases
+          </button>
+          <h1>{bill ? "Review supplier bill" : "Capture a bill"}</h1>
+          <p className="bl-hint">
+            {p.books.company.name} ·{" "}
+            {bill
+              ? "Check every field against the supplier bill before saving."
+              : "Prepare a purchase draft from one INR invoice with up to 50 lines."}
+          </p>
+        </header>
+      )}
       {discard && (
         <Modal title="Discard this review?" close={() => setDiscard(false)}>
           <p className="mb-4">
@@ -255,15 +345,34 @@ function CaptureBill(p: ScreenProps) {
         </Modal>
       )}
       {(sheet || image) && bill ? (
-        <Review p={p} images={images} sheet={sheet} initial={bill} />
+        <Review
+          p={p}
+          images={images}
+          sheet={sheet}
+          initial={bill}
+          reason={reviewReason}
+          onSaved={
+            chat
+              ? (next, invoice, elapsed) =>
+                  chat.saved(next, invoice, source, false, processing.current + elapsed)
+              : undefined
+          }
+        />
       ) : (
         <section className="bl-form bl-guide mx-auto grid max-w-xl grid-cols-1 gap-4">
           {canUseModel && image && sharing ? (
             <ImageApproval
               mode="capture"
               additionalImages={images.slice(1)}
-              {...{ image, choice, choose, generating, setGenerating }}
-              apply={setBill}
+              {...{ image, choice, choose, generating }}
+              setGenerating={(value) => {
+                if (value) started.current = Date.now();
+                else processing.current += Date.now() - started.current;
+                setGenerating(value);
+              }}
+              saving={p.busy && generating}
+              allowDraft={!!chat?.automatic && (!pdf || pdf.thumbnails.length === 1)}
+              apply={(value, auto) => prepareDraft(value, "Image", auto)}
               back={() => setSharing(false)}
             />
           ) : (
@@ -283,7 +392,9 @@ function CaptureBill(p: ScreenProps) {
                 {image && !pdf ? <img src={image.url} alt="Selected bill" /> : <FileUp size={26} />}
                 <span>
                   {reading
-                    ? "Reading file on this device…"
+                    ? p.busy
+                      ? "Saving purchase draft…"
+                      : "Reading file on this device…"
                     : image || pdf || sheet
                       ? "Replace file"
                       : "Choose a bill"}
@@ -385,6 +496,7 @@ function CaptureBill(p: ScreenProps) {
               {reading ? (
                 <Button
                   variant="outline"
+                  disabled={p.busy}
                   onClick={() => {
                     job.current?.abort();
                     job.current = null;
@@ -412,7 +524,12 @@ function CaptureBill(p: ScreenProps) {
                     before saving a draft.
                   </p>
                   <Button
-                    onClick={() => void prepare(async () => setBill(captureFromSheet(sheet.rows)))}
+                    onClick={() =>
+                      void prepare(async () => {
+                        origin("Spreadsheet");
+                        setBill(captureFromSheet(sheet.rows));
+                      })
+                    }
                   >
                     Review bill
                   </Button>
@@ -448,6 +565,17 @@ function CaptureBill(p: ScreenProps) {
         </section>
       )}
     </div>
+  );
+  if (!chat) return content;
+  return (
+    <Modal
+      split={!!bill}
+      wide
+      title={(bill ? "Review supplier bill" : "Upload bill") + " · " + p.books.company.name}
+      close={leave}
+    >
+      {content}
+    </Modal>
   );
 }
 
@@ -533,7 +661,11 @@ function Review({
   images,
   initial,
   sheet,
+  reason,
+  onSaved,
 }: {
+  reason?: string;
+  onSaved: ((next: Books, invoice: DocumentInput, elapsed: number) => void) | undefined;
   p: ScreenProps;
   images: BillImage[];
   initial: Capture;
@@ -552,7 +684,9 @@ function Review({
   );
   const [zoom, setZoom] = useState(false);
   const [partyId, setParty] = useState(() => matchCaptureSupplier(p.books.parties, initial));
-  const [mode, setMode] = useState<NonNullable<DocumentInput["taxMode"]> | "">("");
+  const [mode, setMode] = useState<NonNullable<DocumentInput["taxMode"]> | "">(() =>
+    suggestedBillMode(initial),
+  );
   const [error, fail] = useState("");
   useEffect(() => {
     function warn(event: BeforeUnloadEvent) {
@@ -598,6 +732,7 @@ function Review({
   const gstSupplied = components.some((row) => row.supplied);
   async function save() {
     if (p.busy) return;
+    const started = Date.now();
     try {
       const items = bill.items.map(({ key: _key, stockId: _stockId, ...item }) => item);
       const invoice = captureDraft(
@@ -608,6 +743,10 @@ function Review({
         bill.items.map((item) => item.stockId),
       );
       const next = await p.save({ type: "saveInvoice", invoice, issue: false });
+      if (onSaved) {
+        onSaved(next, invoice, Date.now() - started);
+        return;
+      }
       const draft = next.invoices.findLast(
         (doc) =>
           doc.kind === "purchase" &&
@@ -668,6 +807,11 @@ function Review({
         }}
       >
         <fieldset className="bl-form grid gap-4" disabled={p.busy}>
+          {reason && (
+            <p className="bl-hint" role="status">
+              Auto-save paused · {reason}
+            </p>
+          )}
           {bill.supplier && (
             <p className="bl-hint">
               Supplier on bill · <strong dir="auto">{bill.supplier}</strong>

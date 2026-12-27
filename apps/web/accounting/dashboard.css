@@ -358,7 +358,7 @@
     padding-inline-start: 16px;
     border-left: 1px solid #303034;
   }
-  .expense-review[data-clear]:not(:has(details[open])) {
+  .expense-review[data-clear] {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -370,7 +370,7 @@
     gap: 12px;
     align-items: baseline;
   }
-  .expense-review[data-clear] details:not([open]) {
+  .expense-review[data-clear] .expense-info {
     margin-top: 0;
   }
   .expense-review[data-clear] ul {

@@ -256,11 +256,12 @@ export type Route =
       invoiceId?: string;
     }
   | { page: "capture" }
-  | { page: "daybook" | "gstrmatch" }
+  | { page: "daybook" }
+  | { page: "gstrmatch"; month?: string }
   | { page: "allocate"; partyId?: string; kind?: "sale" | "purchase" }
   | { page: "orders"; id?: string; create?: boolean }
   | { page: "notes"; id?: string; invoiceId?: string; create?: boolean }
-  | { page: "gst" }
+  | { page: "gst"; month?: string }
   | {
       page: "settings";
       section?:

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, MessagesSquare, RefreshCw } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { panel, useConfirmation } from "./Common";
+import { Modal, panel, useConfirmation } from "./Common";
 import { ProviderMark } from "./ModelMenu";
 import { ControlSelect } from "./ControlSelect";
 import type { Provider } from "./chat";
@@ -111,6 +111,8 @@ export function ProviderSetup() {
   const { visible, choice } = modelsForChat(providers, prefs);
   const { provider, model, choice: current } = resolveModel(visible, choice);
   const { request, dialog } = useConfirmation();
+  const [expanded, setExpanded] = useState<keyof typeof guides>();
+  const [help, setHelp] = useState<keyof typeof guides>();
   const [installing, setInstalling] = useState(false);
   const [notice, setNotice] = useState("");
   function choose(account: Provider, modelId = account.models[0]!.id, effort = "") {
@@ -151,11 +153,11 @@ export function ProviderSetup() {
     }
   }
   return (
-    <section className={panel + " grid min-w-0 gap-4 p-5 [overflow-wrap:anywhere]"}>
+    <section className={panel + " rs-providers grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere]"}>
       {dialog}
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold">
-          <MessagesSquare size={17} /> AI chat
+          <MessagesSquare size={17} /> Chat defaults
         </h2>
         <Button
           size="sm"
@@ -168,8 +170,7 @@ export function ProviderSetup() {
         </Button>
       </header>
       <p className="text-[13px] leading-5 text-muted-foreground">
-        Defaults apply to new conversations across all companies in this browser. Switching models
-        in chat affects only that conversation.
+        For new chats across all companies in this browser.
       </p>
       {warning && (
         <p role="status" className="text-xs text-loss">
@@ -265,8 +266,13 @@ export function ProviderSetup() {
           const hidden = prefs.hidden.includes(kind);
           const count = active?.models.length ?? 0;
           return (
-            <details key={kind} className="group">
-              <summary className="flex cursor-pointer list-none items-center gap-2 py-3">
+            <div key={kind}>
+              <button
+                type="button"
+                className="rs-provider"
+                aria-expanded={expanded === kind}
+                onClick={() => setExpanded(expanded === kind ? undefined : kind)}
+              >
                 <ProviderMark kind={kind} />
                 <span className="min-w-0 flex-1 font-medium">
                   {guide.name}
@@ -291,90 +297,99 @@ export function ProviderSetup() {
                               ? group[0]?.setup
                               : "Set up"}
                 </span>
-                <ChevronDown
-                  size={14}
-                  className="shrink-0 text-muted-foreground group-open:rotate-180"
-                />
-              </summary>
-              <div className="grid gap-3 pb-4 leading-5 text-muted-foreground [&_code]:text-xs [&_code]:text-foreground">
-                <label className="flex cursor-pointer items-center gap-2 text-foreground">
-                  <input
-                    type="checkbox"
-                    aria-label={"Show " + guide.name + " in chat"}
-                    checked={!hidden}
-                    onChange={() =>
-                      savePreferences({
-                        ...prefs,
-                        hidden: hidden
-                          ? prefs.hidden.filter((x) => x !== kind)
-                          : [...prefs.hidden, kind],
-                      })
-                    }
-                  />
-                  Show in chat
-                </label>
-                {(accounts.length > 1 || (id && !active && accounts.length > 0)) && (
-                  <label className="grid min-w-0 gap-1.5">
-                    Active profile
-                    <ControlSelect
-                      aria-label={guide.name + " profile"}
-                      value={id && active ? active.id : ""}
-                      disabled={loading}
-                      onChange={(e) => {
-                        const next = accounts.find((p) => p.id === e.target.value);
-                        if (next) selectProfile(next);
-                      }}
-                    >
-                      {(!id || !active) && (
-                        <option value="" disabled>
-                          {active
-                            ? "Automatic · " + (active.account ?? active.name)
-                            : "Choose profile"}
-                        </option>
-                      )}
-                      {accounts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.account ?? p.name}
-                        </option>
-                      ))}
-                    </ControlSelect>
-                  </label>
-                )}
-                {kind === "browser" && device && !device.ready && (
-                  <div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={installing || loading}
-                      onClick={() =>
-                        request({
-                          title: "Download on-device AI?",
-                          description:
-                            "Your browser may download several GB of model data to this device.",
-                          action: "Download model",
-                          onConfirm: install,
+                <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+              </button>
+              {expanded === kind && (
+                <div className="grid gap-3 px-3 pb-3 leading-5 text-muted-foreground [&_code]:text-xs [&_code]:text-foreground">
+                  <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                    <input
+                      type="checkbox"
+                      aria-label={"Show " + guide.name + " in chat"}
+                      checked={!hidden}
+                      onChange={() =>
+                        savePreferences({
+                          ...prefs,
+                          hidden: hidden
+                            ? prefs.hidden.filter((x) => x !== kind)
+                            : [...prefs.hidden, kind],
                         })
                       }
-                    >
-                      Download on-device AI
-                    </Button>
-                    {notice && <p role="status">{notice}</p>}
-                  </div>
-                )}
-                {kind === "compatible" && group[0]?.setup && <p>{group[0].setup}</p>}
-                <details>
-                  <summary className="cursor-pointer">Advanced setup</summary>
-                  <div className="mt-2 grid gap-3">{guide.help}</div>
-                </details>
-              </div>
-            </details>
+                    />
+                    Show in chat
+                  </label>
+                  {(accounts.length > 1 || (id && !active && accounts.length > 0)) && (
+                    <label className="grid min-w-0 gap-1.5">
+                      Active profile
+                      <ControlSelect
+                        aria-label={guide.name + " profile"}
+                        value={id && active ? active.id : ""}
+                        disabled={loading}
+                        onChange={(e) => {
+                          const next = accounts.find((p) => p.id === e.target.value);
+                          if (next) selectProfile(next);
+                        }}
+                      >
+                        {(!id || !active) && (
+                          <option value="" disabled>
+                            {active
+                              ? "Automatic · " + (active.account ?? active.name)
+                              : "Choose profile"}
+                          </option>
+                        )}
+                        {accounts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.account ?? p.name}
+                          </option>
+                        ))}
+                      </ControlSelect>
+                    </label>
+                  )}
+                  {kind === "browser" && device && !device.ready && (
+                    <div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={installing || loading}
+                        onClick={() =>
+                          request({
+                            title: "Download on-device AI?",
+                            description:
+                              "Your browser may download several GB of model data to this device.",
+                            action: "Download model",
+                            onConfirm: install,
+                          })
+                        }
+                      >
+                        Download on-device AI
+                      </Button>
+                      {notice && <p role="status">{notice}</p>}
+                    </div>
+                  )}
+                  {kind === "compatible" && group[0]?.setup && <p>{group[0].setup}</p>}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="justify-self-start"
+                    onClick={() => setHelp(kind)}
+                  >
+                    Advanced setup
+                  </Button>
+                </div>
+              )}
+            </div>
           );
         })}
       </div>
       <p className="text-xs leading-5 text-muted-foreground">
-        Visibility and profile choices apply to Chat and invoice design in this browser. Hiding a
-        provider keeps its server connection and credentials unchanged.
+        Hiding a provider keeps its connection and credentials intact.
       </p>
+      {help && (
+        <Modal title={guides[help].name + " setup"} close={() => setHelp(undefined)} wide>
+          <div className="grid gap-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
+            {guides[help].help}
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

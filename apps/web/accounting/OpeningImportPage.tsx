@@ -179,7 +179,7 @@ function ImportForm(p: ScreenProps) {
           onClick={() => input.current?.click()}
         >
           <Upload />
-          {reading ? "Reading…" : file ? "Replace file" : "Choose CSV"}
+          {reading ? "Reading…" : file ? "Replace" : "Open"}
         </Button>
       </section>
       {!batch && error && <p role="alert">{error}</p>}

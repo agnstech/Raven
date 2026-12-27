@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { ArrowUpRight, LockKeyhole, CheckCircle2, CircleAlert } from "lucide-react";
+import { ArrowUpRight, Info, LockKeyhole, CheckCircle2, CircleAlert } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Modal, textBox, labelClass } from "./Common";
 import { ControlSelect } from "./ControlSelect";
@@ -9,8 +9,10 @@ import { formatPaise as money, financialYears } from "./financialStatements";
 import { reviewStatement } from "./reconciliation";
 import { yearEnd } from "./yearEnd";
 import "./accounts.css";
+import "./yearEnd.css";
 
 export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
+  const [info, setInfo] = useState(false);
   const now = today();
   const years = useMemo(() => financialYears(books.postings, now), [books.postings, now]);
   const [through, choose] = useState(() => years.find((y) => y.to < now)!.to);
@@ -46,7 +48,7 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
     }
   }
   return (
-    <section className="ac">
+    <section className="ac year-end">
       <header className="ac-row">
         <div>
           <h1>Year-end close</h1>
@@ -55,6 +57,9 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           </small>
         </div>
         <div className="ac-tools">
+          <Button variant="ghost-muted" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
           <ControlSelect
             aria-label="Financial year"
             value={through}
@@ -86,6 +91,21 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           )}
         </div>
       </header>
+      {info && (
+        <Modal title="Year-end closing" close={() => setInfo(false)}>
+          <div className="grid gap-4">
+            <p>
+              Only posted entries count. Check stock valuation, tax adjustments and bank differences
+              separately. Drafts dated in a locked period cannot be issued with those dates.
+            </p>
+            <p>
+              Closing locks dates without adding vouchers. Raven keeps a continuous ledger, so the
+              opening worksheet combines past income and expenses into accumulated profit or loss.
+              Do not reimport these balances.
+            </p>
+          </div>
+        </Modal>
+      )}
       <div className="ac-summary">
         <div className="ac-row">
           <h2 className="flex items-center gap-2" role="status">
@@ -114,7 +134,9 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           </div>
           <div>
             <dt>Year’s profit / loss</dt>
-            <dd>{money(report.result)}</dd>
+            <dd data-result={report.result < 0n ? "loss" : report.result > 0n ? "gain" : undefined}>
+              {money(report.result)}
+            </dd>
           </div>
         </dl>
         {!report.balanced && (
@@ -123,34 +145,25 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
           </p>
         )}
       </div>
-      <div className="grid gap-2">
+      <div className="year-review">
         <h2>Review through {displayDate(through)}</h2>
-        <div className="ac-tools">
-          <button className="ac-btn" onClick={() => go({ page: "banking" })}>
-            {unmatched} unmatched bank {unmatched === 1 ? "entry" : "entries"}
-            <ArrowUpRight size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => go({ page: "sales" })}>
-            {drafts.filter((d) => d.kind === "sale").length} sales drafts
-            <ArrowUpRight size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => go({ page: "purchases" })}>
-            {drafts.filter((d) => d.kind === "purchase").length} purchase drafts
-            <ArrowUpRight size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => go({ page: "inventory" })}>
-            Inventory
-            <ArrowUpRight size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => go({ page: "gst" })}>
-            GST review
-            <ArrowUpRight size={14} />
-          </button>
+        <div className="year-links">
+          {(
+            [
+              ["banking", "Unmatched bank entries", unmatched],
+              ["sales", "Sales drafts", drafts.filter((d) => d.kind === "sale").length],
+              ["purchases", "Purchase drafts", drafts.filter((d) => d.kind === "purchase").length],
+              ["inventory", "Inventory", null],
+              ["gst", "GST review", null],
+            ] as const
+          ).map(([page, label, count]) => (
+            <button key={page} onClick={() => go({ page })}>
+              {label}
+              {count !== null && <span className={count ? "year-pending" : ""}>{count}</span>}
+              <ArrowUpRight size={15} />
+            </button>
+          ))}
         </div>
-        <small>
-          Only posted entries count. Check stock valuation, tax adjustments and bank differences
-          separately. Drafts dated in a locked period cannot be issued with those dates.
-        </small>
       </div>
       <div className="grid gap-3">
         <div className="ac-row">
@@ -169,61 +182,59 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
             ]}
           />
         </div>
-        <small>
-          Raven keeps a continuous ledger. This worksheet combines past income and expenses into
-          accumulated profit or loss. Closing the year locks dates without adding vouchers. Do not
-          reimport these balances.
-        </small>
-        <details key={through}>
-          <summary className="cursor-pointer">
-            View {report.rows.length} opening balances · Dr {money(report.debit)} · Cr{" "}
-            {money(report.credit)}
-          </summary>
-          <div className="ac-grid mt-3">
-            <table aria-label="Opening balance worksheet">
-              <thead>
+        <div className="year-totals">
+          <span>{report.rows.length} opening balances</span>
+          <span>
+            Debit <b>{money(report.debit)}</b>
+          </span>
+          <span>
+            Credit <b>{money(report.credit)}</b>
+          </span>
+        </div>
+        <div className="ac-grid">
+          <table aria-label="Opening balance worksheet">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="ac-num">Debit</th>
+                <th className="ac-num">Credit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.rows.map((r) => (
+                <tr key={(r.derived ? "summary:" : "ledger:") + r.account}>
+                  <td>
+                    {r.derived ? (
+                      <span>
+                        {r.account} <small>· Calculated</small>
+                      </span>
+                    ) : (
+                      <button
+                        className="ac-link"
+                        onClick={() => go({ page: "ledger", account: r.account })}
+                      >
+                        {r.account}
+                        <ArrowUpRight size={13} />
+                      </button>
+                    )}
+                  </td>
+                  <td className="ac-num">{r.amount > 0n ? money(r.amount) : "—"}</td>
+                  <td className="ac-num">{r.amount < 0n ? money(-r.amount) : "—"}</td>
+                </tr>
+              ))}
+              {!report.rows.length && (
                 <tr>
-                  <th>Account</th>
-                  <th className="ac-num">Debit</th>
-                  <th className="ac-num">Credit</th>
+                  <td colSpan={3}>No balances to carry forward.</td>
                 </tr>
-              </thead>
-              <tbody>
-                {report.rows.map((r) => (
-                  <tr key={(r.derived ? "summary:" : "ledger:") + r.account}>
-                    <td>
-                      {r.derived ? (
-                        <span>
-                          {r.account} <small>· Calculated</small>
-                        </span>
-                      ) : (
-                        <button
-                          className="ac-link"
-                          onClick={() => go({ page: "ledger", account: r.account })}
-                        >
-                          {r.account}
-                          <ArrowUpRight size={13} />
-                        </button>
-                      )}
-                    </td>
-                    <td className="ac-num">{r.amount > 0n ? money(r.amount) : "—"}</td>
-                    <td className="ac-num">{r.amount < 0n ? money(-r.amount) : "—"}</td>
-                  </tr>
-                ))}
-                {!report.rows.length && (
-                  <tr>
-                    <td colSpan={3}>No balances to carry forward.</td>
-                  </tr>
-                )}
-                <tr className="ac-sub">
-                  <td>Total</td>
-                  <td className="ac-num">{money(report.debit)}</td>
-                  <td className="ac-num">{money(report.credit)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </details>
+              )}
+              <tr className="ac-sub">
+                <td>Total</td>
+                <td className="ac-num">{money(report.debit)}</td>
+                <td className="ac-num">{money(report.credit)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
       {confirming && (
         <Modal
@@ -241,7 +252,7 @@ export default function YearEndPage({ books, go, save, busy }: ScreenProps) {
             {(drafts.length > 0 || unmatched > 0) && (
               <p className="text-muted-foreground">
                 Still under review · {drafts.length} drafts and {unmatched} unmatched bank entries.
-                You can go back and resolve these first.
+                You can go back and resolve these first. Drafts cannot be issued with locked dates.
               </p>
             )}
             <label className={labelClass}>

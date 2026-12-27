@@ -36,7 +36,7 @@ foreach ($source in Get-ChildItem -LiteralPath $PSScriptRoot -File) {
 }
 
 $runtime = @(
-    'README.md', 'Start Raven.cmd', 'books.ts', 'chat.ts', 'costing.ts', 'draft.ts',
+    'README.md', 'Start Raven.cmd', 'books.ts', 'agent.ts', 'chat.ts', 'costing.ts', 'draft.ts',
     'idleLock.ts', 'dayBook.ts', 'purchaseCapture.ts', 'voucherResult.ts', 'changes.ts', 'members.ts',
     'server/memberAccess.test.ts', 'server/memberLedger.test.ts', 'server/memberHttp.test.ts',
     'server/capture.ts', 'server/capture.test.ts', 'server/idleLock.test.ts',

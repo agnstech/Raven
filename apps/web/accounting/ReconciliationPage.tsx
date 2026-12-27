@@ -1,3 +1,4 @@
+import { Modal } from "./Common";
 import { readBankPdf } from "./bankPdf";
 import { canPost } from "./members";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -29,6 +30,8 @@ export function ReconciliationPage(p: ScreenProps) {
 }
 
 function Workspace({ books, save, busy, go, member }: ScreenProps) {
+  const [showInfo, setShowInfo] = useState(false);
+  const [allocationEntry, setAllocationEntry] = useState<BankEntry>();
   const fileInput = useRef<HTMLInputElement>(null);
   const passwordDialog = useRef<HTMLDialogElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
@@ -197,15 +200,9 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   function allocations(posting: BankEntry) {
     return (
       posting.allocations && (
-        <details className="re-allocations" key={posting.id}>
-          <summary>View allocations</summary>
-          {posting.allocations.map((line) => (
-            <div key={line.id}>
-              <span>{line.memo}</span>
-              <span>{formatPaise(line.debit || line.credit)}</span>
-            </div>
-          ))}
-        </details>
+        <button className="ac-link block mt-1" onClick={() => setAllocationEntry(posting)}>
+          View allocations
+        </button>
       )
     );
   }
@@ -232,8 +229,30 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     );
   }
 
+  const openButton = (
+    <button
+      className="ac-btn primary"
+      disabled={disabled}
+      onClick={() => fileInput.current?.click()}
+    >
+      <FileUp size={15} />
+      {reading ? "Reading…" : statement ? "Replace statement" : "Open"}
+    </button>
+  );
   return (
     <section className="ac re-bank">
+      {allocationEntry && (
+        <Modal title="Bank allocations" close={() => setAllocationEntry(undefined)}>
+          <div className="re-allocations">
+            {allocationEntry.allocations?.map((line) => (
+              <div key={line.id}>
+                <span>{line.memo}</span>
+                <span>{formatPaise(line.debit || line.credit)}</span>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
       <dialog
         ref={passwordDialog}
         className="re-password"
@@ -297,14 +316,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
               Clear preview
             </button>
           )}
-          <button
-            className="ac-btn primary"
-            disabled={disabled}
-            onClick={() => fileInput.current?.click()}
-          >
-            <FileUp size={15} />
-            {reading ? "Reading…" : statement ? "Replace statement" : "Open CSV or PDF"}
-          </button>
+          {(statement || tab !== "Statement") && openButton}
         </div>
       </header>
       <div className="ac-row">
@@ -321,47 +333,51 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
       {tab === "Statement" && !statement && (
         <div className="ac-empty">
           <FileSpreadsheet />
-          <h2>Match bank transactions</h2>
-          <p>
-            Your file stays on this device. Confirm matches to link existing entries in{" "}
-            <bdi>{books.company.name}</bdi>.
-          </p>
-          <div className="re-format">
-            <strong>UTF-8 CSV or text PDF &middot; 2 MB &middot; 5,000 rows</strong>
-            <p>
-              Use a text PDF with one transaction per line and the same aligned headings on each
-              page. Scanned statements need a CSV export.
-            </p>
-            <details>
-              <summary>Formats and example</summary>
-              <p>
-                PDFs can include a value date, numeric running balance and page numbers. Use up to
-                100 pages without logos, extra text or wrapped lines.
-              </p>
-              <code>
-                Date,Description,Debit,Credit,Reference
-                <br />
-                2026-04-18,UPI receipt,,1250.50,UTR001
-                <br />
-                2026-04-19,Bank fee,25.00,,FEE002
-              </code>
-              <p>
-                Use YYYY-MM-DD or DD/MM/YYYY. Enter rupees in Debit for money out or Credit for
-                money in. A signed Amount column also works, with negative values for money out.
-                Omit separate type or direction columns when using Amount. Reference is optional.
-              </p>
-            </details>
-            <div className="ac-row">
-              <a
-                className="ac-link"
-                href="data:text/csv;charset=utf-8,Date%2CDescription%2CDebit%2CCredit%2CReference%0D%0A"
-                download="bank-statement.csv"
-              >
-                Download template
-              </a>
-            </div>
+          <h2>Open a bank statement</h2>
+          <p>CSV or text PDF &middot; Up to 2 MB and 5,000 rows</p>
+          <div className="ac-tools">
+            {openButton}
+            <button className="ac-link" onClick={() => setShowInfo(true)}>
+              More info
+            </button>
           </div>
+          <small>Your file stays on this device. Only confirmed matches are saved.</small>
         </div>
+      )}
+      {showInfo && (
+        <Modal title="Bank statement formats" close={() => setShowInfo(false)} wide>
+          <div className="re-format">
+            <strong>UTF-8 CSV</strong>
+            <p>
+              Use YYYY-MM-DD or DD/MM/YYYY. Enter rupees in Debit for money out or Credit for money
+              in. Reference is optional.
+            </p>
+            <code>
+              Date,Description,Debit,Credit,Reference
+              <br />
+              2026-04-18,UPI receipt,,1250.50,UTR001
+              <br />
+              2026-04-19,Bank fee,25.00,,FEE002
+            </code>
+            <p>
+              For a single Amount column, use negative values for money out and omit type or
+              direction columns.
+            </p>
+            <a
+              className="ac-link"
+              href="data:text/csv;charset=utf-8,Date%2CDescription%2CDebit%2CCredit%2CReference%0D%0A"
+              download="bank-statement.csv"
+            >
+              Download template
+            </a>
+            <strong>Text PDF</strong>
+            <p>
+              Use up to 100 pages with aligned headings repeated on each page and one transaction
+              per line. Value dates, numeric balances and page numbers are supported. For scans,
+              logos, extra text or wrapped lines, export a CSV.
+            </p>
+          </div>
+        </Modal>
       )}
       {tab === "Statement" && statement && (
         <div className="ac-row">

@@ -1,4 +1,5 @@
-import { displayDate, money, type Books, type Command, type Route } from "./books";
+import { destinations, readProposal, type Proposal, type Destination } from "./agent";
+import { displayDate, money, totals, type Books, type Command, type Route } from "./books";
 import { paymentDueDate, quotationStatus } from "./quotations";
 import type { Reply } from "./answers";
 import { parseInvoice } from "./draft";
@@ -7,6 +8,8 @@ import { cashData } from "./cashMovement";
 import { ageingReport, reminder } from "./ageing";
 import { stockBalances } from "./inventory";
 import { ravenGuide } from "./ravenGuide";
+import { dailyBrief } from "./dailyBrief";
+import { gstChatAnswer } from "./gstChat";
 
 export const permissions = [
   { id: "supervised", label: "Supervised", detail: "Review every change before saving." },
@@ -18,23 +21,26 @@ export const permissions = [
   {
     id: "auto",
     label: "Auto",
-    detail: "Also convert accepted quotes and confirmed orders by number.",
+    detail: "Convert eligible orders and quotes. Save checked bill spreadsheets as drafts.",
   },
   {
     id: "full",
     label: "Full access",
-    detail: "Also mark quotes sent or accepted and confirm orders.",
+    detail: "Also update quotes and confirm orders. Posting and sharing still need review.",
   },
 ] as const;
 export type Permission = (typeof permissions)[number]["id"];
 
-// Only deterministic, user-entered text reaches these commands. No stored turns,
-// uploaded content, model output or arbitrary command JSON are dispatched.
+// Only directly typed, deterministic actions can run without a review.
 type ChatCommand =
   | Extract<
       Command,
       {
         type:
+          | "saveParty"
+          | "saveOrder"
+          | "createAccount"
+          | "saveStockItem"
           | "convertQuotation"
           | "convertOrder"
           | "confirmOrder"
@@ -228,6 +234,12 @@ export function paymentCommand(text: string) {
     );
 }
 
+export function multipleLines(text: string) {
+  return /[\r\n]|\b(?:and|plus|also)\s+(?:\d+|another|one|two|three)\b|\b(?:multiple|several|multi[- ]?line)\b|\d+\s*[x×]\s+.*\d+\s*[x×]\s+|(?:\bat\s+|₹)\d.*(?:\bat\s+|₹)\d/i.test(
+    text,
+  );
+}
+
 export function invoiceIntent(text: string) {
   return /^(?:(?:please\s+)?(?:draft|create|prepare|make)\s+(?:me\s+)?(?:an?\s+)?(?:sales?\s+)?invoice\b|\/invoice\b|invoice\s+.+\s+for\s+)/i.test(
     text.trim(),
@@ -332,6 +344,22 @@ export function localDocumentAction(text: string, books: Books, day: string): Re
     .trim()
     .replace(/^please\s+/i, "")
     .replace(/\.$/, "");
+  const direct = /^(?:add|create) (?:a |an )?(customer|supplier) (?:named )?(.+)$/i.exec(q);
+  if (direct && !/[,;:@\d]|\b(?:and|with|phone|gstin|email|then|also)\b/i.test(direct[2]!)) {
+    const proposal = readProposal({
+      tool: "contact",
+      role: direct[1]!.toLowerCase(),
+      name: direct[2],
+    });
+    return resolveProposal(proposal, books, day);
+  }
+  const nav = /^(?:open|go to|take me to) (.+)$/i.exec(q);
+  if (nav) {
+    const page = (Object.keys(destinations) as Destination[]).find(
+      (k) => k.toLowerCase() === nav[1]!.toLowerCase(),
+    );
+    if (page) return resolveProposal({ tool: "open", page }, books, day);
+  }
   const status = lifecycle(books, day, q);
   if (status) return status;
   const invoice =
@@ -377,9 +405,179 @@ export function localDocumentAction(text: string, books: Books, day: string): Re
   }
 }
 
+export function resolveProposal(proposal: Proposal, books: Books, day: string): Result {
+  function review(command: ChatCommand, title: string, detail: string, button: string): Result {
+    return { action: { command, title, detail, button, level: "full", review: true } };
+  }
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  switch (proposal.tool) {
+    case "open":
+      return view("Open this page in Raven.", proposal.page, destinations[proposal.page]);
+    case "lookup": {
+      const { target } = proposal;
+      const matches: Reply["links"] = [];
+      for (const p of books.parties)
+        if (same(p.name, target))
+          matches.push({ label: p.name + " · " + p.role, route: { page: "party", id: p.id } });
+      for (const d of books.invoices)
+        if (d.number && same(d.number, target))
+          matches.push({
+            label: d.number + " · " + d.party.name + " · " + money(d.total),
+            route: { page: "invoice", id: d.id },
+          });
+      for (const page of ["quotations", "orders"] as const)
+        for (const d of books[page])
+          if (same(d.number, target))
+            matches.push({
+              label: d.number + " · " + d.party.name + " · " + money(d.total),
+              route: { page, id: d.id },
+            });
+      return {
+        reply: {
+          text:
+            matches.length === 1
+              ? "Found in this company."
+              : matches.length
+                ? "Several matches. Check the register."
+                : "No exact match. Check the contact name or document number.",
+          links: matches.slice(0, 5),
+        },
+      };
+    }
+    case "convert": {
+      const result = conversion(books, day, proposal.number, /^PO-/i.test(proposal.number), false);
+      if ("action" in result) result.action.review = true;
+      return result;
+    }
+    case "contact": {
+      const { party } = proposal;
+      if (
+        books.parties.some(
+          (p) => same(p.name, party.name) || (party.taxId && same(p.taxId, party.taxId)),
+        )
+      )
+        return view("A contact with that name or GSTIN already exists.", "View contacts", {
+          page: "contacts",
+        });
+      return review(
+        { type: "saveParty", party },
+        "Add contact?",
+        [
+          party.name + " · " + party.role,
+          party.phone && "Phone · " + party.phone,
+          party.email && "Email · " + party.email,
+          party.address && "Address · " + party.address,
+          party.taxId && "GSTIN · " + party.taxId,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        "Add contact",
+      );
+    }
+    case "account":
+      return review(
+        { type: "createAccount", group: proposal.group, name: proposal.name },
+        "Create account?",
+        proposal.name + " · " + proposal.group,
+        "Create account",
+      );
+    case "stock": {
+      const { sku, name, unit, rate, taxBps } = proposal;
+      return review(
+        {
+          type: "saveStockItem",
+          item: { sku, name, unit, rate, taxBps, openingQty: 0, reorderLevel: 0 },
+        },
+        "Add stock item?",
+        [
+          sku + " · " + name,
+          money(rate) + " per " + unit + " · " + taxBps / 100 + "% GST",
+          "Opening quantity and reorder level are zero.",
+        ].join("\n"),
+        "Add item",
+      );
+    }
+    case "document": {
+      const { contact, kind, taxMode, days, items } = proposal;
+      const buy = kind === "purchase" || kind === "order";
+      const parties = books.parties.filter(
+        (p) => same(p.name, contact) && p.role !== (buy ? "customer" : "supplier"),
+      );
+      if (parties.length !== 1)
+        return view(
+          "Use one exact " + (buy ? "supplier" : "customer") + " name from this company.",
+          "View contacts",
+          { page: "contacts" },
+        );
+      const party = parties[0]!;
+      const until = paymentDueDate(day, days);
+      const common = { partyId: party.id, taxMode, date: day, items, notes: "", reference: "" };
+      const command: ChatCommand =
+        kind === "quotation"
+          ? { type: "saveQuotation", quotation: { ...common, validUntil: until, terms: "" } }
+          : kind === "order"
+            ? { type: "saveOrder", order: { ...common, expectedDate: until, terms: "" } }
+            : { type: "saveInvoice", issue: false, invoice: { ...common, kind, dueDate: until } };
+      const names = {
+        sale: "sales invoice",
+        purchase: "purchase bill",
+        order: "purchase order",
+        quotation: "quotation",
+      };
+      const deadline =
+        kind === "order" ? "Expected " : kind === "quotation" ? "Valid until " : "Due ";
+      const { tax, total } = totals(items);
+      return review(
+        command,
+        "Save " + names[kind] + " draft?",
+        [
+          party.name + " · " + displayDate(day),
+          ...items.map(
+            (i) =>
+              i.quantity +
+              " × " +
+              i.description +
+              " at " +
+              money(i.rate) +
+              " · " +
+              i.taxBps / 100 +
+              "% GST",
+          ),
+          "GST · " + taxMode + " · " + money(tax),
+          "Total " + money(total) + " · " + deadline + displayDate(until),
+          "No stock links or ledger postings. Check for duplicates before saving.",
+        ].join("\n"),
+        "Save draft",
+      );
+    }
+  }
+}
+
 export function savedAction(action: ChatAction, next: Books): Reply {
   const command = action.command;
   switch (command.type) {
+    case "saveParty":
+      return viewReply("Added " + command.party.name + ".", "View contacts", { page: "contacts" });
+    case "saveStockItem":
+      return viewReply(
+        "Added " + command.item.sku + " · " + command.item.name + ".",
+        "View inventory",
+        { page: "inventory" },
+      );
+    case "createAccount":
+      return viewReply(
+        "Created " + command.name + " under " + command.group + ".",
+        "View accounts",
+        { page: "ledger", chart: true },
+      );
+    case "saveOrder": {
+      const row = next.orders.at(-1)!;
+      return viewReply(
+        "Saved " + row.number + " · " + row.party.name + " · " + money(row.total),
+        "Review order",
+        { page: "orders", id: row.id },
+      );
+    }
     case "saveQuotation": {
       const row = next.quotations.at(-1)!;
       return viewReply(
@@ -437,6 +635,10 @@ function viewReply(text: string, label: string, route: Route): Reply {
 }
 
 export function localAnswer(q: string, books: Books, day: string): Reply | undefined {
+  const brief = dailyBrief(q, books, day);
+  if (brief) return brief;
+  const gst = gstChatAnswer(q, books, day);
+  if (gst) return gst;
   q = q.trim().replace(/^please\s+/i, "");
   if (
     /^(?:(?:show|review) )?(?:cash (?:flow|movement)|how much cash (?:came in|went out))\??$/i.test(
@@ -527,7 +729,7 @@ export function localAnswer(q: string, books: Books, day: string): Reply | undef
     /\b(?:how|upload|import|pdf|csv|open|load)\b/i.test(q)
   ) {
     return viewReply(
-      "Open Bank reconciliation and choose Open CSV or PDF. Use a text PDF with an aligned transaction table or a UTF-8 CSV. Review the date, amount and direction before confirming matches.",
+      "Open Bank reconciliation and choose Open. Use a text PDF with an aligned transaction table or a UTF-8 CSV. Review the date, amount and direction before confirming matches.",
       "Open bank reconciliation",
       { page: "banking" },
     );

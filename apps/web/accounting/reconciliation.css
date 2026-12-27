@@ -9,11 +9,27 @@
   max-width: 530px;
   line-height: 1.55;
 }
+.re-bank .ac-empty .ac-tools {
+  gap: 20px;
+  margin-block: 12px;
+}
+.re-bank .ac-empty .ac-link {
+  align-self: center;
+}
+.re-bank .ac-empty small {
+  color: var(--dim);
+}
 .re-format {
-  width: min(100%, 530px);
-  margin-top: 14px;
-  text-align: left;
-  font-size: 13px;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.re-format strong:not(:first-child) {
+  margin-top: 8px;
+}
+.re-format .ac-link {
+  justify-self: start;
 }
 .re-format code {
   display: block;
@@ -23,15 +39,6 @@
   background: #101011;
   line-height: 1.8;
   font-size: 12px;
-}
-.re-format p {
-  margin: 12px 0 16px;
-}
-.re-format .ac-row {
-  gap: 8px;
-}
-.re-bank .re-format p {
-  text-wrap: pretty;
 }
 .re-summary {
   flex: 1 1 350px;
@@ -61,10 +68,6 @@
 .re-allocations {
   margin-top: 6px;
   font-size: 12px;
-}
-.re-allocations summary {
-  cursor: pointer;
-  color: var(--dim);
 }
 .re-allocations > div {
   display: flex;
@@ -133,10 +136,6 @@
     flex: 1 1 auto;
     font-size: 12px;
   }
-}
-.re-format summary {
-  cursor: pointer;
-  margin-bottom: 12px;
 }
 .re-password {
   margin: auto;

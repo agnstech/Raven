@@ -17,12 +17,11 @@
   background: #37261e;
   color: var(--violet);
 }
-.audit-lock p {
-  margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--dim);
-  max-width: 72ch;
+.audit-lock > div:first-of-type {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .audit-filters select {
   width: 174px;
@@ -101,4 +100,38 @@
   .audit-filters select {
     width: 100%;
   }
+}
+
+.ac.audit-history {
+  gap: 16px;
+}
+.audit-history h1 {
+  font-size: 23px;
+  font-weight: 610;
+}
+.audit-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.audit-actions small {
+  white-space: nowrap;
+}
+.audit-actions > div {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  max-height: 110px;
+  overflow: auto;
+  padding: 2px;
+}
+.audit-actions button {
+  border-radius: 20px;
+  height: 30px;
+  font-size: 12px;
+  background: #1b1b1e;
+}
+.audit-actions span {
+  font-variant-numeric: tabular-nums;
+  color: #ffb394;
 }

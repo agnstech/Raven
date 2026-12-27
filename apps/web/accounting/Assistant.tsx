@@ -19,13 +19,25 @@ import {
   Clock3,
   ChartNoAxesCombined,
   FilePlus2,
-  ShieldCheck,
+  FileUp,
+  CalendarCheck,
   ArrowUp,
   Square,
 } from "lucide-react";
+import { CaptureBill } from "./PurchaseCapture.tsx";
+import { ChatPermissions, permissionIcons } from "./ChatPermissions";
+import {
+  startWork,
+  finishWork,
+  localStep,
+  saveStep,
+  type Activity,
+  type Running,
+} from "./ChatActivity";
 import ChatSidebar from "./ChatSidebar";
 import { Menu as ActionMenu, MenuTrigger, MenuPopup, MenuItem } from "~/components/ui/menu";
 import { ChatTimeline } from "./ChatTimeline";
+import { InvoiceStyleGuide, type Style } from "./InvoiceStyleGuide";
 import { Button } from "~/components/ui/button";
 import { modelsForChat, resolveModel, useAiProviders } from "./aiPreferences";
 import { Modal, useConfirmation } from "./Common";
@@ -37,9 +49,11 @@ import {
   localAnswer,
   localDocumentAction,
   mayRun,
+  multipleLines,
   newDraft,
   paymentCommand,
   permissions,
+  resolveProposal,
   savedAction,
   type ChatAction,
   type Permission,
@@ -49,10 +63,11 @@ import { expenseExample, expenseReply, isExpenseCommand } from "./expenseDraft";
 import { isPaymentCommand, paymentReply, reviewPayment } from "./paymentDraft";
 import { prepareExpense } from "./voucherDraftStore";
 import type { Selection, ChatRequest } from "./chat";
+import { agentInstruction, agentAnswer, type Proposal } from "./agent";
 import { ravenInstruction } from "./ravenGuide";
 import { ChatGuide } from "./GuideDialog";
 import { questions, draftReply, type Reply } from "./answers";
-import { today, type ScreenProps, type Route } from "./books";
+import { today, money, type ScreenProps, type Route } from "./books";
 import {
   contextFor,
   promptFor,
@@ -68,6 +83,7 @@ import { PickContext, PickPreview, type PagePick } from "./PickContext";
 import "./chat.css";
 
 type Props = {
+  applyInvoiceStyle: (style: Style) => boolean;
   p: ScreenProps;
   follow: (route: Route) => void;
   visible: boolean;
@@ -92,7 +108,18 @@ async function sendChat(data: ChatRequest, signal: AbortSignal) {
   if (!res.ok) throw new Error(result.error || "Raven service unavailable.");
   return result;
 }
+function wantsInvoiceDesign(question: string) {
+  return (
+    /^(?:design with ai|invoice designer|\/style)[.!?]*$/i.test(question.trim()) ||
+    /\b(?:design|redesign|restyle|style|customi[sz]e) (?:\w+ ){0,3}invoices?\b/i.test(question) ||
+    /\binvoice (?:style|designer|layout|template|format)\b/i.test(question) ||
+    /\binvoice design(?:[.!?]*$| (?:with|from|like|based|to|using)\b)/i.test(question.trim()) ||
+    /\binvoices?\b.{0,35}\b(?:look like|match this|match the reference)\b/i.test(question)
+  );
+}
 const starters = [
+  { icon: CalendarCheck, name: "Daily briefing", q: "What needs attention today?" },
+  { icon: FileCheck2, name: "GST check", q: "Check GST this month" },
   { icon: Wallet, name: "Money to collect", q: questions[0]! },
   { icon: Clock3, name: "Bills to pay", q: questions[1]! },
   { icon: ChartNoAxesCombined, name: "Cash movement", q: questions[3]! },
@@ -149,6 +176,7 @@ export function Assistant(inputProps: Omit<Props, "chats">) {
   );
 }
 function Chat({
+  applyInvoiceStyle,
   history,
   close,
   p,
@@ -195,12 +223,50 @@ function Chat({
   const [menu, show] = useState<Menu>();
   const [scope, setScope] = useState<Scope>("none");
   const [permission, setPermission] = useState<Permission>("supervised");
-  const [pending, setPending] = useState<{ action: ChatAction; question: string }>();
+  const ModeIcon = permissionIcons[permission];
+  const [activity, setActivity] = useState<Running>();
+  const [pending, setPending] = useState<{
+    action: ChatAction;
+    question: string;
+    work: Activity;
+    via?: string;
+  }>();
   const [chooser, chooseSource] = useState(false);
+  const [designing, setDesigning] = useState<string>();
+  function openInvoiceDesigner(brief = "") {
+    if (p.member) return;
+    show(undefined);
+    setDesigning(brief);
+  }
   const saving = useRef(false);
   const [savingLocal, setSavingLocal] = useState(false);
   const permissionLabel = permissions.find((option) => option.id === permission)!.label;
   const upload = useRef<HTMLInputElement>(null);
+  const billPicker = useRef<HTMLInputElement>(null);
+  const [billFile, setBillFile] = useState<File>();
+  function chooseBill() {
+    show(undefined);
+    billPicker.current?.click();
+  }
+  function uploadBill(files: FileList | null) {
+    if (
+      !files?.length ||
+      p.member ||
+      p.busy ||
+      working ||
+      pending ||
+      billFile ||
+      !visible ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (files.length !== 1) return report("Choose one supplier bill at a time.");
+    if (file || pick || activeScope !== "none")
+      return report("Remove the attached data before uploading a supplier bill.");
+    report("");
+    show(undefined);
+    setBillFile(files[0]);
+  }
   const [file, attach] = useState<{ name: string; text: string }>();
   const [pick, setPick] = useState<PagePick & { revision: number }>();
   const outdated = pick && pick.revision !== p.books.revision;
@@ -228,7 +294,14 @@ function Chat({
     scope === "document" && (p.route.page !== "invoice" || attachedId !== p.route.id)
       ? "none"
       : scope;
-  const draft = !pick && !file && activeScope === "none" && invoiceIntent(text);
+  const designRequest = wantsInvoiceDesign(text);
+  const draft =
+    !designRequest &&
+    !pick &&
+    !file &&
+    activeScope === "none" &&
+    invoiceIntent(text) &&
+    !multipleLines(text);
   const context = useMemo(
     () => contextFor(activeScope, p.books, p.route),
     [activeScope, p.books, p.route],
@@ -408,7 +481,14 @@ function Chat({
     // Reopening the same suggestion still needs to open the editor after a discard.
     follow(route.page === "vouchers" && route.expense ? { ...route } : route);
   }
-  function appendLocal(question: string, answer: Reply, revision = p.books.revision) {
+  function appendLocal(
+    question: string,
+    answer: Reply,
+    revision = p.books.revision,
+    suggestedBy?: string,
+    log?: Activity,
+    keepDraft = false,
+  ) {
     chats.append({
       // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Local chat message identity.
       id: crypto.randomUUID(),
@@ -417,14 +497,36 @@ function Chat({
       question,
       scope: "none",
       provider: "offline",
-      via: "On this PC",
+      via: suggestedBy ? "Suggested by " + suggestedBy + " · On this PC" : "On this PC",
       answer,
+      activity:
+        log ??
+        finishWork({ started: requestStart.current, steps: [localStep(answer)], elapsed: 0 }),
+      ...(log?.outcome ? { error: true } : {}),
     });
-    set("");
+    if (!keepDraft) set("");
     report("");
     show(undefined);
   }
-  async function applyAction(action: ChatAction, question: string) {
+  const requestStart = useRef(0);
+  function cancelAction() {
+    if (!pending) return;
+    appendLocal(
+      pending.question,
+      { text: "Cancelled before saving. No changes made.", links: [] },
+      p.books.revision,
+      pending.via,
+      { ...pending.work, outcome: "stopped" },
+      true,
+    );
+    setPending(undefined);
+  }
+  async function applyAction(
+    action: ChatAction,
+    question: string,
+    previous: Activity,
+    suggestedBy?: string,
+  ) {
     if (saving.current) return;
     if (p.member || p.busy || !canApply(action, p.books, today())) {
       setPending(undefined);
@@ -433,18 +535,38 @@ function Chat({
     }
     saving.current = true;
     setSavingLocal(true);
+    const work = startWork(saveStep(action), previous);
+    setActivity(work);
+    wait(question);
     setPending(undefined);
     show(undefined);
     try {
       const next = await p.save(action.command);
-      appendLocal(question, savedAction(action, next), next.revision);
+      appendLocal(
+        question,
+        savedAction(action, next),
+        next.revision,
+        suggestedBy,
+        finishWork(work),
+      );
     } catch (error) {
-      report(
-        error instanceof Error
-          ? error.message
-          : "Could not confirm the change. Check the register before retrying.",
+      appendLocal(
+        question,
+        {
+          text:
+            error instanceof Error
+              ? error.message
+              : "Could not confirm the change. Check the register before retrying.",
+          links: [],
+        },
+        p.books.revision,
+        suggestedBy,
+        finishWork(work, "failed"),
+        true,
       );
     } finally {
+      wait("");
+      setActivity(undefined);
       saving.current = false;
       setSavingLocal(false);
     }
@@ -453,6 +575,20 @@ function Chat({
     const q = raw.trim();
     if (outdated || working || pending || saving.current || p.member) return;
     if (!q || controller.current || (approved && (!confirming || reviewChanged))) return;
+    requestStart.current = Date.now();
+    if (
+      !approved &&
+      /^(?:\/bill|(?:upload|capture|import) (?:a |my )?(?:supplier |purchase )?bill)$/i.test(q)
+    )
+      return chooseBill();
+    if (!approved && wantsInvoiceDesign(q) && !/^open invoice style[.]?$/i.test(q)) {
+      if (pick || file || activeScope !== "none")
+        return report(
+          "Remove attachments and shared records first. Choose a reference in the invoice designer.",
+        );
+      if (q.length > 300) return report("Keep your design request to 300 characters or fewer.");
+      return openInvoiceDesigner(q.replace(/^\/style\s*/i, ""));
+    }
     const localExpense = isExpenseCommand(q);
     const paymentText = paymentCommand(q);
     const localPayment = isPaymentCommand(paymentText);
@@ -460,7 +596,10 @@ function Chat({
     if (!approved) {
       try {
         const document = localDocumentAction(q, p.books, day);
-        const parsed = !localExpense && !localPayment && !document ? lineRequest(q) : undefined;
+        const parsed =
+          !localExpense && !localPayment && !document && !multipleLines(q)
+            ? lineRequest(q)
+            : undefined;
         if (
           (localExpense || localPayment || document || parsed) &&
           (pick || file || activeScope !== "none")
@@ -468,7 +607,22 @@ function Chat({
           report("Remove attachments and shared records to prepare this entry on this PC.");
           return;
         }
-        if (document && "reply" in document) return appendLocal(q, document.reply);
+        if (document && "reply" in document)
+          return appendLocal(
+            q,
+            document.reply,
+            p.books.revision,
+            undefined,
+            finishWork({
+              started: requestStart.current,
+              steps: [
+                document.reply.text === "Open this page in Raven."
+                  ? "Find page in Raven"
+                  : "Check document request",
+              ],
+              elapsed: 0,
+            }),
+          );
         const change = document?.action ?? (parsed ? newDraft(p.books, day, parsed) : undefined);
         if (change) {
           if (p.busy) return report("Finish the current save first.");
@@ -478,9 +632,14 @@ function Chat({
             revision: p.books.revision,
             day,
           };
-          if (mayRun(action, permission)) return applyAction(action, q);
+          const work = finishWork({
+            started: requestStart.current,
+            steps: ["Check request against books"],
+            elapsed: 0,
+          });
+          if (mayRun(action, permission)) return applyAction(action, q, work);
           show(undefined);
-          setPending({ question: q, action });
+          setPending({ question: q, action, work });
           return;
         }
         const answer = localPayment
@@ -516,6 +675,8 @@ function Chat({
     setPick(undefined);
     set("");
     wait(q);
+    let work = startWork(draft ? "Extract sales invoice details" : "Ask " + provider.name);
+    setActivity(work);
     const ctrl = new AbortController();
     controller.current = ctrl;
     const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(125000)]);
@@ -537,23 +698,53 @@ function Chat({
     };
     try {
       let answer: Reply;
-      if (provider.kind === "browser") {
+      if (provider.kind === "browser" && draft) {
         if (!device?.ready) throw new Error("Browser model unavailable.");
-        if (draft) answer = draftReply(p, await suggestInvoice(device.model, q, signal), true);
-        else {
+        answer = draftReply(p, await suggestInvoice(device.model, q, signal), true);
+      } else {
+        const agent = !draft && !attachment && activeScope === "none";
+        let result: { text: string; proposal?: Proposal };
+        if (provider.kind === "browser") {
+          if (!device?.ready) throw new Error("Browser model unavailable.");
           const session = await device.model.create({ signal });
           try {
-            answer = {
-              text: await session.prompt(ravenInstruction + "\n" + prompt(q), { signal }),
-              links: [],
-            };
+            const system = agent ? ravenInstruction + "\n" + agentInstruction : ravenInstruction;
+            const output = await session.prompt(system + "\n" + prompt(q), { signal });
+            result = agent ? agentAnswer(output) : { text: output };
           } finally {
             session.destroy();
           }
-        }
-      } else {
-        const result = await sendChat({ ...choice, prompt: prompt(q), draft }, signal);
-        if (draft) {
+        } else result = await sendChat({ ...choice, prompt: prompt(q), draft, agent }, signal);
+        if (ctrl.signal.aborted) return;
+        if (agent && result.proposal) {
+          work = startWork(
+            result.proposal.tool === "lookup"
+              ? "Look up records locally"
+              : "Check suggested action locally",
+            finishWork(work),
+          );
+          setActivity(work);
+          const plan = resolveProposal(result.proposal, p.books, day);
+          if ("action" in plan) {
+            set(q);
+            setPending({
+              question: q,
+              work: finishWork(work),
+              action: {
+                ...plan.action,
+                review: true,
+                company: p.books.company.id,
+                revision: p.books.revision,
+                day,
+              },
+              via: label,
+            });
+            return;
+          }
+          answer = plan.reply;
+          // Lookups resolve against private books and must never be replayed to a model.
+          meta.provider = "offline";
+        } else if (draft) {
           try {
             answer = draftReply(
               p,
@@ -570,13 +761,14 @@ function Chat({
         } else answer = { text: result.text, links: [] };
       }
       if (!ctrl.signal.aborted) {
-        chats.append({ ...meta, answer });
+        chats.append({ ...meta, answer, activity: finishWork(work) });
         if (!draft) attach(undefined);
       }
     } catch (e) {
       if (!ctrl.signal.aborted)
         chats.append({
           ...meta,
+          activity: finishWork(work, "failed"),
           error: true,
           answer: {
             text: signal.aborted
@@ -588,7 +780,16 @@ function Chat({
           },
         });
     } finally {
-      if (ctrl.signal.aborted) set(q);
+      if (ctrl.signal.aborted) {
+        set(q);
+        chats.append({
+          ...meta,
+          error: true,
+          activity: finishWork(work, "stopped"),
+          answer: { text: "Stopped. No changes made to your books.", links: [] },
+        });
+      }
+      setActivity(undefined);
       controller.current = null;
       wait("");
       if (document.activeElement === document.body || document.activeElement?.closest(".chat-pane"))
@@ -615,8 +816,116 @@ function Chat({
       className="aa-chat"
       data-draft={(!turns.length && !working) || undefined}
       aria-label="Chat workspace"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          uploadBill(event.dataTransfer.files);
+        }
+      }}
     >
       {dialog}
+      <input
+        type="file"
+        hidden
+        ref={billPicker}
+        aria-label="Upload supplier bill"
+        accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv"
+        onChange={(event) => {
+          uploadBill(event.target.files);
+          event.target.value = "";
+        }}
+      />
+      {billFile && !p.member && (
+        <CaptureBill
+          {...p}
+          chatUpload={{
+            file: billFile,
+            automatic: permission === "auto" || permission === "full",
+            close: () => setBillFile(undefined),
+            saved: (next, expected, source, automatic, elapsed) => {
+              const bill = next.invoices.findLast(
+                (doc) =>
+                  doc.kind === "purchase" &&
+                  doc.status === "draft" &&
+                  doc.partyId === expected.partyId &&
+                  doc.reference === expected.reference &&
+                  doc.date === expected.date,
+              );
+              if (!bill || p.books.invoices.some((doc) => doc.id === bill.id)) {
+                report("Check Purchases to confirm the saved draft.");
+                setBillFile(undefined);
+                return;
+              }
+              appendLocal(
+                "Upload supplier bill",
+                {
+                  text:
+                    (automatic ? "Saved automatically" : "Saved after review") +
+                    " · " +
+                    bill.party.name +
+                    " · " +
+                    bill.reference +
+                    "\n" +
+                    bill.items.length +
+                    " line" +
+                    (bill.items.length === 1 ? "" : "s") +
+                    " · GST " +
+                    money(bill.tax) +
+                    " · Total " +
+                    money(bill.total) +
+                    "\nDraft only. Stock and ledger unchanged.",
+                  links: [
+                    {
+                      label: "Review bill",
+                      route: { page: "compose", kind: "purchase", id: bill.id },
+                    },
+                    { label: "Purchases", route: { page: "purchases" } },
+                  ],
+                },
+                next.revision,
+                undefined,
+                {
+                  steps: [
+                    source === "Spreadsheet"
+                      ? "Read spreadsheet locally"
+                      : source === "Image"
+                        ? "Extract bill with approved model"
+                        : "Review bill manually",
+                    "Check supplier, duplicate reference and totals",
+                    "Save purchase bill draft",
+                  ],
+                  elapsed,
+                },
+                true,
+              );
+              if (
+                /^(?:\/bill|(?:upload|capture|import) (?:a |my )?(?:supplier |purchase )?bill)$/i.test(
+                  text.trim(),
+                )
+              )
+                set("");
+              setBillFile(undefined);
+            },
+          }}
+        />
+      )}
+      {visible && designing !== undefined && !p.member && (
+        <Modal title="Design an invoice with Raven" close={() => setDesigning(undefined)} wide>
+          <InvoiceStyleGuide
+            initialBrief={designing}
+            busy={p.busy}
+            apply={(style) => {
+              if (applyInvoiceStyle(style)) {
+                if (designing || text.trim() === "/style") set("");
+                setDesigning(undefined);
+              }
+            }}
+          />
+        </Modal>
+      )}
       {visible && chooser && (
         <ChatSources
           books={p.books}
@@ -638,11 +947,15 @@ function Chat({
         />
       )}
       {visible && pending && (
-        <Modal title={pending.action.title} close={() => setPending(undefined)}>
+        <Modal title={pending.action.title} close={cancelAction}>
           <p className="mb-2 text-xs text-muted-foreground">
-            {p.books.company.name} · {permissionLabel}
+            {p.books.company.name} ·{" "}
+            {pending.via ? "Suggested by " + pending.via + " · Review required" : permissionLabel}
           </p>
-          <p className="text-sm leading-6 whitespace-pre-line wrap-anywhere">
+          <div className="mb-2 text-xs text-muted-foreground">
+            Awaiting approval · {pending.work.steps.join(" → ")}
+          </div>
+          <p className="max-h-[45vh] overflow-y-auto text-sm leading-6 whitespace-pre-line wrap-anywhere">
             {pending.action.detail}
           </p>
           {!canApply(pending.action, p.books, today()) && (
@@ -651,12 +964,14 @@ function Chat({
             </p>
           )}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <Button variant="outline" data-initial-focus onClick={() => setPending(undefined)}>
+            <Button variant="outline" data-initial-focus onClick={cancelAction}>
               Cancel
             </Button>
             <Button
               disabled={p.busy || !canApply(pending.action, p.books, today())}
-              onClick={() => void applyAction(pending.action, pending.question)}
+              onClick={() =>
+                void applyAction(pending.action, pending.question, pending.work, pending.via)
+              }
             >
               {pending.action.button}
             </Button>
@@ -753,43 +1068,38 @@ function Chat({
           <div className="chat-context">{p.books.company.name}</div>
           <h2>How can I help?</h2>
           <div className="chat-ideas">
+            <button onClick={chooseBill} disabled={p.busy}>
+              <FileUp /> Upload a supplier bill <ArrowUpRight />
+            </button>
             <button onClick={startDraft}>
               <FilePlus2 /> Draft a sales invoice <ArrowUpRight />
             </button>
             <button onClick={() => chooseSource(true)}>
               <FileCheck2 /> Invoice from a quotation <ArrowUpRight />
             </button>
-            <button onClick={startExpense}>
-              <ScrollText /> Draft an expense <ArrowUpRight />
-            </button>
-            <button onClick={() => startPayment(true)}>
-              <ReceiptText /> Draft a receipt <ArrowUpRight />
-            </button>
-            <button onClick={() => startPayment(false)}>
-              <Wallet /> Draft a supplier payment <ArrowUpRight />
-            </button>
-            <button onClick={() => follow({ page: "quotations", create: true })}>
-              <FileCheck2 /> Create a quotation <ArrowUpRight />
+            <button
+              onClick={() => void ask("What needs attention today?")}
+              disabled={!!text || !!file || !!pick || activeScope !== "none"}
+            >
+              <CalendarCheck /> Daily briefing <ArrowUpRight />
             </button>
             <button
-              onClick={() => {
-                setPick(undefined);
-                set(questions[0]!);
-                setScope("none");
-                input.current?.focus();
-              }}
+              onClick={() => void ask("Check GST this month")}
+              disabled={!!text || !!file || !!pick || activeScope !== "none"}
             >
-              <Wallet /> Review outstanding payments <ArrowUpRight />
+              <ReceiptText /> Check GST this month <ArrowUpRight />
             </button>
-            <button onClick={() => follow({ page: "template" })}>
-              <Palette /> Match an invoice style <ArrowUpRight />
-            </button>
+            {!p.member && (
+              <button onClick={() => openInvoiceDesigner()}>
+                <Palette /> Design an invoice with AI <ArrowUpRight />
+              </button>
+            )}
           </div>
-          <p>You control what gets shared. Local actions work without a model.</p>
+          <p>Drop a supplier bill here · PDF, image, Excel or CSV</p>
         </div>
       )}
       <ChatTimeline
-        {...{ turns, waiting, visible }}
+        {...{ turns, waiting, visible, activity }}
         follow={review}
         revision={p.books.revision}
         edit={(t) => {
@@ -839,6 +1149,10 @@ function Chat({
               <div className="aa-composer" ref={composer}>
                 {menu === "add" && (
                   <div role="dialog" aria-label="Add to chat" className="aa-picker rt-add">
+                    <button disabled={p.busy} onClick={chooseBill}>
+                      <FileUp size={16} />
+                      Upload supplier bill
+                    </button>
                     <button
                       onClick={() => {
                         show(undefined);
@@ -854,6 +1168,13 @@ function Chat({
                       Choose accounting records
                     </button>
                     <div className="aa-starters">
+                      {!p.member && (
+                        <button onClick={() => openInvoiceDesigner()}>
+                          <Palette size={16} />
+                          <span>Design an invoice with AI</span>
+                          <ArrowUpRight size={14} />
+                        </button>
+                      )}
                       {starters.map(({ icon: Icon, name, q }) => (
                         <button
                           key={name}
@@ -1082,7 +1403,7 @@ function Chat({
                           <ComposerControl className="aa-mode" data-permission={permission} />
                         }
                       >
-                        <ShieldCheck />
+                        <ModeIcon />
                         <span data-composer-control-label="">{permissionLabel}</span>
                         <ChevronDown className="size-3" />
                       </MenuTrigger>
@@ -1092,40 +1413,30 @@ function Chat({
                         align="start"
                         finalFocus={input}
                       >
-                        {permissions.map((option) => (
-                          <MenuItem
-                            key={option.id}
-                            aria-label={option.label}
-                            aria-description={option.detail}
-                            onClick={() => {
-                              if (option.id === permission) return;
-                              if (option.id === "supervised") return setPermission("supervised");
-                              request({
-                                title: "Use " + option.label + "?",
-                                description:
-                                  "For this conversation in " +
-                                  p.books.company.name +
-                                  ", Raven can " +
-                                  (option.id === "edits"
-                                    ? "save fully specified drafts"
-                                    : "save fully specified drafts and convert eligible quotes and orders by number") +
-                                  (option.id === "full"
-                                    ? ", mark quotations sent or accepted and confirm purchase orders"
-                                    : "") +
-                                  " without asking again.\n\nOnly your direct requests can do this. Posting, sharing and ambiguous matches still require review. Switching threads or reloading resets permissions.",
-                                action: "Use " + option.label,
-                                onConfirm: () => setPermission(option.id),
-                              });
-                            }}
-                          >
-                            <span>
-                              <strong>{option.label}</strong>
-                              <small>{option.detail}</small>
-                            </span>
-                            {permission === option.id && <Check className="ml-auto" />}
-                          </MenuItem>
-                        ))}
-                        <p>Posting and sharing records always require review.</p>
+                        <ChatPermissions
+                          value={permission}
+                          change={(mode) => {
+                            if (mode === permission) return;
+                            if (mode === "supervised") return setPermission(mode);
+                            const option = permissions.find((o) => o.id === mode)!;
+                            request({
+                              title: "Use " + option.label + "?",
+                              description:
+                                "In " +
+                                p.books.company.name +
+                                ", Raven can save complete sales and quotation drafts" +
+                                (mode === "edits"
+                                  ? ""
+                                  : ", convert eligible quotes and orders and save matching single-sheet bill uploads as purchase drafts") +
+                                (mode === "full"
+                                  ? ", update quotation status and confirm orders"
+                                  : "") +
+                                " without asking again.\n\nImage drafts require a separate opt-in. Other model suggestions, posting and sharing still require review. Switching threads or reloading resets permissions.",
+                              action: "Use " + option.label,
+                              onConfirm: () => setPermission(mode),
+                            });
+                          }}
+                        />
                       </MenuPopup>
                     </ActionMenu>
                     {!localEntry && (
@@ -1164,7 +1475,9 @@ function Chat({
                     <button
                       type="button"
                       className="aa-send"
-                      disabled={!text.trim() || (!localEntry && loading) || !!outdated}
+                      disabled={
+                        !text.trim() || (!localEntry && !designRequest && loading) || !!outdated
+                      }
                       onClick={() => void ask(text)}
                       aria-label={
                         localEntry ? "Prepare " + entryName.toLowerCase() : "Ask question"

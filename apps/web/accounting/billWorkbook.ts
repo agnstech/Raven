@@ -111,7 +111,7 @@ function numericText(raw: string, id: number, code: string, date1904: boolean) {
 /** Reads local XLSX parts only. Formula cells are rejected even when a cached value exists. */
 export async function readBillWorkbook(
   bytes: Uint8Array,
-): Promise<{ name: string; rows: string[][] }[]> {
+): Promise<{ name: string; rows: string[][]; otherSheets?: boolean }[]> {
   if (bytes.length > 2 * MiB) return invalid("Select a workbook of at most 2 MB.");
   const zip = await JSZip.loadAsync(bytes).catch(() =>
     invalid("Select a valid, unencrypted .xlsx file."),
@@ -207,7 +207,7 @@ export async function readBillWorkbook(
         values.push(value);
       }
     }
-    result.push({ name, rows });
+    result.push({ name, rows, ...(sheets.length > 1 ? { otherSheets: true } : {}) });
   }
   if (!result.length) return invalid("Choose a workbook with a visible worksheet.");
   return result;

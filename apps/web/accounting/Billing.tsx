@@ -51,9 +51,8 @@ import { inspectGstin, gstStateCode } from "./gstin.ts";
 import { rateText, stockBalances, stockQuantities } from "./inventory.ts";
 import { paymentDueDate, quotationStatus } from "./quotations.ts";
 import { ControlSelect } from "./ControlSelect";
-import { useConfirmation } from "./Common";
+import { Modal, useConfirmation } from "./Common";
 import { billingDrafts as retained } from "./draftStore";
-import { InvoiceStyleGuide } from "./InvoiceStyleGuide";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import "./billing.css";
 
@@ -440,6 +439,7 @@ function Compose({
     d && { collection: "invoices", record: d },
   );
   const f = editor.value;
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [sourceId, selectSource] = useState("");
   const converting = useRef(false);
   const day = today();
@@ -901,13 +901,24 @@ function Compose({
             </div>
           </div>
           <div {...entry.container} className="bl-section">
-            <h2>Line items</h2>
-            <details className="bl-line-help">
-              <summary className="cursor-pointer">Keyboard and spreadsheet shortcuts</summary>
-              Enter moves forward, Shift+Enter goes back and Ctrl+Enter adds a line. Paste
-              description, quantity, rate and optional GST, or all six columns. Pasted lines do not
-              move stock.
-            </details>
+            <div className="bl-row mb-4">
+              <h2 className="!mb-0">Line items</h2>
+              <button type="button" className="bl-link" onClick={() => setShowShortcuts(true)}>
+                Shortcuts
+              </button>
+            </div>
+            {showShortcuts && (
+              <Modal
+                title="Keyboard and spreadsheet shortcuts"
+                close={() => setShowShortcuts(false)}
+              >
+                <p className="text-sm leading-6">
+                  Enter moves forward, Shift+Enter goes back and Ctrl+Enter adds a line. Paste
+                  description, quantity, rate and optional GST, or all six columns. Pasted lines do
+                  not move stock.
+                </p>
+              </Modal>
+            )}
             {f.items.map((row, i) => {
               const result = calculate([convert(row)]);
               const balance = stock.get(row.itemId);
@@ -1337,7 +1348,6 @@ function Studio({ p }: { p: ScreenProps }) {
   const [invoiceId, selectInvoice] = useState(sales[0]?.id ?? "");
   const invoice = sales.find((d) => d.id === invoiceId);
   const page = useRef<HTMLDivElement>(null);
-  const [generating, setGenerating] = useState(false);
   const [error, fail] = useState(""),
     [saves, setSaves] = useState(0);
   async function persist() {
@@ -1387,7 +1397,7 @@ function Studio({ p }: { p: ScreenProps }) {
   };
   const preview = invoice ? { ...invoice, company: sample.company } : sample;
   const button = (
-    <Button disabled={busy || generating || !editor.dirty} onClick={() => void persist()}>
+    <Button disabled={busy || !editor.dirty} onClick={() => void persist()}>
       Save style
     </Button>
   );
@@ -1411,17 +1421,20 @@ function Studio({ p }: { p: ScreenProps }) {
       </p>
       <div className="bl-studio">
         <div className="bl-controls">
-          <InvoiceStyleGuide
-            key={saves}
-            apply={(style) => {
-              patch(style);
-              if (page.current) page.current.scrollTop = 0;
-            }}
-            {...{ busy, generating, setGenerating }}
-          />
-          <details className="bl-customize">
-            <summary>Colour, type & spacing</summary>
-            <fieldset disabled={busy || generating}>
+          <section className="bl-customize">
+            <h2>Layout, colour &amp; type</h2>
+            <fieldset disabled={busy}>
+              <label>
+                Layout
+                <ControlSelect
+                  value={t.layout}
+                  onChange={(e) => patch({ layout: e.target.value as Template["layout"] })}
+                >
+                  <option value="modern">Modern</option>
+                  <option value="classic">Classic</option>
+                  <option value="minimal">Minimal</option>
+                </ControlSelect>
+              </label>
               <label>
                 Accent colour
                 <div className="bl-color">
@@ -1487,10 +1500,10 @@ function Studio({ p }: { p: ScreenProps }) {
                 </label>
               </div>
             </fieldset>
-          </details>
-          <details className="bl-customize">
-            <summary>Invoice details, logo & payments</summary>
-            <fieldset disabled={busy || generating}>
+          </section>
+          <section className="bl-customize">
+            <h2>Invoice details, logo &amp; payments</h2>
+            <fieldset disabled={busy}>
               <label>
                 Sales invoice title
                 <Input
@@ -1527,7 +1540,7 @@ function Studio({ p }: { p: ScreenProps }) {
                 />
               </label>
             </fieldset>
-          </details>
+          </section>
           {editor.dirty && (
             <div className="bl-preview-actions">
               <Button

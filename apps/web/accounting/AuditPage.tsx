@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Download,
   History,
+  Info,
   LockKeyhole,
   LockKeyholeOpen,
   Search,
@@ -291,6 +292,7 @@ function LockDialog({ p, unlock, close }: { p: ScreenProps; unlock: boolean; clo
 }
 
 function DateLock(p: ScreenProps) {
+  const [info, setInfo] = useState(false);
   const current = p.books.company.lockedThrough;
   const [mode, setMode] = useState<"change" | "unlock">();
   const Icon = current ? LockKeyhole : LockKeyholeOpen;
@@ -300,10 +302,17 @@ function DateLock(p: ScreenProps) {
         <Icon size={19} />
         <div>
           <h2>{current ? "Locked through " + displayDate(current) : "All dates open"}</h2>
-          <p>
-            A date lock blocks new postings, reversals and voids on or before the chosen date.
-            Drafts, bank reconciliation and profile edits stay available.
-          </p>
+          <Button size="compact" variant="ghost-muted" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
+          {info && (
+            <Modal title="Date locks" close={() => setInfo(false)}>
+              <p>
+                A date lock blocks new postings, reversals and voids on or before the chosen date.
+                Drafts, bank reconciliation and profile edits stay available.
+              </p>
+            </Modal>
+          )}
         </div>
         {!p.member && (
           <div className="ac-tools">
@@ -467,7 +476,7 @@ function HistoryView(p: ScreenProps) {
     return [...counts].sort((a, b) => b[1] - a[1]);
   }, [events]);
   return (
-    <section className="ac">
+    <section className="ac audit-history">
       <header className="ac-row">
         <h1>Audit history</h1>
         <button
@@ -533,20 +542,20 @@ function HistoryView(p: ScreenProps) {
         </small>
       </div>
       {!action && actions.length > 1 && (
-        <details>
-          <summary className="cursor-pointer">{actions.length} actions in matching events</summary>
-          <div className="ac-tools mt-2">
+        <section className="audit-actions" aria-label="Matching actions">
+          <small>{actions.length} actions</small>
+          <div>
             {actions.map(([name, count]) => (
               <button
                 key={name}
                 className="ac-btn"
                 onClick={() => setFilters({ ...filters, action: name })}
               >
-                {actionLabel(name)} · {count}
+                {actionLabel(name)} <span>{count}</span>
               </button>
             ))}
           </div>
-        </details>
+        </section>
       )}
       {invalid ? (
         <p role="alert">End date must be on or after the start date.</p>

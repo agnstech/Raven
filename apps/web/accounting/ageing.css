@@ -12,7 +12,6 @@
 .age-summary {
   padding: 18px 20px;
 }
-.age-summary .ac-row > button:last-child,
 .age-invoice > div + div,
 .age-contacts button > span:last-of-type {
   text-align: right;
@@ -40,7 +39,7 @@
 .age-bands {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 15px;
+  gap: 8px;
 }
 .age-split {
   display: flex;
@@ -165,7 +164,7 @@
 .age-summary button {
   min-width: 0;
   text-align: left;
-  padding: 6px;
+  padding: 10px 12px;
   border-radius: 8px;
   cursor: pointer;
 }
@@ -173,6 +172,53 @@
   background: #242427;
 }
 .age-summary button[aria-pressed="true"] {
-  background: #30211c;
+  background: #2b211d;
   box-shadow: inset 0 0 0 1px #b2603d;
+}
+
+.ageing h1 {
+  font-size: 23px;
+  font-weight: 610;
+  margin-bottom: 4px;
+}
+.ageing .ac-search {
+  width: min(100%, 340px);
+}
+.age-summary .ac-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.age-summary button {
+  border: 1px solid #303033;
+  background: #1c1c1f;
+}
+.age-summary button[aria-pressed="true"] small,
+.age-summary button[aria-pressed="true"] span {
+  color: #ffbc9f;
+}
+.age-summary .ac-row > button:nth-child(2) strong {
+  color: #80d9b5;
+}
+.age-summary .age-bar {
+  margin: 16px 0;
+  height: 7px;
+}
+.age-bands span i {
+  flex: none;
+}
+.age-card header {
+  background: #1b1b1e;
+  border-radius: 14px 14px 0 0;
+}
+.age-detail .age-split {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  border-top: 1px solid var(--line);
+}
+.age-invoice:hover {
+  background: #1b1b1e;
+}
+.age-invoice .ac-link {
+  color: #ffb394;
 }

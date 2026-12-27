@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
 import { draftInstruction, type Provider, type Model, type ChatRequest } from "../chat.ts";
+import { agentInstruction, agentAnswer } from "../agent.ts";
 import { ravenInstruction } from "../ravenGuide.ts";
 import { Problem } from "./ledger.ts";
 import { captureAnswer, captureInstruction, captureRequest } from "./capture.ts";
@@ -450,17 +451,30 @@ export function providerService(discoverAll = catalog, run = generate) {
       (request.effort !== "" && !model.efforts?.includes(request.effort))
     )
       throw new Problem("Check the provider, model, effort and message length.");
+    const agent = request.agent === true && !request.draft;
     const text = await execute(
       connection,
       {
         model: request.model,
         effort: request.effort,
-        system: request.draft ? draftInstruction : ravenInstruction,
+        system: request.draft
+          ? draftInstruction
+          : agent
+            ? ravenInstruction + "\n" + agentInstruction
+            : ravenInstruction,
         prompt: request.prompt,
       },
       cancel,
     );
-    return { text: text.slice(0, 16000) };
+    if (!agent) return { text: text.slice(0, 16000) };
+    try {
+      return agentAnswer(text);
+    } catch {
+      throw new Problem(
+        "Couldn’t verify the suggested action. Nothing changed. Try one action with complete details.",
+        502,
+      );
+    }
   }
   async function vision(
     request: ReturnType<typeof captureRequest>,

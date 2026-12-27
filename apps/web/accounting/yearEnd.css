@@ -1,0 +1,94 @@
+.ac.year-end {
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.year-end h1 {
+  font-size: 23px;
+  font-weight: 610;
+  margin-bottom: 4px;
+}
+.year-end .ac-summary {
+  padding: 18px 20px;
+}
+.year-end .ac-summary dl {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.year-end .ac-summary dl > div + div {
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+.year-end .ac-summary dd {
+  display: block;
+  font-size: clamp(18px, 2.2cqw, 27px);
+  font-weight: 610;
+  letter-spacing: -0.035em;
+  margin-top: 4px;
+}
+.year-end .ac-summary dl > div:last-child dd[data-result="gain"] {
+  color: #72d7ad;
+}
+.year-end .ac-summary dl > div:last-child dd[data-result="loss"] {
+  color: #ff9383;
+}
+.year-review {
+  padding: 16px 18px;
+  background: #171719;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.year-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.year-links button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: auto;
+  background: #1e1e21;
+  border: 1px solid #343438;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 520;
+}
+.year-links button:hover {
+  background: #28282b;
+  border-color: #505056;
+}
+.year-links svg {
+  color: var(--dim);
+  margin-left: auto;
+}
+.year-links span {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #303035;
+  color: #ceced2;
+}
+.year-links .year-pending {
+  background: #422a1d;
+  color: #ffb68d;
+}
+.year-totals {
+  color: var(--dim);
+  display: flex;
+  gap: 8px 22px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.year-totals span:first-child {
+  margin-right: auto;
+}
+.year-totals b {
+  font-weight: 560;
+  color: var(--ink);
+  margin-left: 5px;
+}
+.year-end .ac-grid td {
+  padding-block: 11px;
+}

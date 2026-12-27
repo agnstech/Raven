@@ -76,8 +76,8 @@ function Fields({ defaults }: { defaults: Details }) {
           />
         </label>
       </div>
-      <details open={!!defaults.address}>
-        <summary className="cursor-pointer text-sm font-medium">Billing address (optional)</summary>
+      <label className={labelClass}>
+        Billing address (optional)
         <textarea
           aria-label="Billing address"
           name="address"
@@ -87,7 +87,7 @@ function Fields({ defaults }: { defaults: Details }) {
           maxLength={2000}
           rows={2}
         />
-      </details>
+      </label>
     </div>
   );
 }

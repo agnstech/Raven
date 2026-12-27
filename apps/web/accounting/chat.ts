@@ -20,4 +20,5 @@ export const draftInstruction =
 export interface ChatRequest extends Selection {
   prompt: string;
   draft: boolean;
+  agent?: boolean;
 }

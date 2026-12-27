@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, ImagePlus, RefreshCw, Sparkles, ZoomIn } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { ArrowRight, ImagePlus, RefreshCw, Sparkles, ZoomIn } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import type { Template } from "./books";
@@ -7,9 +7,11 @@ import type { Provider } from "./chat";
 import { modelsForStyle, refreshProviders, useAiProviders } from "./aiPreferences";
 import { Modal } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { WorkingStatus } from "./ChatActivity";
 import { readCapture, type Capture } from "./purchaseCapture.ts";
+import "./billing.css";
 
-type Style = Required<
+export type Style = Required<
   Pick<Template, "layout" | "accent" | "font" | "spacing" | "heading" | "rules">
 >;
 export type Reference = {
@@ -80,7 +82,13 @@ type ImageApprovalProps = {
   back: () => void;
 } & (
   | { mode: "style"; preferences: string; apply: (style: Style) => void }
-  | { mode: "capture"; additionalImages?: Reference[]; apply: (capture: Capture) => void }
+  | {
+      mode: "capture";
+      additionalImages?: Reference[];
+      allowDraft?: boolean;
+      saving?: boolean;
+      apply: (capture: Capture, automatic: boolean) => Promise<void>;
+    }
 );
 
 export function ImageApproval(props: ImageApprovalProps) {
@@ -115,6 +123,7 @@ function ImageApprovalReview({
   ...task
 }: ImageApprovalProps & { images: Reference[] }) {
   const capture = task.mode === "capture";
+  const [autoDraft, setAutoDraft] = useState(false);
   const multiple = images.length > 1;
   const { providers, prefs, loading, failed, warning } = useAiProviders();
   const { available, provider, model } = modelsForStyle(providers, prefs, choice);
@@ -165,7 +174,8 @@ function ImageApprovalReview({
       if (!response.ok)
         throw new Error(result.error || "Couldn’t read the image. Try another model.");
       if (!controller.signal.aborted) {
-        if (task.mode === "capture") task.apply(readCapture(result));
+        if (task.mode === "capture")
+          await task.apply(readCapture(result), !!task.allowDraft && autoDraft);
         else task.apply(readStyle(result));
       }
     } catch (e) {
@@ -298,6 +308,20 @@ function ImageApprovalReview({
             Choose a model that accepts images. All visible details will be shared. Raven won’t
             attach your books or chat history.
           </p>
+          {task.mode === "capture" && task.allowDraft && provider && model && (
+            <label className="bl-permission">
+              <input
+                type="checkbox"
+                checked={autoDraft}
+                disabled={generating || !visible}
+                onChange={(e) => setAutoDraft(e.target.checked)}
+              />
+              <span>
+                Save a draft if supplier, GST and totals match. Check the extracted lines before
+                posting.
+              </span>
+            </label>
+          )}
           {provider && model && (
             <label className="bl-permission">
               <input
@@ -337,9 +361,11 @@ function ImageApprovalReview({
             : error}
         </p>
       )}
-      {generating ? (
+      {task.mode === "capture" && task.saving ? (
+        <WorkingStatus step="Saving purchase draft" />
+      ) : generating ? (
         <div className="bl-row">
-          <span role="status">{capture ? "Reading bill…" : "Generating preview…"}</span>
+          <WorkingStatus step={capture ? "Reading bill" : "Generating preview"} />
           <Button
             variant="outline"
             onClick={() => {
@@ -373,19 +399,19 @@ function ImageApprovalReview({
 }
 
 export function InvoiceStyleGuide({
+  initialBrief,
   apply,
-  generating,
-  setGenerating,
   busy,
 }: {
+  initialBrief: string;
   apply: (style: Style) => void;
-  generating: boolean;
-  setGenerating: (value: boolean) => void;
   busy: boolean;
 }) {
+  const [generating, setGenerating] = useState(false);
+  const [proposal, setProposal] = useState<Style>();
   const [step, setStep] = useState<"brief" | "review" | "preview">("brief");
   const [feel, setFeel] = useState("");
-  const [details, setDetails] = useState("");
+  const [details, setDetails] = useState(initialBrief);
   const [image, setImage] = useState<Reference>();
   const [preparing, setPreparing] = useState(false);
   const [error, fail] = useState("");
@@ -415,7 +441,7 @@ export function InvoiceStyleGuide({
     }
   }
   return (
-    <fieldset className="bl-guide" disabled={busy}>
+    <fieldset className="bl-root bl-guide chat-invoice-guide" disabled={busy}>
       <div className="bl-row">
         <span className="flex items-center gap-2 text-xs font-semibold text-ring">
           <Sparkles size={15} /> Design with AI
@@ -501,23 +527,63 @@ export function InvoiceStyleGuide({
           {...{ image, preferences, choice, choose, generating, setGenerating }}
           back={() => move("brief")}
           apply={(style) => {
-            apply(style);
+            setProposal(style);
             move("preview");
           }}
         />
       )}
-      {step === "preview" && (
+      {step === "preview" && proposal && (
         <>
-          <p role="status" className="flex items-center gap-2">
-            <Check size={16} className="text-gain" /> Style applied to the preview.
-          </p>
+          <article
+            aria-label="Sample invoice"
+            className={"bl-paper bl-" + proposal.layout}
+            style={{ "--ink": proposal.accent } as CSSProperties}
+            data-font={proposal.font}
+            data-spacing={proposal.spacing}
+            data-heading={proposal.heading}
+            data-rules={proposal.rules}
+          >
+            <div className="bl-mast">
+              <div>
+                <h2>Invoice</h2>
+                <span>INV-00001</span>
+              </div>
+              <b>Sample</b>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Consultation</td>
+                  <td>2</td>
+                  <td>₹5,000</td>
+                </tr>
+                <tr>
+                  <td>Printing</td>
+                  <td>10</td>
+                  <td>₹1,200</td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
           <p className="bl-hint">
-            Check the invoice before saving. Adjust the style below or revise your answers and
-            generate again.
+            Apply the design to your editable invoice preview. Your logo and text stay intact.
+            Choose Save style in the editor when you’re ready.
           </p>
-          <Button variant="outline" onClick={() => move("brief")}>
-            Refine with AI
-          </Button>
+          <div className="bl-row">
+            <Button variant="outline" onClick={() => move("brief")}>
+              Refine with AI
+            </Button>
+            <Button onClick={() => apply(proposal)}>
+              Apply to preview <ArrowRight />
+            </Button>
+          </div>
         </>
       )}
     </fieldset>

@@ -157,12 +157,6 @@
 .bl-section h2 {
   margin-bottom: 16px;
 }
-.bl-line-help {
-  margin: -8px 0 16px;
-  color: var(--color-muted-foreground);
-  font-size: 12px;
-  line-height: 1.6;
-}
 .bl-paste {
   grid-column: 1 / -1;
   display: flex;
@@ -470,17 +464,12 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
-.bl-studio .bl-guide,
 .bl-customize,
 .bl-preview {
   border: 1px solid #303034;
   border-radius: 13px;
   background: #171719;
   padding: clamp(15px, 1.8cqi, 21px);
-}
-.bl-studio .bl-guide {
-  gap: 14px;
-  grid-template-columns: minmax(0, 1fr);
 }
 .bl-guide h2 {
   margin-top: -6px;
@@ -558,12 +547,9 @@
 .bl-customize {
   padding-block: 0;
 }
-.bl-customize summary {
+.bl-customize h2 {
   padding-block: 15px;
   font-weight: 550;
-}
-.bl-customize summary::marker {
-  color: #9a9aa4;
 }
 .bl-customize > fieldset {
   padding-bottom: 18px;
@@ -657,9 +643,6 @@
   }
   .bl-preview-actions {
     grid-template-columns: 1fr 1fr;
-  }
-  .bl-studio .bl-guide {
-    padding: 20px;
   }
 }
 @container billing (max-width:620px) {

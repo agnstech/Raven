@@ -1,19 +1,12 @@
 .expense-review header {
   flex-wrap: wrap;
 }
-.expense-review details {
+.expense-review .expense-info {
   margin-top: 8px;
   color: var(--color-muted-foreground);
   font-size: 12px;
 }
-.expense-review details p {
-  max-width: 85ch;
-  margin-top: 6px;
-}
-.expense-review summary {
-  width: fit-content;
-}
-.expense-review summary:hover {
+.expense-review .expense-info:hover {
   color: var(--color-foreground);
 }
 .expense-finding {

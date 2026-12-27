@@ -115,7 +115,7 @@ export function ImportPage(p: ScreenProps) {
           onClick={() => input.current?.click()}
         >
           <Upload />
-          {reading ? "Reading…" : file ? "Replace file" : "Choose CSV"}
+          {reading ? "Reading…" : file ? "Replace" : "Open"}
         </Button>
       </section>
       {error && <div role="alert">{error}</div>}

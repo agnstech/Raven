@@ -18,7 +18,7 @@ export const captureInstruction =
   "HSN or SAC digits as a string in hsn, preserving leading zeros, and the printed unit of measure in unit. " +
   "Use plain decimals without symbols or separators, up to two decimal places. Use an empty string for unknown " +
   "values or numbers that cannot be represented exactly with up to two decimals. Never round or guess. " +
-  "Return {} if the images show multiple invoices, another currency, non-invoice material or more than 50 item lines.";
+  "Return {} if the images show multiple invoices, another currency, a credit or debit note, a quotation, a pro forma, non-invoice material or more than 50 item lines.";
 
 export function captureRequest(value: unknown) {
   if (

@@ -171,6 +171,42 @@ export function matchCaptureSupplier(parties: Books["parties"], bill: Capture): 
   return matches.length === 1 ? matches[0]!.id : "";
 }
 
+// Require positive printed tax evidence. A zero or absent breakdown cannot tell us
+// whether a bill is exempt or zero-rated, or which treatment applies.
+export function suggestedBillMode(bill: Capture): NonNullable<DocumentInput["taxMode"]> | "" {
+  try {
+    const { tax } = captureAmounts(bill.items);
+    if (!tax) return "";
+    const mode =
+      Number(bill.igst) > 0
+        ? "interstate"
+        : Number(bill.cgst) > 0 && Number(bill.sgst) > 0
+          ? "local"
+          : "";
+    if (!mode || checkPrintedGst(bill, mode, tax).some((row) => row.error)) return "";
+    return mode;
+  } catch {
+    return "";
+  }
+}
+
+export function checkedCaptureDraft(
+  books: Pick<Books, "parties" | "invoices" | "stockItems">,
+  bill: Capture,
+) {
+  const id = matchCaptureSupplier(books.parties, bill);
+  const supplier = books.parties.find((p) => p.id === id);
+  if (
+    !supplier ||
+    !bill.supplier.trim() ||
+    supplier.name.trim().toLowerCase() !== bill.supplier.trim().toLowerCase()
+  )
+    throw new Error("Review the supplier name and GSTIN before saving.");
+  const mode = suggestedBillMode(bill);
+  if (!mode) throw new Error("Check the printed GST breakdown and select the GST treatment.");
+  return captureDraft(books, bill, id, mode);
+}
+
 export function captureDraft(
   books: Pick<Books, "parties" | "invoices" | "stockItems">,
   capture: Capture,

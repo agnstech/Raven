@@ -42,7 +42,7 @@ const categories = [
     Building2,
     "business GSTIN address email phone name tax invoice prefix details sales payment terms days due date",
   ],
-  ["invoices", "Invoices", Palette, "template style design reference image UPI logo appearance"],
+  ["invoices", "Invoices", Palette, "template style design UPI logo appearance"],
   [
     "import",
     "Import data",
@@ -152,6 +152,7 @@ export function SettingsDialog({
   const [section, choose] = useState<Section>(initial);
   const owner = useContext(SignedInOwner);
   const [query, search] = useState("");
+  const [navigation, showNavigation] = useState(false);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pending, confirm] = useState<{ run: () => void }>();
@@ -314,27 +315,21 @@ export function SettingsDialog({
               <>
                 <h2>Workspace</h2>
                 <div className="rs-group">
-                  <Row title="Workspace tabs" hint="Keep recently visited sections above the page.">
+                  <Row title="Workspace tabs" hint="Keep recent pages open in tabs.">
                     <Toggle
                       label="Workspace tabs"
                       on={pref.tabs}
                       toggle={() => update({ ...pref, tabs: !pref.tabs })}
                     />
                   </Row>
-                  <Row
-                    title="Compact sidebar"
-                    hint="Fit more pages in the navigation on this device."
-                  >
+                  <Row title="Compact sidebar" hint="Fit more pages in the sidebar.">
                     <Toggle
                       label="Compact sidebar"
                       on={pref.compact}
                       toggle={() => update({ ...pref, compact: !pref.compact })}
                     />
                   </Row>
-                  <Row
-                    title="Open Chat on startup"
-                    hint="Show the right panel when opening a company."
-                  >
+                  <Row title="Open Chat on startup">
                     <Toggle
                       label="Open Chat on startup"
                       on={pref.chat}
@@ -344,50 +339,43 @@ export function SettingsDialog({
                 </div>
                 <h2>Sidebar</h2>
                 <div className="rs-group">
-                  <details>
-                    <summary>
-                      <Row
-                        title="Navigation entries"
-                        hint="Hidden pages are still available in search with Ctrl K."
-                      >
-                        <span>
-                          {entries.filter(([id]) => !pref.hidden.includes(id)).length} of{" "}
-                          {entries.length} shown <ChevronRight size={14} />
-                        </span>
-                      </Row>
-                    </summary>
-                    {entries.map(([id, title]) => (
-                      <Row title={title} key={id}>
-                        <Toggle
-                          label={title}
-                          on={!pref.hidden.includes(id)}
-                          toggle={() =>
-                            update({
-                              ...pref,
-                              hidden: pref.hidden.includes(id)
-                                ? pref.hidden.filter((x) => x !== id)
-                                : [...pref.hidden, id],
-                            })
-                          }
-                        />
-                      </Row>
-                    ))}
-                  </details>
+                  <Row title="Navigation entries" hint="Find hidden pages with Ctrl K.">
+                    <Button size="sm" variant="outline" onClick={() => showNavigation(true)}>
+                      {entries.filter(([id]) => !pref.hidden.includes(id)).length} of{" "}
+                      {entries.length} shown <ChevronRight size={14} />
+                    </Button>
+                  </Row>
+                  {navigation && (
+                    <Modal title="Navigation entries" close={() => showNavigation(false)} wide>
+                      <div className="rs-group rs-entries">
+                        {entries.map(([id, title]) => (
+                          <Row title={title} key={id}>
+                            <Toggle
+                              label={title}
+                              on={!pref.hidden.includes(id)}
+                              toggle={() =>
+                                update({
+                                  ...pref,
+                                  hidden: pref.hidden.includes(id)
+                                    ? pref.hidden.filter((x) => x !== id)
+                                    : [...pref.hidden, id],
+                                })
+                              }
+                            />
+                          </Row>
+                        ))}
+                      </div>
+                    </Modal>
+                  )}
                 </div>
                 <h2>Assistant</h2>
                 <div className="rs-group">
-                  <Row
-                    title="AI providers"
-                    hint="Choose the models and accounts that appear in Chat."
-                  >
+                  <Row title="AI providers" hint="Choose Chat models and accounts.">
                     <Button variant="outline" size="sm" onClick={() => select("providers")}>
                       Manage models
                     </Button>
                   </Row>
-                  <Row
-                    title="MCP connections"
-                    hint="Connect an external assistant to this company for read-only access."
-                  >
+                  <Row title="MCP connections" hint="Give an external assistant read-only access.">
                     <Button variant="outline" size="sm" onClick={() => select("connections")}>
                       Connections
                     </Button>
@@ -441,11 +429,9 @@ export function SettingsDialog({
               <>
                 <h2>Invoice design</h2>
                 <div className="rs-group">
-                  <Row
-                    title="Invoice style"
-                    hint="Match a reference invoice, add your logo or set up UPI payment details."
-                  >
+                  <Row title="Invoice style" hint="Edit the layout, logo and UPI details.">
                     <Button
+                      size="sm"
                       variant="outline"
                       onClick={() => leave(() => p.go({ page: "template" }))}
                     >
@@ -457,22 +443,26 @@ export function SettingsDialog({
             )}
             {section === "import" && (
               <>
-                <h2>Import data</h2>
-                <MigrationHelp />
+                <div className="rs-import">
+                  <h2>Import data</h2>
+                  <MigrationHelp />
+                </div>
                 <div className="rs-group">
-                  <Row
-                    title="Customers and suppliers"
-                    hint="Map the columns in your CSV and review the contacts before saving."
-                  >
-                    <Button variant="outline" onClick={() => leave(() => p.go({ page: "import" }))}>
+                  <Row title="Customers and suppliers" hint="Map CSV columns and review contacts.">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => leave(() => p.go({ page: "import" }))}
+                    >
                       Import CSV
                     </Button>
                   </Row>
                   <Row
                     title="Opening balances"
-                    hint="Bring in account balances from a CSV and review the offset to Opening equity."
+                    hint="Review CSV balances and the Opening equity offset."
                   >
                     <Button
+                      size="sm"
                       variant="outline"
                       onClick={() => leave(() => p.go({ page: "openings" }))}
                     >
@@ -484,7 +474,7 @@ export function SettingsDialog({
             )}
             {section === "providers" && <ProviderSetup />}
             {(section === "protection" || section === "connections") && (
-              <div className="grid gap-5">
+              <div className="rs-access grid gap-3">
                 <AccessPanel
                   key={section}
                   companies={p.books.companies}

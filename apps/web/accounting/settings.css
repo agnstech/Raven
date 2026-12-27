@@ -172,8 +172,7 @@
   padding: 15px 17px;
   min-height: 54px;
 }
-.rs-row + .rs-row,
-.rs-group details > .rs-row {
+.rs-row + .rs-row {
   border-top: 1px solid #252528;
 }
 .rs-row strong {
@@ -191,15 +190,41 @@
   gap: 5px;
   flex: none;
 }
-.rs-group summary {
-  list-style: none;
-  border-radius: 11px;
+.rs-import {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
 }
-.rs-group summary:hover {
-  background: #1b1b1e;
+.rs-import h2 {
+  font-size: 15px;
+  font-weight: 600;
 }
-.rs-group details[open] summary svg {
-  transform: rotate(90deg);
+.rs-provider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  text-align: left;
+  border-radius: 7px;
+}
+.rs-provider:hover,
+.rs-provider[aria-expanded="true"] {
+  background: #212124;
+}
+.rs-provider[aria-expanded="true"] {
+  margin-bottom: 12px;
+}
+.rs-provider[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.rs-provider > span:nth-last-child(2) {
+  max-width: 48%;
+  text-align: right;
+}
+.rs-search:focus-within {
+  box-shadow: inset 0 -1px #96969f;
 }
 .rs-toggle {
   width: 31px;
@@ -223,6 +248,55 @@
 .rs-toggle[aria-checked="true"] span {
   background: #131313;
   transform: translateX(13px);
+}
+@media (min-width: 721px) {
+  .rs-settings[open] {
+    width: min(1100px, 94vw);
+    height: min(820px, 91dvh);
+  }
+  .rs-content {
+    padding: 22px 28px 36px;
+  }
+  .rs-content > h2,
+  .rs-content > div:not([class]) > h2 {
+    margin: 0 0 9px;
+  }
+  .rs-content > .rs-group + h2 {
+    margin-top: 22px;
+  }
+  .rs-row {
+    padding: 11px 16px;
+    min-height: 46px;
+  }
+  .rs-row p {
+    margin-top: 2px;
+    font-size: 12px;
+  }
+  .rs-row > button:not(.rs-toggle) {
+    min-width: 132px;
+  }
+  .rs-entries .rs-row {
+    min-height: 38px;
+    padding-block: 8px;
+  }
+  .rs-access > :is(div, section).bg-popover,
+  .rs-providers,
+  .rs-content > div > div.bg-popover {
+    background: #151516;
+    border: 1px solid #2b2b2e;
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: none;
+  }
+  .rs-idle {
+    grid-template-columns: minmax(180px, 30%) 1fr;
+    align-items: center;
+    gap: 20px;
+  }
+  .rs-providers > div[aria-busy] {
+    border-top: 1px solid #303034;
+    padding-top: 4px;
+  }
 }
 @media (max-width: 720px) {
   .rs-settings[open] {

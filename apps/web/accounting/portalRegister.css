@@ -1,5 +1,6 @@
 .ac.portal-register {
-  gap: 16px;
+  gap: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -21,10 +22,10 @@
 
 .portal-filters button {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: space-between;
   gap: 5px;
-  padding: 12px 15px;
+  padding: 9px 12px;
   background: #171719;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -35,7 +36,7 @@
 
 .portal-filters strong {
   color: var(--ink);
-  font-size: 22px;
+  font-size: 18px;
   letter-spacing: -0.04em;
   font-weight: 600;
   line-height: 1.25;
@@ -57,25 +58,43 @@
 
 .portal-register .ac-grid :is(th, td) {
   min-width: auto;
-  padding-inline: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
 }
 
 .portal-register .ac-grid td:nth-child(2) {
-  white-space: nowrap;
-  color: var(--dim);
-}
-
-.portal-register .ac-grid td[data-label] {
-  white-space: nowrap;
-}
-
-.portal-register .ac-grid td:nth-child(3) {
   min-width: 128px;
   width: 100%;
 }
-
+.portal-register .ac-grid td:is([data-label], :last-child) {
+  white-space: nowrap;
+}
 .portal-register .ac-grid td:last-child {
   text-align: right;
+}
+.portal-register .ac-grid small {
+  margin-top: 3px;
+}
+.portal-register h1 {
+  font-size: 23px;
+  font-weight: 610;
+}
+.portal-register .ac-grid td:first-child {
+  min-width: 115px;
+  overflow-wrap: anywhere;
+  --inline-button-white-space: normal;
+}
+.portal-warnings {
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #282016;
+  color: #f7bf71;
+  font-size: 13px;
+}
+.portal-warnings ul {
+  list-style: disc;
+  padding-left: 16px;
+  margin-top: 4px;
 }
 
 .portal-saved,
@@ -99,11 +118,15 @@
 
 .portal-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(285px, 34%);
-  align-items: start;
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
+.portal-layout > :not(section),
+.portal-layout > section:nth-of-type(n + 3),
+.portal-layout > section:only-of-type {
+  grid-column: 1/-1;
+}
 .portal-panel {
   min-width: 0;
   padding: 18px;
@@ -166,9 +189,6 @@
     overflow-wrap: anywhere;
   }
   .portal-register .ac-grid td:nth-child(2) {
-    text-align: right;
-  }
-  .portal-register .ac-grid td:nth-child(3) {
     min-width: 0;
   }
   .portal-register .ac-grid td[data-label] {

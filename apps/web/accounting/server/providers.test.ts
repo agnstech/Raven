@@ -600,3 +600,68 @@ NodeTest.test(
     await Promise.all(chats);
   },
 );
+
+NodeTest.test("only action-enabled messages produce bounded proposals", async () => {
+  let output = '{"tool":"open","page":"Year-end close"}';
+  let system = "";
+  const service = providerService(
+    async () => [{ provider }],
+    async (_connection, request) => {
+      system = request.system;
+      return output;
+    },
+  );
+  const signal = new AbortController().signal;
+  const agent = { ...message, agent: true };
+  NodeAssert.deepEqual(await service.ask(message, signal), { text: output });
+  NodeAssert.equal(system, ravenInstruction);
+  NodeAssert.deepEqual(await service.ask({ ...agent, draft: true }, signal), { text: output });
+  NodeAssert.equal(system, draftInstruction);
+  NodeAssert.deepEqual(await service.ask(agent, signal), {
+    text: "",
+    proposal: { tool: "open", page: "Year-end close" },
+  });
+  NodeAssert.match(system, /propose ONE/);
+  output = "Please specify the GST treatment.";
+  NodeAssert.deepEqual(await service.ask(agent, signal), { text: output });
+  const contact = { tool: "contact", role: "supplier", name: "Tea House" };
+  output = "\x60\x60\x60json\n" + JSON.stringify(contact) + "\n\x60\x60\x60";
+  NodeAssert.deepEqual(await service.ask(agent, signal), {
+    text: "",
+    proposal: {
+      tool: "contact",
+      party: { name: "Tea House", role: "supplier", phone: "", email: "", address: "", taxId: "" },
+    },
+  });
+  const line = { description: "Tea", quantity: 1, rate: "1.50", gst: "18" };
+  const doc = {
+    tool: "document",
+    kind: "purchase",
+    contact: "Tea House",
+    taxMode: "local",
+    days: 1,
+    items: [line],
+  };
+  for (const bad of [
+    null,
+    [contact, contact],
+    { tool: "open", page: "https://example.com" },
+    { tool: "open", page: "constructor" },
+    { tool: "closeYear" },
+    { ...contact, companyId: "elsewhere" },
+    { ...contact, role: "owner" },
+    { ...contact, name: "a\nb" },
+    { ...doc, issue: true },
+    { ...doc, taxMode: "none" },
+    { ...doc, items: Array.from({ length: 21 }, () => ({ ...line })) },
+    { ...doc, items: [{ ...line, itemId: "other" }] },
+    { ...doc, items: [{ ...line, quantity: 1.5 }] },
+    { ...doc, items: [{ ...line, rate: "1e8" }] },
+    { ...doc, items: [{ ...line, rate: "0.001" }] },
+    { ...doc, items: [{ ...line, gst: "101" }] },
+    { ...doc, days: -1 },
+  ]) {
+    output = bad === null ? '{"tool":' : JSON.stringify(bad);
+    await NodeAssert.rejects(service.ask(agent, signal), /verify the suggested action/);
+  }
+});

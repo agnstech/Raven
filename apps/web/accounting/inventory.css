@@ -62,14 +62,6 @@
   font-size: 13px;
   line-height: 1.55;
 }
-.inv-method summary {
-  cursor: pointer;
-  color: var(--violet);
-}
-.inv-method p {
-  margin-top: 6px;
-  max-width: 100ch;
-}
 .inv-checks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
@@ -103,10 +95,6 @@
 .inv-unavailable {
   color: #ffbe76;
   font-size: 13px;
-}
-.inv-bills summary {
-  cursor: pointer;
-  color: var(--violet);
 }
 .inv-bills .ac-grid {
   margin-top: 12px;

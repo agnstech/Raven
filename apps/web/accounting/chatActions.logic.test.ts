@@ -2,6 +2,8 @@ import { expect, it } from "vite-plus/test";
 import {
   canApply,
   lineRequest,
+  multipleLines,
+  resolveProposal,
   localAnswer,
   localDocumentAction,
   mayRun,
@@ -9,6 +11,7 @@ import {
   paymentCommand,
   savedAction,
 } from "./chatActions";
+import { readProposal } from "./agent";
 import type { Books } from "./books";
 
 const day = "2026-12-01";
@@ -257,4 +260,88 @@ it("answers cash, inventory and reminder questions without sending records", () 
   expect(localAnswer("How do I import a bank statement?", books, day)?.links[0]?.route.page).toBe(
     "banking",
   );
+});
+
+it("routes complex requests away from single line extraction", () => {
+  expect(multipleLines("Create an invoice for Acme, 2 x Chairs at 120 and 3 x Tables at 500")).toBe(
+    true,
+  );
+  expect(multipleLines("Invoice Paper & Pine for 2 x Chairs at 900 + 18% GST local")).toBe(false);
+});
+it("keeps provider suggestions review-only and uses the active company's records", () => {
+  const books = fixture();
+  const line = { description: "Tea", quantity: 3, rate: "2.31", gst: "18" };
+  const input = {
+    tool: "document",
+    contact: "paper & pine",
+    taxMode: "local",
+    days: 7,
+    items: [line, { ...line, description: "Milk", rate: "1.00", gst: "0" }],
+  };
+  for (const [kind, type] of [
+    ["sale", "saveInvoice"],
+    ["purchase", "saveInvoice"],
+    ["quotation", "saveQuotation"],
+    ["order", "saveOrder"],
+  ]) {
+    const plan = resolveProposal(readProposal({ ...input, kind }), books, day);
+    if (!("action" in plan)) throw new Error("expected proposal");
+    const action = { ...plan.action, company: "co", revision: 5, day };
+    expect(mayRun(action, "full")).toBe(false);
+    expect(canApply(action, books, day)).toBe(true);
+    expect(canApply(action, { ...books, revision: 6 }, day)).toBe(false);
+    expect(canApply(action, books, "2026-12-02")).toBe(false);
+    expect(action.command.type).toBe(type);
+    expect(action.detail).toContain("₹11.18");
+    if (action.command.type === "saveInvoice")
+      expect(action.command).toMatchObject({
+        issue: false,
+        invoice: { kind, partyId: "customer", dueDate: "2026-12-08" },
+      });
+  }
+  const proposal = readProposal({ ...input, kind: "sale" });
+  expect(resolveProposal(proposal, { ...books, parties: [] }, day)).toHaveProperty("reply");
+  expect(
+    resolveProposal(proposal, { ...books, parties: books.parties.concat(books.parties) }, day),
+  ).toHaveProperty("reply");
+});
+it("links to local pages and exact matches and prevents duplicate contacts", () => {
+  const books = fixture();
+  expect(localDocumentAction("Open Year-end close", books, day)).toMatchObject({
+    reply: { links: [{ route: { page: "yearEnd" } }] },
+  });
+  expect(localDocumentAction("Add supplier Paper & Pine", books, day)).toHaveProperty("reply");
+  expect(localDocumentAction("Add supplier Test Traders", books, day)).toMatchObject({
+    action: {
+      review: true,
+      command: { type: "saveParty", party: { name: "Test Traders", role: "supplier" } },
+    },
+  });
+  expect(resolveProposal({ tool: "lookup", target: "qt-00001" }, books, day)).toMatchObject({
+    reply: { links: [{ route: { page: "quotations", id: "a" } }] },
+  });
+  expect(resolveProposal({ tool: "convert", number: "QT-00001" }, books, day)).toMatchObject({
+    action: { review: true, command: { type: "convertQuotation", id: "a" } },
+  });
+  expect(
+    resolveProposal(
+      readProposal({ tool: "stock", sku: "A", name: "Tea", unit: "kg", rate: "88.23", gst: "5" }),
+      books,
+      day,
+    ),
+  ).toMatchObject({
+    action: {
+      review: true,
+      command: { type: "saveStockItem", item: { openingQty: 0, rate: 8823, taxBps: 500 } },
+    },
+  });
+  expect(
+    resolveProposal(
+      readProposal({ tool: "account", group: "Expenses", name: "Travel" }),
+      books,
+      day,
+    ),
+  ).toMatchObject({
+    action: { review: true, command: { type: "createAccount", group: "Expenses" } },
+  });
 });

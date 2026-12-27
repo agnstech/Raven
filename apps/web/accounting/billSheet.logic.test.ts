@@ -133,6 +133,16 @@ describe("bill spreadsheet capture", () => {
     );
   });
 
+  it("blocks unattended saves when a populated column or heading would be ignored", () => {
+    const header = ["Description", "Qty", "Rate", "Currency", "Document type"];
+    const row = ["Paper", "2", "100", "USD", "Credit note"];
+    expect(captureFromSheet([header, row]).items).toHaveLength(1);
+    expect(() => captureFromSheet([header, row], true)).toThrow(/extra columns/);
+    expect(() => captureFromSheet([["Credit Note"], header, row.slice(0, 3)], true)).toThrow(
+      /heading/,
+    );
+    expect(captureFromSheet([header, row.slice(0, 3)], true).items).toHaveLength(1);
+  });
   it("requires a header and one to fifty item rows", () => {
     const headers = ["Description", "Qty", "Rate"];
     expect(() => captureFromSheet([["Single bill"]])).toThrow(/header/);

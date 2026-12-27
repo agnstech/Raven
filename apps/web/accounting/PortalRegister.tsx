@@ -5,7 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  ClipboardList,
+  Info,
   FileText,
   History,
   Plus,
@@ -65,7 +65,11 @@ function registerRows({ invoices, portalRecords }: ScreenProps["books"]) {
       ]
         .join(" ")
         .toLowerCase();
-      return { invoice, irn, bills, history, search };
+      const latestBill = bills.reduce<PortalRecord | undefined>(
+        (latest, bill) => (!latest || bill.date >= latest.date ? bill : latest),
+        undefined,
+      );
+      return { invoice, irn, bills, latestBill, history, search };
     });
 }
 
@@ -129,6 +133,7 @@ function exportRows(rows: Row[]) {
 }
 
 function Register({ books, go }: ScreenProps) {
+  const [info, setInfo] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof filters)[number]>(allInvoices);
   const all = useMemo(() => registerRows(books), [books]);
@@ -144,12 +149,15 @@ function Register({ books, go }: ScreenProps) {
       <header className="ac-row">
         <div>
           <h1>{title}</h1>
-          <small>
-            Track references issued on external portals. Raven does not file, verify or cancel
-            documents.
-          </small>
+          <small>Offline register · No filing, verification or cancellation</small>
         </div>
-        <LedgerExport name="portal-register" rows={rows.length ? () => exportRows(rows) : []} />
+        <div className="ac-tools">
+          <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
+          <LedgerExport name="portal-register" rows={rows.length ? () => exportRows(rows) : []} />
+        </div>
+        {info && <PortalGuide close={() => setInfo(false)} />}
       </header>
       <div className="portal-filters" role="group" aria-label="Filter by saved references">
         {filters.map((filter) => (
@@ -212,7 +220,6 @@ function Register({ books, go }: ScreenProps) {
               <thead>
                 <tr>
                   <th>Invoice</th>
-                  <th>Date</th>
                   <th>Customer</th>
                   <th className="ac-num">Amount</th>
                   <th>IRN</th>
@@ -221,12 +228,13 @@ function Register({ books, go }: ScreenProps) {
                 </tr>
               </thead>
               <tbody>
-                {visible.map(({ invoice, irn, bills, history }) => (
+                {visible.map(({ invoice, irn, bills, latestBill, history }) => (
                   <tr key={invoice.id}>
                     <td>
                       <InlineButton onClick={() => go({ page: "invoice", id: invoice.id })}>
                         {invoice.number} <ArrowUpRight size={13} />
                       </InlineButton>
+                      <small className="block">{displayDate(invoice.date)}</small>
                       {invoice.status === "void" && <span className="portal-inactive">Void</span>}
                       {!!history.length && (
                         <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
@@ -234,7 +242,6 @@ function Register({ books, go }: ScreenProps) {
                         </span>
                       )}
                     </td>
-                    <td>{displayDate(invoice.date)}</td>
                     <td>
                       <bdi>{invoice.party.name}</bdi>
                       <span className="block text-xs text-muted-foreground">
@@ -244,26 +251,52 @@ function Register({ books, go }: ScreenProps) {
                     <td className="ac-num">{money(invoice.total)}</td>
                     <td data-label="IRN">
                       {irn ? (
-                        <span className="portal-saved">…{irn.number.slice(-6)}</span>
+                        <>
+                          <span className="portal-saved">
+                            {irn.number.slice(0, 4)}…{irn.number.slice(-6)}
+                          </span>
+                          <small className="block">{displayDate(irn.date)}</small>
+                        </>
                       ) : (
                         <span className="text-muted-foreground">None</span>
                       )}
                     </td>
                     <td data-label="E-way bills">
-                      {bills.length ? (
-                        <span className="portal-saved">{bills.length} recorded</span>
+                      {latestBill ? (
+                        <>
+                          <span className="portal-saved">
+                            {latestBill.number}
+                            {bills.length > 1 && " + " + (bills.length - 1)}
+                          </span>
+                          <small className="block">
+                            {latestBill.validThrough
+                              ? "Through " + displayDate(latestBill.validThrough)
+                              : "Issued " + displayDate(latestBill.date)}
+                          </small>
+                        </>
                       ) : (
                         <span className="text-muted-foreground">None</span>
                       )}
                     </td>
                     <td>
+                      {(irn || bills.length > 0 || history.length > 0) && (
+                        <Button
+                          size="compact"
+                          variant="outline"
+                          aria-haspopup="dialog"
+                          aria-label={"Details for " + invoice.number}
+                          onClick={() => setPreview(invoice.id)}
+                        >
+                          Details
+                        </Button>
+                      )}
                       <Button
+                        variant="ghost-muted"
                         size="compact"
-                        variant="outline"
-                        aria-label={"Details for " + invoice.number}
-                        onClick={() => setPreview(invoice.id)}
+                        aria-label={"Open register for " + invoice.number}
+                        onClick={() => go({ page: "portal", invoiceId: invoice.id })}
                       >
-                        Details
+                        Open <ArrowRight />
                       </Button>
                     </td>
                   </tr>
@@ -312,58 +345,51 @@ function Register({ books, go }: ScreenProps) {
   );
 }
 
-function Checklist({ invoice }: { invoice: Invoice }) {
-  const warnings = portalChecks(invoice);
+function PortalGuide({ close }: { close: () => void }) {
   const portals = manualGstPortals();
   return (
-    <aside className="portal-panel">
-      <h2 className="flex items-center gap-2">
-        <ClipboardList size={17} /> Offline review
-      </h2>
-      {warnings.length > 0 && (
-        <div className="mt-3 rounded-lg bg-amber-500/10 p-3 text-amber-200">
-          <strong>Items to review</strong>
-          <ul className="mt-1 list-disc space-y-1 pl-4">
-            {warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <ul className="portal-checks">
-        <li>Check which documents apply to this sale.</li>
-        <li>
-          Compare both parties’ tax IDs, invoice number, date and total with the portal record.
-        </li>
-        <li>Match the IRN and acknowledgement or the bill number, vehicle and validity dates.</li>
-      </ul>
-      {portals.length > 0 && (
-        <>
-          <h2>Official portals</h2>
-          <p className="mt-1 mb-3 text-muted-foreground">
-            Offline checks cannot confirm GST registration. Use the portals below for manual checks.
-            Raven sends no invoice data.
-          </p>
-          <div className="flex flex-wrap gap-4">
-            {portals.map(({ capability, label, href }) => (
-              <a
-                key={capability}
-                className="ac-link"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {label} <ArrowUpRight size={14} />
-              </a>
-            ))}
-          </div>
-          <p className="mt-3 text-muted-foreground">
-            If a request times out, check the portal for an existing IRN or e-way bill before trying
-            again. Add the issued reference here.
-          </p>
-        </>
-      )}
-    </aside>
+    <Modal title="Recording portal references" close={close}>
+      <div className="text-[13px] leading-5">
+        <p>
+          Use Open to record an externally issued IRN or e-way bill. Details shows all saved
+          references, including inactive entries. Marking a reference inactive keeps it in history
+          and changes nothing on the portal.
+        </p>
+        <ul className="portal-checks">
+          <li>Check which documents apply to this sale.</li>
+          <li>
+            Compare both parties’ tax IDs, invoice number, date and total with the portal record.
+          </li>
+          <li>Match the IRN and acknowledgement or the bill number, vehicle and validity dates.</li>
+        </ul>
+        {portals.length > 0 && (
+          <>
+            <h2>Official portals</h2>
+            <p className="mt-1 mb-3 text-muted-foreground">
+              Offline checks cannot confirm GST registration. Use the portals below for manual
+              checks. Raven sends no invoice data.
+            </p>
+            <div className="flex flex-wrap gap-4">
+              {portals.map(({ capability, label, href }) => (
+                <a
+                  key={capability}
+                  className="ac-link"
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {label} <ArrowUpRight size={14} />
+                </a>
+              ))}
+            </div>
+            <p className="mt-3 text-muted-foreground">
+              If a request times out, check the portal for an existing IRN or e-way bill before
+              trying again. Add the issued reference here.
+            </p>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -393,6 +419,8 @@ function ReferenceData({ record }: { record: Reference }) {
 type Action = { kind: Kind; record?: PortalRecord };
 
 function InvoiceDetails({ p, invoice }: Details) {
+  const [info, setInfo] = useState(false);
+  const warnings = portalChecks(invoice);
   const [action, setAction] = useState<Action>();
   const records = (p.books.portalRecords ?? []).filter((r) => r.invoiceId === invoice.id).reverse();
   const history = records.filter((r) => r.inactive);
@@ -406,92 +434,102 @@ function InvoiceDetails({ p, invoice }: Details) {
             <bdi>{invoice.party.name}</bdi> · {displayDate(invoice.date)} · {money(invoice.total)}
           </small>
         </div>
-        <Button variant="outline" onClick={() => p.go({ page: "invoice", id: invoice.id })}>
-          View invoice <ArrowUpRight />
-        </Button>
-      </header>
-      <div className="portal-layout">
-        <div className="grid min-w-0 gap-4">
-          {invoice.status === "void" && (
-            <p className="text-muted-foreground">Voided invoice. Reference history is read-only.</p>
-          )}
-          {invoice.status === "issued" && future && (
-            <p className="text-loss">You can add references from {displayDate(invoice.date)}.</p>
-          )}
-          {invoice.status === "issued" &&
-            (["irn", "eway"] as const).map((kind) => {
-              const active = records.filter((r) => !r.inactive && r.kind === kind);
-              const Icon = kind === "irn" ? FileText : Truck;
-              return (
-                <section className="portal-panel" key={kind}>
-                  <header className="ac-row">
-                    <h2 className="flex items-center gap-2">
-                      <Icon size={17} /> {kind === "irn" ? "E-invoice · IRN" : "E-way bills"}
-                      <span className="ac-tag">{active.length}</span>
-                    </h2>
-                    {(kind === "eway" || !active.length) && (
-                      <Button
-                        size="compact"
-                        disabled={p.busy || !canPost(p.member) || future}
-                        onClick={() => setAction({ kind })}
-                      >
-                        <Plus /> {kind === "irn" ? "Add IRN" : "Add e-way bill"}
-                      </Button>
-                    )}
-                  </header>
-                  {!active.length && (
-                    <p className="mt-3 text-muted-foreground">
-                      {kind === "irn"
-                        ? "No active IRN recorded."
-                        : "No active e-way bills recorded."}
-                    </p>
-                  )}
-                  {active.map((record) => (
-                    <div key={record.id} className="portal-entry">
-                      <ReferenceData record={record} />
-                      <div className="ac-row mt-3">
-                        <Copy value={record.number} />
-                        <Button
-                          variant="ghost-muted"
-                          size="sm"
-                          disabled={p.busy || !canPost(p.member)}
-                          onClick={() => setAction({ kind, record })}
-                        >
-                          Mark inactive
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </section>
-              );
-            })}
-          {history.length > 0 && (
-            <section className="portal-panel">
-              <h2 className="flex items-center gap-2">
-                <History size={17} /> Inactive history
-              </h2>
-              {history.map((record) => (
-                <div className="portal-entry" key={record.id}>
-                  <div className="mb-2 flex items-center gap-2">
-                    <strong>{kinds[record.kind]}</strong>
-                    <span className="portal-inactive">
-                      {record.inactive && inactiveLabels[record.inactive]}
-                    </span>
-                  </div>
-                  <ReferenceData record={record} />
-                  <p className="mt-2">
-                    Reason · <bdi>{record.reason}</bdi>
-                  </p>
-                </div>
-              ))}
-            </section>
-          )}
-          <small>
-            Only record references issued externally. Raven does not file, verify or cancel
-            documents.
-          </small>
+        <div className="ac-tools">
+          <Button variant="outline" aria-haspopup="dialog" onClick={() => setInfo(true)}>
+            <Info /> More info
+          </Button>
+          <Button variant="outline" onClick={() => p.go({ page: "invoice", id: invoice.id })}>
+            View invoice <ArrowUpRight />
+          </Button>
         </div>
-        {invoice.status === "issued" && <Checklist invoice={invoice} />}
+      </header>
+      {info && <PortalGuide close={() => setInfo(false)} />}
+      {invoice.status === "issued" && warnings.length > 0 && (
+        <section className="portal-warnings">
+          <strong>Items to review</strong>
+          <ul>
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="portal-layout">
+        {invoice.status === "void" && (
+          <p className="text-muted-foreground">Voided invoice. Reference history is read-only.</p>
+        )}
+        {invoice.status === "issued" && future && (
+          <p className="text-loss">You can add references from {displayDate(invoice.date)}.</p>
+        )}
+        {invoice.status === "issued" &&
+          (["irn", "eway"] as const).map((kind) => {
+            const active = records.filter((r) => !r.inactive && r.kind === kind);
+            const Icon = kind === "irn" ? FileText : Truck;
+            return (
+              <section className="portal-panel" key={kind}>
+                <header className="ac-row">
+                  <h2 className="flex items-center gap-2">
+                    <Icon size={17} /> {kind === "irn" ? "E-invoice · IRN" : "E-way bills"}
+                    <span className="ac-tag">{active.length}</span>
+                  </h2>
+                  {(kind === "eway" || !active.length) && (
+                    <Button
+                      size="compact"
+                      disabled={p.busy || !canPost(p.member) || future}
+                      onClick={() => setAction({ kind })}
+                    >
+                      <Plus /> {kind === "irn" ? "Add IRN" : "Add e-way bill"}
+                    </Button>
+                  )}
+                </header>
+                {!active.length && (
+                  <p className="mt-3 text-muted-foreground">
+                    {kind === "irn" ? "No active IRN recorded." : "No active e-way bills recorded."}
+                  </p>
+                )}
+                {active.map((record) => (
+                  <div key={record.id} className="portal-entry">
+                    <ReferenceData record={record} />
+                    <div className="ac-row mt-3">
+                      <Copy value={record.number} />
+                      <Button
+                        variant="ghost-muted"
+                        size="sm"
+                        disabled={p.busy || !canPost(p.member)}
+                        onClick={() => setAction({ kind, record })}
+                      >
+                        Mark inactive
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          })}
+        {history.length > 0 && (
+          <section className="portal-panel">
+            <h2 className="flex items-center gap-2">
+              <History size={17} /> Inactive history
+            </h2>
+            {history.map((record) => (
+              <div className="portal-entry" key={record.id}>
+                <div className="mb-2 flex items-center gap-2">
+                  <strong>{kinds[record.kind]}</strong>
+                  <span className="portal-inactive">
+                    {record.inactive && inactiveLabels[record.inactive]}
+                  </span>
+                </div>
+                <ReferenceData record={record} />
+                <p className="mt-2">
+                  Reason · <bdi>{record.reason}</bdi>
+                </p>
+              </div>
+            ))}
+          </section>
+        )}
+        <small>
+          Only record references issued externally. Raven does not file, verify or cancel documents.
+        </small>
       </div>
       {invoice.status === "issued" &&
         action &&
