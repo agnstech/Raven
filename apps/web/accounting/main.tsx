@@ -50,6 +50,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { RecurringRunner } from "./RecurringRunner";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { AccessGate, TeamMember, SignOut } from "./AccessPanel";
 import { canOpen, canSave, roleLabels } from "./members";
@@ -211,7 +212,7 @@ function Find({
     commandLink("Import from TallyPrime or BUSY", { page: "settings", section: "import" }),
     commandLink("Bank statement · PDF or CSV", { page: "banking" }),
     commandLink("Company details and GSTIN", { page: "settings", section: "company" }),
-    commandLink("MCP connections", { page: "settings", section: "connections" }),
+    commandLink("Connections · GSTIN lookup and MCP", { page: "settings", section: "connections" }),
     commandLink("Access and backups", { page: "settings", section: "protection" }),
     ...navigation.map(([page, label]) => commandLink(label, { page })),
   ].filter((option) => !member || canOpen(member, option.route));
@@ -770,6 +771,12 @@ function Shell({
               Refresh books
             </Button>
           </div>
+        )}
+        {!restricted && (
+          <RecurringRunner
+            p={p}
+            paused={stale || !!loadError || !!modal || !!settings || picking}
+          />
         )}
         <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">

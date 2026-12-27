@@ -6,6 +6,7 @@ import { Check, FileSpreadsheet, Undo2, FileUp } from "lucide-react";
 import { displayDate, type ScreenProps } from "./books";
 import { formatPaise } from "./financialStatements";
 import {
+  exactBankMatches,
   parseStatement,
   matchTarget,
   maxStatementBytes,
@@ -68,11 +69,15 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   const [notice, setNotice] = useState("");
   const [selection, setSelection] = useState<{ key: string; id: string }>();
   const disabled = busy || reading;
-  const { byId, open, preview } = useMemo(
-    () => reviewStatement(books, statement?.rows ?? []),
-    [books, statement],
-  );
-  const label = useMemo(() => {
+  const [batch, setBatch] = useState<{
+    revision: number;
+    rows: StatementRow[];
+    matches: BankMatch[];
+    excluded: Set<string>;
+  }>();
+  const review = useMemo(() => reviewStatement(books, statement?.rows ?? []), [books, statement]);
+  const { byId, open, preview } = review;
+  const references = useMemo(() => {
     const references = new Map(books.payments.map((p) => [p.id, p.reference]));
     for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
     for (const advance of books.advances ?? []) {
@@ -81,6 +86,9 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
         if (event.type === "refund") references.set(event.id, event.reference);
       }
     }
+    return references;
+  }, [books]);
+  const label = useMemo(() => {
     const parties = new Map(books.parties.map((p) => [p.id, p.name]));
     return (p: BankEntry) => {
       const reference = references.get(p.voucherId ?? p.groupId);
@@ -92,7 +100,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
         .filter(Boolean)
         .join(" · ");
     };
-  }, [books]);
+  }, [books, references]);
   const matched = books.reconciliations;
   const counts = {
     Statement: preview.length,
@@ -105,9 +113,18 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   const start = Math.min(page, Math.max(0, Math.ceil(length / pageSize) - 1)) * pageSize;
   const end = Math.min(start + pageSize, length);
   const visible = shown.slice(start, end);
-  const suggestions: BankMatch[] = visible.flatMap(({ row, suggestion }) =>
-    suggestion ? [{ ...row, ...matchTarget(suggestion) }] : [],
+  const suggestions = useMemo(
+    () => exactBankMatches(review, references, matched),
+    [review, references, matched],
   );
+  const stale = batch && (batch.revision !== books.revision || batch.rows !== statement?.rows);
+  const selected = batch?.matches.filter((match) => !batch.excluded.has(match.postingId)) ?? [];
+
+  function confirmBatch() {
+    if (!batch || stale || disabled || !canPost(member) || !selected.length) return;
+    setBatch(undefined);
+    void commit({ type: "reconcileBank", matches: selected });
+  }
 
   function switchTab(next: Tab) {
     setTab(next);
@@ -241,6 +258,84 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   );
   return (
     <section className="ac re-bank">
+      {batch && (
+        <Modal title="Review exact matches" split close={() => setBatch(undefined)}>
+          <div className="re-review">
+            {stale ? (
+              <p role="alert">The books or statement changed. Close and review again.</p>
+            ) : (
+              <>
+                <p>
+                  Each pair has a unique date, amount and direction in the open entries. Check both
+                  sides and clear any uncertain pairs. No entries will be created.
+                </p>
+                <div className="re-pairs" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Include</th>
+                        <th>Date</th>
+                        <th>Statement</th>
+                        <th>Amount</th>
+                        <th>Bank entry</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batch.matches.map((match) => {
+                        const posting = byId.get(match.postingId)!;
+                        return (
+                          <tr key={match.postingId}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={
+                                  "Include " +
+                                  match.description +
+                                  " " +
+                                  displayDate(match.date) +
+                                  " " +
+                                  formatPaise(match.amount)
+                                }
+                                checked={!batch.excluded.has(match.postingId)}
+                                onChange={(event) => {
+                                  const excluded = new Set(batch.excluded);
+                                  if (event.target.checked) excluded.delete(match.postingId);
+                                  else excluded.add(match.postingId);
+                                  setBatch({ ...batch, excluded });
+                                }}
+                              />
+                            </td>
+                            <td>{displayDate(match.date)}</td>
+                            {detail(match)}
+                            {amount(match.amount)}
+                            <td>
+                              {label(posting)}
+                              <small>{posting.id.slice(0, 8)}</small>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <div className="ac-tools">
+              <button className="ac-btn" onClick={() => setBatch(undefined)}>
+                Cancel
+              </button>
+              <button
+                className="ac-btn primary"
+                onClick={confirmBatch}
+                disabled={disabled || stale || !canPost(member) || !selected.length}
+              >
+                <Check size={15} /> Confirm {selected.length}{" "}
+                {selected.length === 1 ? "match" : "matches"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {allocationEntry && (
         <Modal title="Bank allocations" close={() => setAllocationEntry(undefined)}>
           <div className="re-allocations">
@@ -408,11 +503,17 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
             <button
               disabled={disabled || !canPost(member)}
               className="ac-btn primary"
-              onClick={() => void commit({ type: "reconcileBank", matches: suggestions })}
+              onClick={() =>
+                setBatch({
+                  revision: books.revision,
+                  rows: statement.rows,
+                  matches: suggestions.slice(0, 100),
+                  excluded: new Set(),
+                })
+              }
             >
-              <Check size={15} /> Confirm {suggestions.length}{" "}
-              {suggestions.length === 1 ? "suggestion" : "suggestions"}
-              {length > pageSize ? " on page" : ""}
+              Review {suggestions.length > 100 ? "100 of " : ""}
+              {suggestions.length} exact {suggestions.length === 1 ? "match" : "matches"}
             </button>
           )}
         </div>

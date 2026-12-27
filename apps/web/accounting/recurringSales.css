@@ -1,0 +1,44 @@
+.rs-manager,
+.rs-manager label {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.rs-manager label {
+  gap: 6px;
+}
+.rs-manager p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.rs-manager [role="alert"] {
+  color: var(--destructive);
+}
+.rs-manager h3,
+.rs-manager label {
+  font-weight: 500;
+}
+.rs-manager h3 {
+  margin-bottom: 8px;
+}
+.rs-row,
+.rs-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rs-row {
+  border-top: 1px solid var(--border);
+  padding-block: 12px;
+}
+.rs-row > div:first-child {
+  flex: 1 1 190px;
+}
+.rs-row > div:first-child button {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

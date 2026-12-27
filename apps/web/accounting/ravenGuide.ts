@@ -24,6 +24,21 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "Company switcher → Add company → enter name and regular GSTIN → Review details → Create company. Settings → Company edits GSTIN, address, invoice prefix and sales payment days for new invoices and quotations.",
   },
   {
+    title: "Schedule monthly sales drafts",
+    keywords: "recurring repeat invoices subscription monthly sales draft",
+    page: "sales",
+    steps:
+      "Open an issued sales invoice → Repeat monthly. Choose the first date. While Raven is open, due invoices become drafts. In Sales invoices → Recurring, review missed months, issue drafts individually or stop a schedule.",
+  },
+  {
+    title: "Check GSTIN registration",
+    keywords: "lookup verify legal trade name GSTIN Sandbox contact API",
+    page: "settings",
+    section: "connections",
+    steps:
+      "Settings → Connections → GSTIN lookup. Configure Sandbox on the server and sign in as owner. In Contacts, enter a regular GSTIN, approve the lookup and review the name and status. Provider charges may apply.",
+  },
+  {
     title: "Add a customer or supplier",
     keywords: "contacts party vendor debtor creditor khata ledger statement balance PDF",
     page: "contacts",
@@ -73,7 +88,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
       "AI OCR scan photo XLSX CSV Excel spreadsheet PDF pages PNG JPEG bill capture supplier GSTIN HSN SAC draft link stock inventory SKU",
     page: "capture",
     steps:
-      "Chat → Upload a supplier bill, or Purchase bills → Capture bill from file. Auto and Full access can save matching single-sheet Chat uploads as drafts. Images and single-page PDFs require separate sharing approval and an optional draft check. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
+      "Chat → + → Upload supplier bill, or Purchase bills → Capture bill from file. Auto and Full access can save matching single-sheet Chat uploads as drafts. Images and single-page PDFs require separate sharing approval and an optional draft check. Choose a worksheet from an Excel bill, import a CSV, or select up to five pages of one INR bill. Spreadsheets stay on this device. Enter manually or approve sharing the JPEG previews with a model. Verify supplier GSTIN, reference, dates, HSN/SAC, units, GST and total. Compare the printed CGST, SGST and IGST amounts against Raven before saving. Choose Link stock on inventory lines and check quantities and units. Save draft, then issue separately.",
   },
   {
     title: "Refresh shared books without losing draft edits",
@@ -136,7 +151,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "ageing outstanding debtors creditors udhaar dues collection reminders",
     page: "ageing",
     steps:
-      "Outstanding balances → Receivables or Payables. Check due dates, then Draft reminder. Edit, copy and send it yourself.",
+      "Outstanding balances → Receivables or Payables. Choose Review drafts to work through overdue customers. Edit, copy or snooze each reminder. Send it yourself.",
   },
   {
     title: "Draft an expense in Chat",
@@ -172,7 +187,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "bank reconciliation BRS CSV PDF UPI statement match undo",
     page: "banking",
     steps:
-      "Bank reconciliation → Open. Use a UTF-8 CSV or an aligned text PDF. If prompted, enter the PDF password locally. For scans or unsupported layouts, export a CSV instead. Verify date, direction, amount and reference → Confirm match. Matching creates no payments.",
+      "Bank reconciliation → Open. Use a UTF-8 CSV or an aligned text PDF. If prompted, enter the PDF password locally. For scans or unsupported layouts, export a CSV instead. Verify date, direction, amount and reference → Confirm match. Review exact matches in batches of up to 100. Exclude uncertain rows. Matching creates no payments.",
   },
   {
     title: "Track stock",
@@ -265,7 +280,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     keywords: "audit logs history close books unlock date reversal backdate",
     page: "audit",
     steps:
-      "Audit & locks → Audit history filters and exports events. Set date lock with a reason to block changes through that date.",
+      "Audit & locks → Search records or choose a category, then an action. Open Details to inspect an event. Export CSV includes all filtered results. Set date lock with a reason to block changes through that date.",
   },
   {
     title: "Design and print invoices",
@@ -343,7 +358,7 @@ export const ravenGuide: readonly RavenGuideEntry[] = [
     page: "settings",
     section: "connections",
     steps:
-      "Settings → MCP connections → Set up MCP or Create MCP key with passphrase. Use a trusted stdio client. Company access is read-only and stays active when Raven locks.",
+      "Settings → Connections → Set up MCP or Create MCP key with passphrase. Use a trusted stdio client. Company access is read-only and stays active when Raven locks.",
   },
   {
     title: "Set up team accounts",

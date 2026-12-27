@@ -1,3 +1,4 @@
+import { dailyQueue, readReviewed } from "./followUp";
 import { expect, it } from "vite-plus/test";
 import { ageingCsv, ageingReport, reminder } from "./ageing";
 import { defaultTemplate, emptyDetails, type Invoice, type Party } from "./books";
@@ -128,4 +129,52 @@ it("keeps the selected age band, contact details, reminder and CSV in sync", () 
   expect(draft).toContain("selected documents");
   expect(draft).not.toContain("INV-current");
   expect(ageingReport(books, "sale", asOf, "A-77", "31–60 days").rows).toHaveLength(0);
+});
+
+it("queues only overdue sales, largest unpaid balance first, and refreshes after settlement", () => {
+  const other = { ...party, id: "other" };
+  const dueDate = "2024-03-01";
+  const invoices = [
+    invoice("current"),
+    invoice("purchase", { kind: "purchase", dueDate }),
+    invoice("one", { dueDate }),
+    invoice("two", { dueDate, party: other, partyId: other.id, paid: 0 }),
+  ];
+  const books = { invoices, parties: [party, other] };
+  expect(dailyQueue(books, asOf, []).pending.map((row) => [row.party.id, row.total])).toEqual([
+    ["other", 1000],
+    ["p", 501],
+  ]);
+  expect(dailyQueue(books, asOf, ["other"]).pending).toHaveLength(1);
+  invoices[2]!.credited = 501;
+  expect(dailyQueue(books, asOf, ["other"]).pending).toHaveLength(0);
+});
+
+it("holds reminders until unapplied sales advances are resolved", () => {
+  const advance = {
+    kind: "sale" as const,
+    partyId: party.id,
+    id: "a",
+    date: asOf,
+    reference: "",
+    amount: 500,
+    method: "cash" as const,
+    events: [],
+    reversed: false,
+  };
+  const books = {
+    parties: [party],
+    invoices: [invoice("one", { dueDate: "2024-03-01" })],
+    advances: [advance],
+  };
+  expect(dailyQueue(books, asOf, [])).toEqual({ held: 1, pending: [] });
+  advance.reversed = true;
+  expect(dailyQueue(books, asOf, []).pending).toHaveLength(1);
+});
+
+it("expires reviewed customers on the next local date and ignores invalid storage", () => {
+  const raw = JSON.stringify({ date: asOf, ids: ["p"] });
+  expect(readReviewed(raw, asOf)).toEqual(["p"]);
+  expect(readReviewed(raw, "2024-04-02")).toEqual([]);
+  expect(readReviewed("{", asOf)).toEqual([]);
 });

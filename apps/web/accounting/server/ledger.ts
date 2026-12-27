@@ -1,3 +1,4 @@
+import { nextMonthlyDate, recurringDueDate } from "../recurring.ts";
 import { inspectGstin } from "../gstin.ts";
 import type { PortalRecord } from "../portal.ts";
 import { yearEnd } from "../yearEnd.ts";
@@ -926,6 +927,66 @@ export class Ledger {
         this.remove(id, "invoices", c.id);
         return c.id;
       }
+      case "setRecurring":
+      case "cancelRecurring":
+      case "generateRecurring": {
+        const source = find(c.id);
+        check(
+          source.kind === "sale" && source.status === "issued",
+          "Choose an issued sales invoice.",
+        );
+        if (c.type === "setRecurring") {
+          check(!source.recurringSourceId, "Manage recurring drafts on the original invoice.");
+          check(!source.recurring, "This invoice already repeats.");
+          const first = date(c.firstDate);
+          check(first > source.date, "Choose a date after the invoice date.");
+          check(
+            !source.lastRecurringDate || first > source.lastRecurringDate,
+            "Choose a date after the last generated draft.",
+          );
+          writable(first);
+          check(recurringDueDate(source, first), "Due date is out of range.");
+          describe(source.number + " monthly from " + first);
+          return this.put(id, "invoices", {
+            ...source,
+            recurring: { anchorDate: first, nextDate: first },
+          });
+        }
+        const schedule = source.recurring;
+        check(
+          schedule && schedule.nextDate === c.nextDate,
+          "Schedule changed. Refresh and try again.",
+          409,
+        );
+        if (c.type === "cancelRecurring") {
+          delete source.recurring;
+          describe(source.number + " stopped before " + schedule.nextDate);
+          return this.put(id, "invoices", source);
+        }
+        const when = date(schedule.nextDate);
+        check(when <= today(), "This draft is not due yet.");
+        writable(when);
+        const dueDate = recurringDueDate(source, when);
+        check(dueDate, "Due date is out of range.");
+        const draft: Invoice = {
+          ...documentFields({ ...source, date: when, reference: "" }, "sale"),
+          kind: "sale",
+          status: "draft",
+          number: "",
+          id: NodeCrypto.randomUUID(),
+          recurringSourceId: source.id,
+          paid: 0,
+          dueDate,
+        };
+        const nextDate = nextMonthlyDate(schedule.anchorDate, when);
+        this.put(id, "invoices", {
+          ...source,
+          lastRecurringDate: when,
+          recurring: { ...schedule, nextDate },
+        });
+        describe("Monthly draft from " + source.number + " for " + when);
+        return this.put(id, "invoices", draft);
+      }
       case "saveInvoice": {
         const input = c.invoice;
         record(input);
@@ -958,6 +1019,7 @@ export class Ledger {
         const invoice: Invoice = {
           ...fields,
           ...(quote ? { quotationId: quote.id, quotationTerms: quote.terms } : {}),
+          ...(prev?.recurringSourceId ? { recurringSourceId: prev.recurringSourceId } : {}),
           ...(prev?.purchaseOrderId ? { purchaseOrderId: prev.purchaseOrderId } : {}),
           id: c.id ?? NodeCrypto.randomUUID(),
           kind,
@@ -1152,6 +1214,10 @@ export class Ledger {
         );
         check(!invoice.credited, "Reverse the active notes before voiding this document.");
         writable(invoice.date);
+        if (invoice.recurring) {
+          describe("Stopped monthly drafts from " + invoice.number);
+          delete invoice.recurring;
+        }
         this.post(invoice, invoice.date, "Void " + invoice.number, undefined, true);
         return this.put(id, "invoices", { ...invoice, status: "void" });
       }

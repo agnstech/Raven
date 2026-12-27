@@ -15,6 +15,9 @@ export type Member = {
 // New commands stay owner-only until their effect on the books is reviewed.
 const accounting = new Set<Command["type"]>([
   "saveInvoice",
+  "setRecurring",
+  "cancelRecurring",
+  "generateRecurring",
   "deleteDraft",
   "voidInvoice",
   "saveParty",

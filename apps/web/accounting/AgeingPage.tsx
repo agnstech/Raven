@@ -1,5 +1,5 @@
 import { canPost } from "./members";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -10,7 +10,8 @@ import {
   Search,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { Copy, Initial, Modal, textBox } from "./Common";
+import { FollowUps, ReminderEditor } from "./FollowUps";
+import { Modal } from "./Common";
 import { displayDate, money, today, type Invoice, type ScreenProps } from "./books";
 import {
   ageingCsv,
@@ -24,7 +25,7 @@ import "./accounts.css";
 import "./ageing.css";
 
 type Report = ReturnType<typeof ageingReport>;
-const colors = ["#68d7aa", "#77aaff", "#eec36a", "#ff915e", "#f47884"];
+const colors = ["#55555c", "#777780", "#9999a1", "#bcbcc3", "#dedee3"];
 
 function download(report: Report) {
   const url = URL.createObjectURL(
@@ -66,24 +67,27 @@ function Breakdown({
         </button>
       </div>
       <div className="age-bar" aria-hidden="true">
-        {report.amounts.map(
+        {report.amounts.slice(1).map(
           (amount, i) =>
             amount > 0 && (
               <i
-                key={bands[i]}
-                style={{ background: colors[i], width: (100 * amount) / report.total + "%" }}
+                key={bands[i + 1]}
+                style={{
+                  background: colors[i + 1],
+                  width: (100 * amount) / report.overdue + "%",
+                }}
               />
             ),
         )}
       </div>
       <div className="age-bands" role="group" aria-label="Filter by days overdue">
-        {bands.map((label, i) => (
+        {bands.slice(1).map((label, i) => (
           <button key={label} aria-pressed={filter === label} onClick={() => choose(label)}>
             <span>
-              <i style={{ background: colors[i] }} />
-              {label}
+              <i style={{ background: colors[i + 1] }} />
+              {label} overdue
             </span>
-            <b>{money(report.amounts[i]!)}</b>
+            <b>{money(report.amounts[i + 1]!)}</b>
           </button>
         ))}
       </div>
@@ -124,13 +128,16 @@ function Detail({
                 : "not overdue"}
           </small>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setDraft(reminder(group, p.books.company.name, asOf, filtered))}
-        >
-          <FilePenLine /> Draft reminder
-        </Button>
+        {canPost(p.member) && (
+          <Button
+            disabled={p.busy}
+            size="sm"
+            variant="outline"
+            onClick={() => setDraft(reminder(group, p.books.company.name, asOf, filtered))}
+          >
+            <FilePenLine /> Draft reminder
+          </Button>
+        )}
       </header>
       {group.amounts.filter(Boolean).length > 1 && (
         <div className="age-split">
@@ -185,24 +192,14 @@ function Detail({
           </Button>
         </div>
       ))}
-      {draft !== null && (
-        <Modal
-          wide
+      {draft !== null && canPost(p.member) && (
+        <ReminderEditor
+          p={p}
+          date={asOf}
+          initial={draft}
           title={incoming ? "Payment reminder" : "Internal payment reminder"}
           close={() => setDraft(null)}
-        >
-          <textarea
-            aria-label="Reminder draft"
-            className={textBox}
-            rows={10}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <div className="ac-row mt-3">
-            <small>Edit and copy only. Nothing is sent or saved.</small>
-            {draft.trim() && <Copy value={draft} />}
-          </div>
-        </Modal>
+        />
       )}
     </section>
   );
@@ -213,7 +210,27 @@ export function AgeingPage(p: ScreenProps) {
   const [kind, setKind] = useState<Invoice["kind"]>("sale");
   const [query, setQuery] = useState("");
   const [selected, select] = useState("");
-  const asOf = today();
+  const [asOf, setDate] = useState(today);
+  useEffect(() => {
+    function refresh() {
+      setDate(today());
+    }
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  const scope = JSON.stringify([
+    p.books.company.id,
+    p.member?.id,
+    p.member?.role,
+    asOf,
+    p.books.revision,
+  ]);
   const [filter, choose] = useState<AgeingFilter>("All");
   const summary = useMemo(
     () => ageingReport(p.books, kind, asOf, query),
@@ -252,7 +269,9 @@ export function AgeingPage(p: ScreenProps) {
             </p>
             <p>
               Select an amount or age range to filter the list. Search updates the summary. CSV
-              exports and reminder drafts use the current filters.
+              exports and individual drafts use the current filters. Daily follow-ups include all
+              overdue sales invoices regardless of filters. Copying or snoozing removes a customer
+              from today's queue.
             </p>
             <p>
               Choose a contact to review open items, record a receipt or payment, or draft a
@@ -291,6 +310,7 @@ export function AgeingPage(p: ScreenProps) {
         </label>
       </div>
       <Breakdown report={summary} filtered={!!query.trim()} filter={filter} choose={choose} />
+      {kind === "sale" && canPost(p.member) && <FollowUps key={scope} date={asOf} p={p} />}
       {filtered && active && (
         <div className="ac-row">
           <small role="status">
@@ -317,6 +337,11 @@ export function AgeingPage(p: ScreenProps) {
               </h2>
               <small>Highest overdue first</small>
             </header>
+            <section className="age-columns" aria-hidden="true">
+              <span>Contact</span>
+              <span>Outstanding</span>
+              <span>Overdue</span>
+            </section>
             <div>
               {report.rows.map(({ party, lines, total, overdue }) => (
                 <button
@@ -324,7 +349,6 @@ export function AgeingPage(p: ScreenProps) {
                   aria-pressed={active.party.id === party.id}
                   onClick={() => select(party.id)}
                 >
-                  <Initial name={party.name} />
                   <span>
                     <bdi>{party.name}</bdi>
                     <small>
@@ -338,7 +362,7 @@ export function AgeingPage(p: ScreenProps) {
                           : "bills"}
                     </small>
                   </span>
-                  <span>
+                  <span className="age-combined">
                     {money(total)}
                     <small className={overdue ? "age-late" : ""}>
                       {overdue === total
@@ -348,6 +372,7 @@ export function AgeingPage(p: ScreenProps) {
                           : "Not overdue"}
                     </small>
                   </span>
+                  <span className="age-overdue">{overdue ? money(overdue) : "—"}</span>
                   <ChevronRight size={15} />
                 </button>
               ))}
@@ -355,7 +380,7 @@ export function AgeingPage(p: ScreenProps) {
           </section>
           <Detail
             filtered={filtered}
-            key={kind + active.party.id}
+            key={JSON.stringify([scope, kind, active.party.id, query, filter])}
             p={p}
             group={active}
             asOf={report.asOf}

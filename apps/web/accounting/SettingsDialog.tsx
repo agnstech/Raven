@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "~/components/ui/button";
+import { GstConnection } from "./GstLookup";
 import { AccessPanel, SignedInOwner } from "./AccessPanel";
 import { TeamAccounts } from "./TeamAccounts";
 import { ProviderSetup } from "./ProviderSetup";
@@ -55,7 +56,12 @@ const categories = [
     Plug,
     "chat models reasoning defaults accounts profiles codex claude anthropic ollama browser openai compatible",
   ],
-  ["connections", "MCP connections", Unplug, "access token key integration external AI assistant"],
+  [
+    "connections",
+    "Connections",
+    Unplug,
+    "MCP GSTIN Sandbox access token key integration external AI assistant",
+  ],
   [
     "protection",
     "Access & backups",
@@ -475,6 +481,7 @@ export function SettingsDialog({
             {section === "providers" && <ProviderSetup />}
             {(section === "protection" || section === "connections") && (
               <div className="rs-access grid gap-3">
+                {section === "connections" && <GstConnection />}
                 <AccessPanel
                   key={section}
                   companies={p.books.companies}

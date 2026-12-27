@@ -17,49 +17,7 @@ import { ControlSelect } from "./ControlSelect";
 import "./accounts.css";
 import "./audit.css";
 
-const actions = new Map([
-  ["createCompany", "Company created"],
-  ["updateCompany", "Company updated"],
-  ["saveTemplate", "Invoice design saved"],
-  ["saveParty", "Contact saved"],
-  ["importParties", "Contacts imported"],
-  ["issueNote", "Return recorded"],
-  ["reverseNote", "Return reversed"],
-  ["saveQuotation", "Quotation saved"],
-  ["setQuotationStatus", "Quotation status updated"],
-  ["convertQuotation", "Quotation converted"],
-  ["deleteQuotation", "Quotation deleted"],
-  ["saveOrder", "Purchase order saved"],
-  ["confirmOrder", "Purchase order confirmed"],
-  ["cancelOrder", "Purchase order cancelled"],
-  ["convertOrder", "Purchase order converted"],
-  ["saveInvoice", "Document saved"],
-  ["voidInvoice", "Document voided"],
-  ["deleteDraft", "Draft deleted"],
-  ["pay", "Payment recorded"],
-  ["allocatePayment", "Payment allocated"],
-  ["reversePayment", "Payment reversed"],
-  ["recordPortal", "Portal reference recorded"],
-  ["retirePortal", "Portal reference retired"],
-  ["recordAdvance", "Advance recorded"],
-  ["applyAdvance", "Advance applied"],
-  ["refundAdvance", "Advance refunded"],
-  ["reverseAdvance", "Advance entry reversed"],
-  ["postVoucher", "Voucher posted"],
-  ["createAccount", "Ledger created"],
-  ["setAccountArchived", "Ledger status changed"],
-  ["reverseVoucher", "Voucher reversed"],
-  ["saveStockItem", "Stock item saved"],
-  ["reconcileBank", "Bank entry reconciled"],
-  ["unreconcileBank", "Bank reconciliation removed"],
-  ["importOpenings", "Opening balances imported"],
-  ["closeYear", "Financial year closed"],
-  ["setPeriodLock", "Date lock changed"],
-]);
-
-function actionLabel(action: string) {
-  return actions.get(action) ?? action;
-}
+import { actionLabel, auditOptions, matchesAction } from "./auditFilters";
 
 type RecordLink = { route: Route; label: string };
 
@@ -124,6 +82,9 @@ function recordLinks(books: ScreenProps["books"]) {
       }
       case "pay":
       case "reversePayment":
+      case "setRecurring":
+      case "cancelRecurring":
+      case "generateRecurring":
       case "saveInvoice":
       case "voidInvoice": {
         const payment = action === "pay" || action === "reversePayment";
@@ -258,7 +219,7 @@ function LockDialog({ p, unlock, close }: { p: ScreenProps; unlock: boolean; clo
           >
             <input
               type="checkbox"
-              className="mt-1 shrink-0 accent-[#e8541d]"
+              className="mt-1 shrink-0 accent-foreground"
               required
               disabled={p.busy}
             />
@@ -395,15 +356,23 @@ function EventTable({
                           ))}
                         </div>
                       )}
-                      {event.detail && (
-                        <p dir="auto">
-                          {event.detail.replace(
-                            /^Staff actor \{"username":"([a-z0-9._-]+)","role":"(accountant|clerk|viewer)","id":"[^"]+"\}/,
-                            "Staff · $1 ($2)",
-                          )}
-                        </p>
-                      )}
-                      {event.target && <small className="audit-id">{event.target}</small>}
+                      <details>
+                        <summary aria-label={`Details for revision ${event.revision}`}>
+                          Details
+                        </summary>
+                        <small>Action code {event.action}</small>
+                        {event.detail && (
+                          <p dir="auto">
+                            {event.detail.replace(
+                              /^Staff actor \{"username":"([a-z0-9._-]+)","role":"(accountant|clerk|viewer)","id":"[^"]+"\}/,
+                              "Staff · $1 ($2)",
+                            )}
+                          </p>
+                        )}
+                        {event.target && (
+                          <small className="audit-id">Record ID {event.target}</small>
+                        )}
+                      </details>
                     </td>
                   </tr>
                 );
@@ -416,29 +385,25 @@ function EventTable({
   );
 }
 
-const initialFilters = { query: "", action: "", from: "", to: "" };
+const initialFilters = { query: "", category: "", action: "", from: "", to: "" };
 
 function HistoryView(p: ScreenProps) {
   const { company, audit } = p.books;
   const lookup = useMemo(() => recordLinks(p.books), [p.books]);
   const [filters, setFilters] = useState(initialFilters);
-  const { query, action, from, to } = filters;
+  const { query, category, action, from, to } = filters;
   const normalized = query.trim().toLowerCase();
   const search = useDeferredValue(normalized);
   const invalid = !!(from && to && from > to);
-  const options = useMemo(() => {
-    const names = new Set<string>();
-    for (const event of audit) names.add(event.action);
-    return [...names].sort((a, b) => actionLabel(a).localeCompare(actionLabel(b)));
-  }, [audit]);
+  const { categories, options } = useMemo(() => auditOptions(audit, category), [audit, category]);
   const candidates = useMemo(() => {
     if (invalid) return [];
-    if (!action && !from && !to) return audit.toReversed();
+    if (!category && !action && !from && !to) return audit.toReversed();
     const start = Date.parse(from + "T00:00:00");
     const end = Date.parse(to + "T23:59:59.999");
     return audit
       .filter((event) => {
-        if (action && event.action !== action) return false;
+        if (!matchesAction(event.action, category, action)) return false;
         if (from || to) {
           const recorded = Date.parse(event.created);
           if (recorded < start || recorded > end) return false;
@@ -446,7 +411,7 @@ function HistoryView(p: ScreenProps) {
         return true;
       })
       .reverse();
-  }, [audit, action, from, to, invalid]);
+  }, [audit, category, action, from, to, invalid]);
   const searching = !!search;
   const searchText = useMemo(() => {
     if (!searching) return null;
@@ -470,11 +435,7 @@ function HistoryView(p: ScreenProps) {
         : candidates,
     [candidates, searchText, search],
   );
-  const actions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const event of events) counts.set(event.action, (counts.get(event.action) ?? 0) + 1);
-    return [...counts].sort((a, b) => b[1] - a[1]);
-  }, [events]);
+
   return (
     <section className="ac audit-history">
       <header className="ac-row">
@@ -496,42 +457,58 @@ function HistoryView(p: ScreenProps) {
             <input
               type="search"
               aria-label="Search audit history"
-              placeholder="Search audit history"
+              placeholder="Search actions, records or details"
               value={query}
               onChange={(e) => setFilters({ ...filters, query: e.target.value })}
             />
           </label>
           <ControlSelect
-            aria-label="Filter by action"
-            value={action}
-            onChange={(e) => setFilters({ ...filters, action: e.target.value })}
+            aria-label="Filter by category"
+            value={category}
+            onChange={(e) => setFilters({ ...filters, category: e.target.value, action: "" })}
           >
-            <option value="">All actions</option>
-            {options.map((item) => (
-              <option value={item} key={item}>
-                {actionLabel(item)}
+            <option value="">All categories</option>
+            {categories.map((name) => (
+              <option key={name} value={name}>
+                {name}
               </option>
             ))}
           </ControlSelect>
-          <label>
-            From
-            <DateField
-              type="date"
-              value={from}
-              max={to}
-              onChange={(e) => setFilters({ ...filters, from: e.target.value })}
-            />
-          </label>
-          <label>
-            To
-            <DateField
-              type="date"
-              value={to}
-              min={from}
-              onChange={(e) => setFilters({ ...filters, to: e.target.value })}
-            />
-          </label>
-          {(query || action || from || to) && (
+          {category && (
+            <ControlSelect
+              aria-label="Filter by action"
+              value={action}
+              onChange={(e) => setFilters({ ...filters, action: e.target.value })}
+            >
+              <option value="">Any action in category</option>
+              {options.map((item) => (
+                <option value={item} key={item}>
+                  {actionLabel(item)}
+                </option>
+              ))}
+            </ControlSelect>
+          )}
+          <div className="audit-dates">
+            <label>
+              From
+              <DateField
+                type="date"
+                value={from}
+                max={to}
+                onChange={(e) => setFilters({ ...filters, from: e.target.value })}
+              />
+            </label>
+            <label>
+              To
+              <DateField
+                type="date"
+                value={to}
+                min={from}
+                onChange={(e) => setFilters({ ...filters, to: e.target.value })}
+              />
+            </label>
+          </div>
+          {(query || category || action || from || to) && (
             <button className="ac-link" onClick={() => setFilters(initialFilters)}>
               Clear filters
             </button>
@@ -541,27 +518,11 @@ function HistoryView(p: ScreenProps) {
           {events.length} {events.length === 1 ? "event" : "events"}
         </small>
       </div>
-      {!action && actions.length > 1 && (
-        <section className="audit-actions" aria-label="Matching actions">
-          <small>{actions.length} actions</small>
-          <div>
-            {actions.map(([name, count]) => (
-              <button
-                key={name}
-                className="ac-btn"
-                onClick={() => setFilters({ ...filters, action: name })}
-              >
-                {actionLabel(name)} <span>{count}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
       {invalid ? (
         <p role="alert">End date must be on or after the start date.</p>
       ) : events.length ? (
         <EventTable
-          key={JSON.stringify([search, action, from, to])}
+          key={JSON.stringify([search, category, action, from, to])}
           events={events}
           go={p.go}
           lookup={lookup}

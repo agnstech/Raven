@@ -1,3 +1,4 @@
+import { RecurringSales } from "./RecurringSales";
 import { useState } from "react";
 import { ChevronRight, Palette, Plus, ReceiptText, Search } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -108,6 +109,7 @@ export function DocumentList(p: ScreenProps) {
                 Capture bill from file
               </Button>
             )}
+            {sale && <RecurringSales p={p} />}
             {sale && !p.member && (
               <Button variant="outline" size="lg" onClick={() => p.go({ page: "template" })}>
                 <Palette />

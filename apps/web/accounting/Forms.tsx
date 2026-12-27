@@ -1,3 +1,4 @@
+import { GstLookup } from "./GstLookup";
 import { DateField } from "./DateField";
 import { useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
@@ -36,7 +37,15 @@ function fields(data: FormData, taxId: string): Details {
     address: String(data.get("address") ?? "").trim(),
   };
 }
-function Fields({ defaults }: { defaults: Details }) {
+function Fields({
+  defaults,
+  name,
+  setName,
+}: {
+  defaults: Details;
+  name: string;
+  setName: (value: string) => void;
+}) {
   return (
     <div className="grid gap-4">
       <label className={labelClass}>
@@ -49,7 +58,8 @@ function Fields({ defaults }: { defaults: Details }) {
           placeholder="Name as it appears on invoices"
           required
           maxLength={160}
-          defaultValue={defaults.name}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
         />
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -118,6 +128,7 @@ export function ContactDialog({
 }: { action: ContactAction; close: () => void } & SaveProps) {
   const { party, onSaved, role } = action;
   const [type, set] = useState<Party["role"]>(party?.role ?? role ?? "customer");
+  const [name, setName] = useState(party?.name ?? "");
   const [taxId, setTaxId] = useState(party?.taxId ?? "");
   const gstin = checkGstinField(taxId, party?.taxId);
   const { error, submit } = useSave(async (data, form) => {
@@ -154,7 +165,7 @@ export function ContactDialog({
             </button>
           ))}
         </div>
-        <Fields defaults={party ?? emptyDetails} />
+        <Fields defaults={party ?? emptyDetails} name={name} setName={setName} />
         <GstinField
           label="GSTIN, if registered"
           placeholder="15 characters"
@@ -162,6 +173,9 @@ export function ContactDialog({
           onChange={setTaxId}
           check={gstin}
         />
+        {gstin.kind === "standard" && (
+          <GstLookup key={gstin.taxId} gstin={gstin.taxId} name={name} apply={setName} />
+        )}
         <ErrorNote text={error} />
         <footer className="flex justify-end gap-2">
           <Button variant="outline" onClick={close}>

@@ -16,7 +16,6 @@
 .aa-thread-heading button,
 .aa-controls,
 .aa-model,
-.aa-starters button,
 .aa-action,
 .aa-response-tools,
 .aa-response-tools button,
@@ -631,12 +630,44 @@
   font-size: 14px;
   color: #e4e4e8;
 }
-.rt-add {
+.aa-picker.rt-add {
+  display: flex;
+  align-items: center;
+  gap: 3px;
   left: 6px;
-  width: 245px;
-  padding: 6px;
+  right: auto;
+  width: max-content;
+  padding: 5px;
+  overflow: visible;
+  bottom: calc(100% + 6px);
 }
-.rt-add button,
+.rt-add button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 34px;
+  border-radius: 7px;
+  color: #d6d6db;
+}
+.rt-add button:focus-visible {
+  outline: 1px solid #a5a5ab;
+  outline-offset: -1px;
+}
+.rt-add button:hover:enabled::before,
+.rt-add:not(:has(button:hover)) button:focus-visible::before {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: #2b2b30;
+  color: #f4f4f5;
+  border: 1px solid #444449;
+  pointer-events: none;
+}
 .aa-options button {
   gap: 10px;
   width: 100%;
@@ -645,18 +676,32 @@
   padding: 7px 8px;
   font-size: 13px;
 }
-.rt-add svg {
-  color: #aeaeb6;
+.aa-picker.aa-shortcuts {
+  left: 0;
+  bottom: calc(100% + 6px);
+  padding: 5px;
+  width: min(285px, 100%);
+  max-height: min(162px, 40dvh);
 }
-.rt-add button svg:last-child {
+.aa-shortcuts button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 36px;
+  padding: 0 9px;
+  gap: 9px;
+  font-size: 13px;
+  color: #d7d7da;
+  border-radius: 6px;
+}
+.aa-shortcuts button[aria-selected="true"] {
+  background: #303035;
+  color: #fff;
+}
+.aa-shortcuts kbd {
   margin-left: auto;
-}
-.rt-add > button {
-  margin-bottom: 4px;
-}
-.rt-add .aa-starters {
-  border-top: 1px solid #343436;
-  padding-top: 4px;
+  color: #bcbcc3;
+  font-size: 11px;
 }
 .aa-picker button[aria-pressed="true"] {
   background: var(--hover);
@@ -731,21 +776,21 @@
 .rt-pop.aa-permissions {
   width: min(298px, calc(100vw - 24px));
   padding: 5px 8px 7px;
-  color: #eff7f0;
-  background: #14221a;
-  border-color: #2b3b31;
+  color: #f4f4f5;
+  background: #1b1b1e;
+  border-color: #38383b;
 }
 .aa-permission-caption,
 .aa-permissions small {
   display: block;
-  color: #99b19f;
+  color: #b3b3bb;
   font-size: 12px;
   line-height: 16px;
 }
 .aa-permissions [role="group"],
 .aa-permissions [role="radiogroup"] {
   display: flex;
-  background: #1e2e24;
+  background: #121214;
   border-radius: 8px;
   margin: 6px 0;
   padding: 2px;
@@ -754,21 +799,21 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  color: #93ac99;
+  color: #aaaab3;
   flex: 1;
-  height: 25px;
+  height: 28px;
   border-radius: 5px;
 }
 .aa-permissions [role="menuitemradio"][data-checked] {
-  background: #2d4335;
+  background: #38383e;
   color: #fff;
 }
-.aa-permissions [role="menuitemradio"][data-highlighted] {
-  background: #37513f;
+.aa-permissions [role="menuitemradio"][data-highlighted]:not([data-checked]) {
+  background: #2c2c31;
   color: #fff;
 }
 .aa-permissions [role="menuitemradio"]:focus-visible {
-  outline: 1px solid #9bc4a7;
+  outline: 1px solid #a8a8b0;
 }
 .aa-permissions strong {
   display: block;
@@ -782,7 +827,7 @@
 }
 .rt-actions .aa-mode[data-permission="full"],
 .rt-actions .aa-mode[data-permission="full"] svg {
-  color: #a3d7b0;
+  color: #ededf1;
 }
 .aa-expense-local {
   flex: 1 1 100%;

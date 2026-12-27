@@ -70,6 +70,9 @@ export interface DocumentInput {
   items: Item[];
 }
 export interface Invoice extends DocumentInput {
+  recurring?: { anchorDate: string; nextDate: string };
+  lastRecurringDate?: string; // Retained across cancellation and draft deletion.
+  recurringSourceId?: string;
   purchaseOrderId?: string;
   quotationId?: string;
   quotationTerms?: string;
@@ -175,6 +178,9 @@ export type Command =
   | { type: "saveTemplate"; template: Template }
   | { type: "saveParty"; id?: string; party: Omit<Party, "id"> }
   | { type: "saveInvoice"; id?: string; invoice: DocumentInput; issue: boolean }
+  | { type: "setRecurring"; id: string; firstDate: string }
+  | { type: "cancelRecurring"; id: string; nextDate: string }
+  | { type: "generateRecurring"; id: string; nextDate: string }
   | { type: "voidInvoice"; id: string }
   | { type: "deleteDraft"; id: string }
   | { type: "reversePayment"; id: string }

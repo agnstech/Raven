@@ -266,6 +266,12 @@
   color: #aaaab4;
   font-weight: 400;
 }
+.bl-recurring.bl-box {
+  padding-block: 14px;
+}
+.bl-recurring > button {
+  max-width: 100%;
+}
 .bl-portal {
   padding-block: 14px;
 }

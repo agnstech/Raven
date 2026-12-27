@@ -93,6 +93,7 @@ type Props = {
 };
 type Menu =
   | "add"
+  | "commands"
   | "models"
   | "records"
   | { question: string; destination: string; preview: string };
@@ -118,6 +119,13 @@ function wantsInvoiceDesign(question: string) {
   );
 }
 const starters = [
+  { icon: FilePlus2, name: "Sales invoice", q: "Invoice " },
+  { icon: ScrollText, name: "Expense", q: "/expense " },
+  { icon: ReceiptText, name: "Receipt", q: "/receipt " },
+  { icon: Wallet, name: "Supplier payment", q: "/payment " },
+  { icon: FileCheck2, name: "Convert quote or order", q: "/convert" },
+  { icon: Palette, name: "Design an invoice", q: "/style" },
+  { icon: FileUp, name: "Upload supplier bill", q: "/bill" },
   { icon: CalendarCheck, name: "Daily briefing", q: "What needs attention today?" },
   { icon: FileCheck2, name: "GST check", q: "Check GST this month" },
   { icon: Wallet, name: "Money to collect", q: questions[0]! },
@@ -221,6 +229,40 @@ function Chat({
     p.books.company.prefix + (entryName === "Receipt" ? "-00001" : "-PUR-00001");
   const composerWarning = chats.warning || (localEntry ? "" : notice);
   const [menu, show] = useState<Menu>();
+  const [cursor, move] = useState(0);
+  const shortcuts =
+    menu === "commands"
+      ? starters.filter((s) =>
+          (s.name + " " + s.q).toLowerCase().includes(text.slice(1).toLowerCase()),
+        )
+      : [];
+  const selectedShortcut = shortcuts[cursor];
+  const list = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addTools = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (menu === "commands") list.current?.children[cursor]?.scrollIntoView({ block: "nearest" });
+    if (menu === "add")
+      addTools.current
+        ?.querySelector<HTMLButtonElement>("button:enabled")
+        ?.focus({ preventScroll: true });
+    if (menu === "records")
+      composer.current
+        ?.querySelector<HTMLElement>(".aa-options [aria-pressed=true]")
+        ?.focus({ preventScroll: true });
+  }, [menu, cursor]);
+  function shortcut(q: string) {
+    show(undefined);
+    set("");
+    report("");
+    if (q === "/convert") chooseSource(true);
+    else if (q === "/style") openInvoiceDesigner();
+    else if (q === "/bill") chooseBill();
+    else {
+      set(q);
+      input.current?.focus();
+    }
+  }
   const [scope, setScope] = useState<Scope>("none");
   const [permission, setPermission] = useState<Permission>("supervised");
   const ModeIcon = permissionIcons[permission];
@@ -362,7 +404,7 @@ function Chat({
   }, [visible, working, input]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (menu !== "add" && menu !== "models" && menu !== "records") return;
+    if (typeof menu !== "string") return;
     function outside(e: PointerEvent) {
       if (document.querySelector("dialog[open]")) return;
       if (
@@ -376,7 +418,8 @@ function Chat({
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         show(undefined);
-        input.current?.focus();
+        if (menu === "add") addButton.current?.focus();
+        else input.current?.focus();
       }
     }
     document.addEventListener("pointerdown", outside);
@@ -412,22 +455,6 @@ function Chat({
     if (!invoiceIntent(text)) set("Invoice " + text);
     input.current?.focus();
     show(undefined);
-  }
-  function startExpense() {
-    show(undefined);
-
-    setScope("none");
-    report("");
-    if (!expense) set("/expense " + text);
-    input.current?.focus();
-  }
-  function startPayment(receipt: boolean) {
-    show(undefined);
-
-    setScope("none");
-    report("");
-    set((receipt ? "/receipt " : "/payment ") + text.replace(/^\s*\/(receipt|payment)\s*/i, ""));
-    input.current?.focus();
   }
   function review(route: Route) {
     if (
@@ -1148,80 +1175,85 @@ function Chat({
             <div className={composerMainSurfaceClassName()}>
               <div className="aa-composer" ref={composer}>
                 {menu === "add" && (
-                  <div role="dialog" aria-label="Add to chat" className="aa-picker rt-add">
-                    <button disabled={p.busy} onClick={chooseBill}>
-                      <FileUp size={16} />
-                      Upload supplier bill
+                  <div
+                    className="aa-picker rt-add"
+                    ref={addTools}
+                    role="toolbar"
+                    aria-label="Add to chat"
+                    onBlur={(e) => {
+                      if (
+                        e.relatedTarget &&
+                        !e.currentTarget.contains(e.relatedTarget) &&
+                        e.relatedTarget !== addButton.current
+                      )
+                        show(undefined);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                      e.preventDefault();
+                      const buttons = [
+                        ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"),
+                      ];
+                      const index = buttons.findIndex((b) => b === document.activeElement);
+                      buttons[
+                        e.key === "Home"
+                          ? 0
+                          : e.key === "End"
+                            ? buttons.length - 1
+                            : (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) %
+                              buttons.length
+                      ]?.focus();
+                    }}
+                  >
+                    <button
+                      aria-label="Upload supplier bill"
+                      disabled={p.busy}
+                      onClick={chooseBill}
+                    >
+                      <FileUp size={17} />
                     </button>
                     <button
+                      aria-label="Attach CSV or text file"
+                      disabled={draft}
                       onClick={() => {
                         show(undefined);
                         upload.current?.click();
                       }}
-                      disabled={draft}
                     >
-                      <Paperclip size={15} />
-                      Attach CSV or text file
+                      <Paperclip size={17} />
                     </button>
-                    <button disabled={draft} onClick={() => show("records")}>
-                      <Database size={15} />
-                      Choose accounting records
+                    <button
+                      aria-label="Choose accounting records"
+                      disabled={draft}
+                      onClick={() => show("records")}
+                    >
+                      <Database size={17} />
                     </button>
-                    <div className="aa-starters">
-                      {!p.member && (
-                        <button onClick={() => openInvoiceDesigner()}>
-                          <Palette size={16} />
-                          <span>Design an invoice with AI</span>
-                          <ArrowUpRight size={14} />
-                        </button>
-                      )}
-                      {starters.map(({ icon: Icon, name, q }) => (
-                        <button
-                          key={name}
-                          onClick={() => {
-                            setPick(undefined);
-                            show(undefined);
-                            set(q);
-                            setScope("none");
-                            input.current?.focus();
-                          }}
-                        >
-                          <Icon size={16} />
-                          <span>{name}</span>
-                          <ArrowUpRight size={14} />
-                        </button>
-                      ))}
-                      <button onClick={startDraft}>
-                        <FilePlus2 size={16} />
-                        <span>Draft a sales invoice</span>
-                        <ArrowUpRight size={14} />
-                      </button>
+                  </div>
+                )}
+                {!!shortcuts.length && (
+                  <div
+                    ref={list}
+                    className="aa-picker aa-shortcuts"
+                    id="raven-shortcuts"
+                    role="listbox"
+                    aria-label="Chat shortcuts"
+                  >
+                    {shortcuts.map(({ icon: Icon, name, q }, i) => (
                       <button
-                        onClick={() => {
-                          show(undefined);
-                          chooseSource(true);
-                        }}
+                        key={q}
+                        id={"raven-shortcut-" + i}
+                        role="option"
+                        aria-selected={i === cursor}
+                        tabIndex={-1}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => shortcut(q)}
                       >
-                        <FileCheck2 size={16} />
-                        <span>Convert a quote or order</span>
-                        <ArrowUpRight size={14} />
+                        <Icon size={15} />
+                        {name}
+                        {i === cursor && <kbd>Enter</kbd>}
                       </button>
-                      <button onClick={startExpense}>
-                        <ScrollText size={16} />
-                        <span>Draft an expense</span>
-                        <ArrowUpRight size={14} />
-                      </button>
-                      <button onClick={() => startPayment(true)}>
-                        <ReceiptText size={16} />
-                        <span>Draft a receipt</span>
-                        <ArrowUpRight size={14} />
-                      </button>
-                      <button onClick={() => startPayment(false)}>
-                        <Wallet size={16} />
-                        <span>Draft a supplier payment</span>
-                        <ArrowUpRight size={14} />
-                      </button>
-                    </div>
+                    ))}
                   </div>
                 )}
                 {menu === "models" && (
@@ -1272,6 +1304,7 @@ function Chat({
                               );
                               setScope(k);
                               show(undefined);
+                              input.current?.focus();
                             }}
                           >
                             <Database size={14} />
@@ -1334,6 +1367,8 @@ function Chat({
                 />
                 <textarea
                   ref={input}
+                  aria-controls={shortcuts.length ? "raven-shortcuts" : undefined}
+                  aria-activedescendant={selectedShortcut ? "raven-shortcut-" + cursor : undefined}
                   disabled={working}
                   aria-label={
                     localEntry ? "Describe the " + entryName.toLowerCase() : "Ask about your books"
@@ -1343,7 +1378,7 @@ function Chat({
                       ? expenseExample
                       : draft
                         ? "Invoice Acme for 2 × Chairs at 900 + 18% GST"
-                        : "Ask about your books…"
+                        : "Ask about your books or type /"
                   }
                   rows={2}
                   maxLength={3000}
@@ -1351,10 +1386,30 @@ function Chat({
                   onFocus={() => show(undefined)}
                   onChange={(e) => {
                     set(e.target.value);
+                    move(0);
+                    show(
+                      !attachment && activeScope === "none" && /^\/[a-z]*$/i.test(e.target.value)
+                        ? "commands"
+                        : undefined,
+                    );
                     report("");
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    if (e.nativeEvent.isComposing) return;
+                    if (shortcuts.length && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                      e.preventDefault();
+                      move(
+                        (cursor + (e.key === "ArrowUp" ? -1 : 1) + shortcuts.length) %
+                          shortcuts.length,
+                      );
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      if (selectedShortcut) {
+                        e.preventDefault();
+                        shortcut(selectedShortcut.q);
+                        return;
+                      }
                       e.preventDefault();
                       void ask(text);
                     }
@@ -1362,6 +1417,7 @@ function Chat({
                 />
                 <div className="aa-controls" data-chat-composer-footer>
                   <ComposerControl
+                    ref={addButton}
                     title="Attach a file or choose records"
                     className="rt-plus"
                     disabled={working || localEntry}
@@ -1478,7 +1534,9 @@ function Chat({
                       disabled={
                         !text.trim() || (!localEntry && !designRequest && loading) || !!outdated
                       }
-                      onClick={() => void ask(text)}
+                      onClick={() =>
+                        selectedShortcut ? shortcut(selectedShortcut.q) : void ask(text)
+                      }
                       aria-label={
                         localEntry ? "Prepare " + entryName.toLowerCase() : "Ask question"
                       }

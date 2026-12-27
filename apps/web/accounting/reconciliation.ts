@@ -304,3 +304,49 @@ export function reviewStatement(
     }),
   };
 }
+
+export function exactBankMatches(
+  review: ReturnType<typeof reviewStatement>,
+  references: ReadonlyMap<string, string>,
+  saved: Reconciliation[],
+): BankMatch[] {
+  const statementRefs = new Map<string, number>();
+  const bookRefs = new Map<string, number>();
+  const normalize = (value = "") => value.trim().toUpperCase();
+  function count(index: Map<string, number>, value: string) {
+    if (value) index.set(value, (index.get(value) ?? 0) + 1);
+  }
+  for (const match of saved) count(statementRefs, normalize(match.reference));
+  for (const { row, match } of review.preview) {
+    if (!match) count(statementRefs, normalize(row.reference));
+  }
+  const entryRefs = new Map<string, Set<string>>();
+  for (const entry of review.byId.values()) {
+    const refs = new Set(
+      (entry.allocations ?? [entry])
+        .map((line) => normalize(references.get(line.voucherId ?? line.groupId)))
+        .filter(Boolean),
+    );
+    entryRefs.set(entry.id, refs);
+    for (const ref of refs) count(bookRefs, ref);
+  }
+  const matches: BankMatch[] = [];
+  for (const { row, suggestion } of review.preview) {
+    if (!suggestion || statementError(row)) continue;
+    const ref = normalize(row.reference);
+    const refs = entryRefs.get(suggestion.id)!;
+    const [bookRef] = refs;
+    // A reference pointing elsewhere overrides even a unique date and amount.
+    if (
+      refs.size > 1 ||
+      (ref && statementRefs.get(ref) !== 1) ||
+      (bookRef && bookRefs.get(bookRef) !== 1) ||
+      (ref && bookRef && ref !== bookRef) ||
+      (ref && !bookRef && bookRefs.has(ref)) ||
+      (bookRef && !ref && statementRefs.has(bookRef))
+    )
+      continue;
+    matches.push({ ...row, ...matchTarget(suggestion) });
+  }
+  return matches;
+}

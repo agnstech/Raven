@@ -164,3 +164,48 @@
 .re-password .ac-tools {
   justify-content: flex-end;
 }
+.re-review {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+}
+.re-review .ac-tools {
+  justify-content: flex-end;
+}
+.re-pairs {
+  max-height: 52dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.re-pairs table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.re-pairs th,
+.re-pairs td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.re-pairs th {
+  position: sticky;
+  top: 0;
+  background: var(--popover, #19191b);
+}
+.re-pairs td:first-child {
+  text-align: center;
+}
+.re-pairs input {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}
+.re-pairs tr:focus-within {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.re-pairs small {
+  display: block;
+  color: var(--dim);
+}

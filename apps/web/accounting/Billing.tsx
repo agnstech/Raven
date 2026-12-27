@@ -1,4 +1,5 @@
 import { PaymentDays } from "./PaymentDays";
+import { RecurringSales } from "./RecurringSales";
 import { useLineEntry } from "./useLineEntry";
 import {
   line,
@@ -1198,6 +1199,11 @@ function Detail({ p, d }: { p: ScreenProps; d: Invoice }) {
                         : "Paid in full"}
             </p>
           </div>
+          {sale && canPost && (open || (draft && d.recurringSourceId)) && (
+            <div className="bl-box bl-recurring">
+              <RecurringSales key={d.id} p={p} source={d} />
+            </div>
+          )}
           {sale && open && (
             <div className="bl-box bl-portal">
               <button
