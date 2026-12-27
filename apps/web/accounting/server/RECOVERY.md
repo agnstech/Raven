@@ -68,7 +68,7 @@ Use **Verify backup** in the same panel for files up to 64 MiB. Supply the file 
    $recovered = Read-Host 'New workspace folder'
    if (Test-Path -LiteralPath (Join-Path $recovered 'books.sqlite') -PathType Leaf) {
        $env:RAVEN_DATA_DIR = $recovered
-       .\Start Raven.cmd
+       & '.\Start Raven.cmd'
    } else {
        Write-Warning 'Check the recovered folder path. Raven did not start.'
    }

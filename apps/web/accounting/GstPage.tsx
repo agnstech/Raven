@@ -9,6 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Button, InlineButton } from "~/components/ui/button";
+import { ReviewFlag } from "./ReviewFlag";
 import { Input } from "~/components/ui/input";
 import { displayDate, today, type ScreenProps } from "./books.ts";
 import { Modal } from "./Common";
@@ -174,7 +175,7 @@ function GstGuide({ view }: { view: "Register" | Form | "Advances" }) {
   );
 }
 
-function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?: boolean }) {
+function Detail({ row, go, issues }: { row: GstRow; go: Go; issues: string[] }) {
   const { invoice, note, doc } = row;
   const sign = note ? -1 : 1;
   return (
@@ -209,12 +210,12 @@ function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?
           </Button>
         </div>
       </div>
-      {showFlags && row.flags.length > 0 && (
+      {issues.length > 0 && (
         <ul>
-          {row.flags.map((f) => (
-            <li key={f.message}>
+          {issues.map((issue) => (
+            <li key={issue}>
               <TriangleAlert size={14} />
-              {f.message}
+              {issue}
             </li>
           ))}
         </ul>
@@ -298,63 +299,92 @@ function Detail({ row, go, showFlags = true }: { row: GstRow; go: Go; showFlags?
   );
 }
 
-function Register({ rows, check, go }: { rows: GstRow[]; check: string; go: Go }) {
-  const [limit, setLimit] = useState(50);
-  const [open, setOpen] = useState("");
+function ColumnHead() {
   return (
-    <div className="gst-register">
-      <div className="gst-columns gst-head" aria-hidden="true">
+    <div className="gst-line gst-head" aria-hidden="true">
+      <div className="gst-columns">
         <span>Document</span>
         <span>Party</span>
         <span className="gst-mode">Supply</span>
         <span className="gst-base">Pre-tax</span>
         <span>Tax</span>
-        <span>Checks</span>
       </div>
-      {rows.slice(0, limit).map((r) => (
-        <div key={r.doc.id} className="gst-record">
-          <button
-            className="gst-columns"
-            aria-expanded={open === r.doc.id}
-            onClick={() => setOpen(open === r.doc.id ? "" : r.doc.id)}
-          >
-            <span>
-              <bdi>{r.doc.number}</bdi>
+      <span className="gst-check-cell">Checks</span>
+    </div>
+  );
+}
+
+function DocumentRow({
+  row,
+  issues,
+  go,
+  expanded,
+  toggle,
+}: {
+  row: GstRow;
+  issues: string[];
+  go: Go;
+  expanded: boolean;
+  toggle: () => void;
+}) {
+  const { doc, invoice } = row;
+  const reasons = [...new Set(issues)];
+  const count = reasons.length;
+  return (
+    <div className="gst-record">
+      <div className="gst-line">
+        <button className="gst-columns" aria-expanded={expanded} onClick={toggle}>
+          <span className="gst-number">
+            <ChevronRight size={14} />
+            <span className="min-w-0">
+              <bdi>{doc.number}</bdi>
               <small>
-                {r.type} · {displayDate(r.date)}
-                {!r.posted && " *"}
+                {row.type} · {displayDate(row.date)}
+                {!row.posted && " *"}
               </small>
             </span>
-            <span>
-              <bdi>{r.invoice.party.name}</bdi>
-              <small>{r.invoice.party.taxId || "No GSTIN"}</small>
-            </span>
-            <span className="gst-mode">
-              {r.mode}
-              <small>
-                <bdi>{r.place || "Missing place"}</bdi>
-              </small>
-            </span>
-            <span className="gst-base">{amount(r.subtotal)}</span>
-            <span>{amount(r.tax)}</span>
-            <span>
-              {r.flags.length ? (
-                <span className="gst-flag">
-                  {r.flags.length} {r.flags.length === 1 ? "flag" : "flags"}
-                </span>
-              ) : (
-                "—"
-              )}
-            </span>
-            <ChevronRight size={15} />
-            {check && open !== r.doc.id && (
-              <span className="gst-issue">
-                {r.flags.find((flag) => check === "any" || flag.check === check)?.message}
-              </span>
-            )}
-          </button>
-          {open === r.doc.id && <Detail row={r} go={go} />}
-        </div>
+          </span>
+          <span>
+            <bdi>{invoice.party.name}</bdi>
+            <small>{invoice.party.taxId || "No GSTIN"}</small>
+          </span>
+          <span className="gst-mode">
+            {row.mode}
+            <small>
+              <bdi>{row.place || "Missing place"}</bdi>
+            </small>
+          </span>
+          <span className="gst-base">{amount(row.subtotal)}</span>
+          <span>{amount(row.tax)}</span>
+        </button>
+        <span className="gst-check-cell">
+          {count ? (
+            <ReviewFlag label={doc.number} reasons={reasons} expanded={expanded} toggle={toggle} />
+          ) : (
+            "—"
+          )}
+        </span>
+      </div>
+      {expanded && <Detail row={row} go={go} issues={reasons} />}
+    </div>
+  );
+}
+
+function Register({ rows, go }: { rows: GstRow[]; go: Go }) {
+  const [limit, setLimit] = useState(50);
+  const [open, setOpen] = useState("");
+  return (
+    <div className="gst-register">
+      <ColumnHead />
+      {rows.slice(0, limit).map((row) => (
+        <DocumentRow
+          key={row.doc.id}
+          row={row}
+          go={go}
+          issues={row.flags.map((flag) => flag.message)}
+          expanded={open === row.doc.id}
+          toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+        />
       ))}
       {rows.length > limit && (
         <div className="gst-more">
@@ -412,6 +442,18 @@ function Documents({
             </button>
           ))}
         </div>
+        <ControlSelect
+          aria-label="Review checks"
+          value={check}
+          onChange={(e) => setCheck(e.target.value)}
+        >
+          <option value="">All checks</option>
+          {(["any", ...checks] as const).map((key) => (
+            <option key={key} value={key} disabled={!counts.get(key) && check !== key}>
+              {key === "any" ? "Flagged" : key} ({counts.get(key) ?? 0})
+            </option>
+          ))}
+        </ControlSelect>
         <label className="ac-search">
           <Search size={15} />
           <Input
@@ -435,28 +477,8 @@ function Documents({
           </InlineButton>
         )}
       </div>
-      {(counts.size > 0 || check) && (
-        <div className="gst-checks" role="group" aria-label="Review checks">
-          {(["any", ...checks] as const).map((key) => {
-            const count = counts.get(key) ?? 0;
-            if (!count && check !== key) return null;
-            return (
-              <Button
-                key={key}
-                size="compact"
-                variant={check === key ? "secondary" : "outline"}
-                aria-pressed={check === key}
-                onClick={() => setCheck(check === key ? "" : key)}
-              >
-                {key === "any" ? "Flagged" : key} {count}
-                {check === key && <Check />}
-              </Button>
-            );
-          })}
-        </div>
-      )}
       {rows.length ? (
-        <Register rows={rows} check={check} go={go} />
+        <Register rows={rows} go={go} />
       ) : (
         <div className="ac-empty">
           <h2>No documents match</h2>
@@ -536,7 +558,9 @@ function AdvanceGroup({ group, go }: { group: Report["advances"][number]; go: Go
                         <small>{displayDate(invoice.date)}</small>
                       </div>
                     ) : "invoiceId" in movement ? (
-                      <span className="gst-warning">Missing document</span>
+                      <span className="gst-warning">
+                        <TriangleAlert size={15} aria-hidden /> Missing document
+                      </span>
                     ) : (
                       "—"
                     )}
@@ -664,12 +688,14 @@ function Workpaper({
       </p>
       {(papers.salesGap || (!salesOnly && papers.purchasesGap)) && (
         <p className="gst-warning">
+          <TriangleAlert size={15} aria-hidden />
           The register differs from the ledger. Reconcile the difference above before using these
           figures.
         </p>
       )}
       {!salesOnly && papers.negativeOutward && (
         <p className="gst-warning">
+          <TriangleAlert size={15} aria-hidden />
           Credit notes leave a negative outward amount. Raven keeps signed book values. Check the
           portal’s treatment of negative amounts before preparing the return.
         </p>
@@ -803,24 +829,16 @@ function Workpaper({
             </div>
           </header>
           {!matches.length && <p className="gst-held">No held documents match these filters.</p>}
+          {matches.length > 0 && <ColumnHead />}
           {matches.slice(0, limit).map(({ row, reasons }) => (
-            <div className="gst-record" key={row.doc.id}>
-              <button
-                className="gst-held"
-                aria-expanded={open === row.doc.id}
-                onClick={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
-              >
-                <span className="ac-row">
-                  <span className="ac-tools">
-                    <ChevronRight size={14} /> {row.type} <bdi>{row.doc.number}</bdi>
-                    <bdi>{row.invoice.party.name}</bdi>
-                  </span>
-                  <span>GST {amount(row.tax)}</span>
-                </span>
-                <span className="gst-warning">{reasons.join(" ")}</span>
-              </button>
-              {open === row.doc.id && <Detail row={row} go={go} showFlags={false} />}
-            </div>
+            <DocumentRow
+              key={row.doc.id}
+              row={row}
+              go={go}
+              issues={reasons}
+              expanded={open === row.doc.id}
+              toggle={() => setOpen(open === row.doc.id ? "" : row.doc.id)}
+            />
           ))}
           {matches.length > limit && (
             <div className="gst-more">
@@ -884,7 +902,8 @@ export function GstPage({ books, go, route }: ScreenProps) {
       </div>
       {report.rows.some((r) => !r.posted) && (
         <p className="gst-warning">
-          * Missing postings use the document date. Check these rows against the ledger.
+          <TriangleAlert size={15} aria-hidden />* Missing postings use the document date. Check
+          these rows against the ledger.
         </p>
       )}
       <div className="ac-row">
@@ -896,14 +915,14 @@ export function GstPage({ books, go, route }: ScreenProps) {
             </button>
           ))}
         </div>
-        {flagged > 0 && (
+        {month && flagged > 0 && (
           <InlineButton
             onClick={() => {
               setCheck("any");
               setView("Register");
             }}
           >
-            Review {flagged} flagged in register <ChevronRight size={14} />
+            Review all {flagged} flagged in register <ChevronRight size={14} />
           </InlineButton>
         )}
         {view === "Register" && (
@@ -930,7 +949,19 @@ export function GstPage({ books, go, route }: ScreenProps) {
         <section className="ac-empty">
           <h2>Choose a posting month for {view}</h2>
           <small>Monthly workpapers keep different periods separate.</small>
-          <Button variant="outline" onClick={() => setMonth(report.months[0] ?? current)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setCheck("");
+              setMonth(
+                view === "Advances"
+                  ? (report.months[0] ?? current)
+                  : report.rows
+                      .reduce((latest, row) => (row.date > latest ? row.date : latest), "")
+                      .slice(0, 7) || current,
+              );
+            }}
+          >
             Use latest month
           </Button>
         </section>
@@ -957,7 +988,14 @@ export function GstPage({ books, go, route }: ScreenProps) {
         <section className="ac-empty">
           <h2>No issued documents or active notes</h2>
           {month && report.months.length ? (
-            <Button variant="outline" onClick={() => setMonth("")}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCheck("");
+                setMonth("");
+                setView("Register");
+              }}
+            >
               View all periods
             </Button>
           ) : (

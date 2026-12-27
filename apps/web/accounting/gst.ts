@@ -290,7 +290,7 @@ export function filterGst(rows: GstRow[], side: string, check: string, search: s
           invoice.company.taxId,
           place,
         ].some((s) => s.toLowerCase().includes(query)) ||
-        lines.some((l) => l.item?.hsn?.includes(query))),
+        lines.some((l) => l.item?.hsn?.toLowerCase().includes(query))),
   );
 }
 

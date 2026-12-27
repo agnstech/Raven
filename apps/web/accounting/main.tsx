@@ -2,6 +2,7 @@ import {
   Activity,
   Component,
   type ComponentProps,
+  type ReactNode,
   lazy,
   Suspense,
   StrictMode,
@@ -85,6 +86,36 @@ import {
 } from "./books";
 import "./theme.css";
 import "./workspace.css";
+
+// An older open tab can request a lazy module that was replaced during an update.
+// Leave the shell usable and never reload over unexported work automatically.
+class BookPage extends Component<{ route: Route; children: ReactNode }> {
+  override state = { route: this.props.route, failed: false };
+  static getDerivedStateFromProps({ route }: { route: Route }, state: { route: Route }) {
+    return route === state.route ? null : { route, failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section
+        role="alert"
+        className="mx-auto flex max-w-md flex-col items-start gap-3 py-12 text-sm"
+      >
+        <h2 className="text-lg font-semibold">This page couldn’t open</h2>
+        <p className="text-muted-foreground">
+          You can open another page from the sidebar. If Raven was updated, save or export any work
+          in this tab before reloading.
+        </p>
+        <Button variant="outline" onClick={() => window.location.reload()}>
+          Reload Raven
+        </Button>
+      </section>
+    );
+  }
+}
 
 function loadChat() {
   return lazy(() => import("./Assistant").then((module) => ({ default: module.Assistant })));
@@ -460,7 +491,9 @@ function Shell({
     focus: HTMLElement | null;
   }>();
   const restore = useRef<typeof origin>(undefined);
-  const register = origin?.route ?? route;
+  // Keep the list mounted while a contact or a saved reference opens its own invoice.
+  const [listOrigin, setListOrigin] = useState<typeof origin>();
+  const register = listOrigin?.route ?? origin?.route ?? route;
   const { stale, backupFailed } = useWorkspaceSync(books.company.id, books.revision);
   const [modal, setModal] = useState<Dialog>();
   const [drawer, showDrawer] = useState(false);
@@ -549,9 +582,18 @@ function Shell({
     else {
       const enteringShipment = next.page === "portal" && next.generateFrom === "invoice";
       const leavingShipment = route.page === "portal" && route.generateFrom === "invoice";
+      const focus = document.activeElement;
+      const position = {
+        route,
+        label: route.page === "party" ? "Contact" : (label ?? ""),
+        top: content.current?.scrollTop ?? 0,
+        focus: focus instanceof HTMLElement && content.current?.contains(focus) ? focus : null,
+      };
+      const openingDetail =
+        (route.page === "contacts" && next.page === "party") ||
+        (route.page === "portal" && !route.invoiceId && next.page === "portal" && next.invoiceId);
       if (next.page === "invoice" || next.page === "compose" || enteringShipment) {
         if (route.page !== "invoice" && route.page !== "compose" && !leavingShipment) {
-          const focus = document.activeElement;
           const source = [
             "home",
             "sales",
@@ -563,25 +605,28 @@ function Shell({
             "ledger",
             "reports",
             "gst",
+            "gstrmatch",
             "portal",
             "audit",
             "inventory",
           ].includes(route.page);
-          setOrigin(
-            source && label
-              ? {
-                  route,
-                  label: route.page === "party" ? "Contact" : label,
-                  top: content.current?.scrollTop ?? 0,
-                  focus:
-                    focus instanceof HTMLElement && content.current?.contains(focus) ? focus : null,
-                }
-              : undefined,
-          );
+          setOrigin(source && label ? position : undefined);
         }
       } else {
         restore.current = next === origin?.route ? origin : undefined;
         setOrigin(undefined);
+        if (openingDetail) setListOrigin(position);
+        else if (listOrigin) {
+          const returning =
+            (next.page === "contacts" && listOrigin.route.page === "contacts") ||
+            (next.page === "portal" && !next.invoiceId && listOrigin.route.page === "portal");
+          if (returning) restore.current = listOrigin;
+          if (
+            !(listOrigin.route.page === "contacts" && next.page === "party") &&
+            !(listOrigin.route.page === "portal" && next.page === "portal" && next.invoiceId)
+          )
+            setListOrigin(undefined);
+        }
       }
       setSettings(undefined);
       navigate(next);
@@ -877,94 +922,108 @@ function Shell({
         )}
         <main className="@container scrollbar-gutter-both book-pane" ref={content}>
           <div className="book-inner">
-            <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
-              <Activity mode={origin ? "hidden" : "visible"}>
-                {register.page === "home" ? (
-                  <Overview {...p} route={register} />
-                ) : register.page === "sales" || register.page === "purchases" ? (
-                  <DocumentList
-                    key={register.page + (register.filter ?? "")}
+            <BookPage route={route}>
+              <Suspense fallback={<div className="p-6 text-muted-foreground">Opening…</div>}>
+                <Activity mode={origin || listOrigin ? "hidden" : "visible"}>
+                  {register.page === "home" ? (
+                    <Overview {...p} route={register} />
+                  ) : register.page === "sales" || register.page === "purchases" ? (
+                    <DocumentList
+                      key={register.page + (register.filter ?? "")}
+                      {...p}
+                      route={register}
+                    />
+                  ) : register.page === "gst" ? (
+                    <GstPage key={register.month ?? "default"} {...p} route={register} />
+                  ) : register.page === "portal" && !register.invoiceId ? (
+                    <PortalRegister {...p} route={register} />
+                  ) : register.page === "contacts" ? (
+                    <Accounts {...p} route={register} />
+                  ) : register.page === "gstrmatch" ? (
+                    <GstrMatch key={register.month ?? "default"} {...p} route={register} />
+                  ) : null}
+                </Activity>
+                {route.page === "daybook" ? (
+                  <DayBook {...p} />
+                ) : route.page === "portal" && route.invoiceId ? (
+                  <PortalRegister key={JSON.stringify(route)} {...p} />
+                ) : route.page === "advances" ? (
+                  <AdvancesPage key={JSON.stringify(route)} {...p} />
+                ) : route.page === "allocate" ? (
+                  <PaymentAllocation
+                    key={refreshed + ":" + (route.partyId ?? "") + route.kind}
                     {...p}
-                    route={register}
                   />
-                ) : null}
-              </Activity>
-              {route.page === "daybook" ? (
-                <DayBook {...p} />
-              ) : route.page === "portal" ? (
-                <PortalRegister key={JSON.stringify(route)} {...p} />
-              ) : route.page === "gstrmatch" ? (
-                <GstrMatch key={route.month ?? "default"} {...p} />
-              ) : route.page === "advances" ? (
-                <AdvancesPage key={JSON.stringify(route)} {...p} />
-              ) : route.page === "allocate" ? (
-                <PaymentAllocation
-                  key={refreshed + ":" + (route.partyId ?? "") + route.kind}
-                  {...p}
-                />
-              ) : route.page === "orders" ? (
-                <PurchaseOrdersPage
-                  key={refreshed + ":" + (route.id ?? (route.create ? "create" : "browse"))}
-                  {...p}
-                />
-              ) : route.page === "capture" ? (
-                <PurchaseCapture key={books.company.id} {...p} go={(next) => go(next, true)} />
-              ) : route.page === "gst" ? (
-                <GstPage key={route.month ?? "default"} {...p} />
-              ) : route.page === "notes" ? (
-                <NotesPage
-                  key={
-                    refreshed +
-                    ":" +
-                    (route.id ?? route.invoiceId ?? (route.create ? "create" : "browse"))
-                  }
-                  {...p}
-                />
-              ) : route.page === "quotations" ? (
-                <QuotationsPage
-                  key={
-                    refreshed +
-                    ":" +
-                    (route.id ??
-                      (route.create ? JSON.stringify(route.suggestion ?? "create") : "browse"))
-                  }
-                  {...p}
-                />
-              ) : route.page === "inventory" ? (
-                <InventoryPage key={route.create ? "create" : "browse"} {...p} />
-              ) : route.page === "vouchers" ? (
-                <VouchersPage
-                  key={
-                    route.expense
-                      ? JSON.stringify(route.expense)
-                      : route.create
-                        ? "create"
-                        : "browse"
-                  }
-                  {...p}
-                />
-              ) : route.page === "banking" ? (
-                <ReconciliationPage {...p} />
-              ) : route.page === "ageing" ? (
-                <AgeingPage {...p} />
-              ) : route.page === "yearEnd" ? (
-                <YearEndPage key={company.id} {...p} />
-              ) : route.page === "openings" ? (
-                <OpeningImportPage key={company.id} {...p} />
-              ) : route.page === "audit" ? (
-                <AuditPage {...p} />
-              ) : route.page === "import" ? (
-                <ImportPage {...p} />
-              ) : route.page === "home" ||
-                route.page === "sales" ||
-                route.page === "purchases" ? null : route.page === "template" ||
-                route.page === "compose" ||
-                route.page === "invoice" ? (
-                <Billing key={refreshed + ":" + styleRevision} {...p} {...(origin && { origin })} />
-              ) : (
-                <Accounts {...p} />
-              )}
-            </Suspense>
+                ) : route.page === "orders" ? (
+                  <PurchaseOrdersPage
+                    key={refreshed + ":" + (route.id ?? (route.create ? "create" : "browse"))}
+                    {...p}
+                  />
+                ) : route.page === "capture" ? (
+                  <PurchaseCapture key={books.company.id} {...p} go={(next) => go(next, true)} />
+                ) : route.page === "notes" ? (
+                  <NotesPage
+                    key={
+                      refreshed +
+                      ":" +
+                      (route.id ?? route.invoiceId ?? (route.create ? "create" : "browse"))
+                    }
+                    {...p}
+                  />
+                ) : route.page === "quotations" ? (
+                  <QuotationsPage
+                    key={
+                      refreshed +
+                      ":" +
+                      (route.id ??
+                        (route.create ? JSON.stringify(route.suggestion ?? "create") : "browse"))
+                    }
+                    {...p}
+                  />
+                ) : route.page === "inventory" ? (
+                  <InventoryPage key={route.create ? "create" : "browse"} {...p} />
+                ) : route.page === "vouchers" ? (
+                  <VouchersPage
+                    key={
+                      route.expense
+                        ? JSON.stringify(route.expense)
+                        : route.create
+                          ? "create"
+                          : "browse"
+                    }
+                    {...p}
+                  />
+                ) : route.page === "banking" ? (
+                  <ReconciliationPage {...p} />
+                ) : route.page === "ageing" ? (
+                  <AgeingPage {...p} />
+                ) : route.page === "yearEnd" ? (
+                  <YearEndPage key={company.id} {...p} />
+                ) : route.page === "openings" ? (
+                  <OpeningImportPage key={company.id} {...p} />
+                ) : route.page === "audit" ? (
+                  <AuditPage {...p} />
+                ) : route.page === "import" ? (
+                  <ImportPage {...p} />
+                ) : route.page === "gst" ||
+                  route.page === "gstrmatch" ||
+                  route.page === "contacts" ||
+                  route.page === "portal" ||
+                  route.page === "home" ||
+                  route.page === "sales" ||
+                  route.page === "purchases" ? null : route.page === "template" ||
+                  route.page === "compose" ||
+                  route.page === "invoice" ? (
+                  <Billing
+                    key={refreshed + ":" + styleRevision}
+                    {...p}
+                    {...(origin && { origin })}
+                  />
+                ) : (
+                  <Accounts {...p} />
+                )}
+              </Suspense>
+            </BookPage>
           </div>
         </main>
       </div>

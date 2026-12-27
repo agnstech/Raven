@@ -30,7 +30,7 @@
   --color-primary: #f1f1f1;
   --color-destructive: #ff716b;
   --color-destructive-foreground: #ff958a;
-  --color-ring: #98989f;
+  --color-ring: #858590;
   --color-primary-foreground: #111112;
   --color-background: #101011;
   --color-popover: #1b1b1d;
@@ -70,7 +70,7 @@
       color 0.14s;
   }
   :focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
   svg.lucide {
@@ -102,7 +102,16 @@
   }
 }
 
+/* Tooltips render outside the workspace and otherwise inherit the text color as a border. */
+[data-slot="tooltip-popup"] {
+  border-color: var(--color-input);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
+}
+
 /* Keep the surface flat on pointer focus. A keyboard cursor gets a separate indicator. */
+html:not([data-keyboard]) :is(.rail, .ac-tabs) button:focus {
+  outline: none;
+}
 html [data-slot="input-control"]:has(:focus-visible) {
   box-shadow: none;
 }
@@ -124,8 +133,14 @@ html:not([data-keyboard])
 }
 html[data-keyboard]
   :is(button, a, summary, [tabindex], input[type="checkbox"], input[type="radio"]):focus-visible {
-  outline: 1px solid #babac1;
+  outline: 1px solid var(--color-ring);
   outline-offset: 2px;
+}
+html[data-keyboard] :is(.rail, .ac-tabs) button:focus-visible {
+  outline-offset: -1px;
+}
+html[data-keyboard] button[data-slot="button"]:focus-visible {
+  box-shadow: none;
 }
 /* Keep keyboard focus visible without drawing a box around the text. */
 html[data-keyboard]
@@ -137,7 +152,7 @@ html[data-keyboard]
 html[data-keyboard] .aa-composer:has(> textarea:focus-visible) {
   outline: none;
   box-shadow: none;
-  background-image: linear-gradient(#babac1, #babac1);
+  background-image: linear-gradient(var(--color-ring), var(--color-ring));
   background-position: center bottom;
   background-size: calc(100% - 16px) 2px;
   background-repeat: no-repeat;

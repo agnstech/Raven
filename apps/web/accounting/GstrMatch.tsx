@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, Eye, FileSpreadsheet, Info, Search, Upload } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Modal } from "./Common";
+import { Modal, useConfirmation } from "./Common";
 import { ControlSelect } from "./ControlSelect";
+import { ReviewFlag } from "./ReviewFlag";
 import { createDraftStore } from "./draftStore";
 import { displayDate, today, totals, type Invoice, type ScreenProps } from "./books.ts";
 import { formatPaise } from "./financialStatements.ts";
@@ -51,7 +52,7 @@ const reviews = createDraftStore<{
   review: string;
   decisions: Decisions2B;
 }>();
-type ReviewData = { invoices: Invoice[] | undefined };
+type ReviewData = { invoices: Invoice[] | undefined; go: ScreenProps["go"] };
 type GroupReview = ReviewData & {
   group: MatchGroup;
   status: ReviewState2B | null;
@@ -142,7 +143,15 @@ function WorksheetSteps() {
   );
 }
 
-function BillPreview({ bill, close }: { bill: Invoice; close: () => void }) {
+function BillPreview({
+  bill,
+  close,
+  go,
+}: {
+  bill: Invoice;
+  close: () => void;
+  go: ScreenProps["go"];
+}) {
   return (
     <Modal wide title={"Purchase bill " + bill.number} close={close}>
       <div className="gm-preview">
@@ -204,16 +213,26 @@ function BillPreview({ bill, close }: { bill: Invoice; close: () => void }) {
         </dl>
         <div className="ac-row">
           <small>Read-only preview</small>
-          <Button variant="outline" onClick={close}>
-            Back to review
-          </Button>
+          <div className="ac-tools">
+            <Button variant="outline" onClick={close}>
+              Back to review
+            </Button>
+            <Button
+              onClick={() => {
+                close();
+                go({ page: "invoice", id: bill.id });
+              }}
+            >
+              Open bill
+            </Button>
+          </div>
         </div>
       </div>
     </Modal>
   );
 }
 
-function Comparison({ group, invoices, status, onReview }: GroupReview) {
+function Comparison({ group, invoices, status, onReview, go }: GroupReview) {
   const [limit, setLimit] = useState(50);
   const [billId, setBillId] = useState<string>();
   const bill = billId && invoices?.find((invoice) => invoice.id === billId);
@@ -332,7 +351,7 @@ function Comparison({ group, invoices, status, onReview }: GroupReview) {
           </div>
         </div>
       )}
-      {bill && <BillPreview bill={bill} close={() => setBillId(undefined)} />}
+      {bill && <BillPreview bill={bill} go={go} close={() => setBillId(undefined)} />}
     </div>
   );
 }
@@ -342,51 +361,60 @@ function Result({ month, ...props }: GroupReview & { month: string }) {
   const [open, setOpen] = useState(false);
   const doc = group.books[0] ?? group.statement[0]!;
   const outside = !doc.date.startsWith(month);
+  const toggle = () => setOpen(!open);
   return (
     <div className="gm-result">
-      <button className="gm-row" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>
-          <bdi>{doc.reference || "No reference"}</bdi>
-          <small>
-            {group.status === "Duplicate"
-              ? "FY " + group.fy
-              : displayDate(doc.date) + (outside ? " · Other month" : "")}
-          </small>
-        </span>
-        <span>
-          <bdi>{doc.supplier || group.statement[0]?.supplier || "Supplier"}</bdi>
-          <small>
-            <bdi>{doc.gstin || "Missing GSTIN"}</bdi>
-          </small>
-        </span>
-        {[
-          { label: "Books", side: group.books },
-          { label: "2B", side: group.statement },
-        ].map(({ label, side }) => (
-          <span className="gm-value" key={label}>
-            <small>{label}</small>
-            {side.length > 1
-              ? side.length + " records"
-              : side[0]
-                ? formatPaise(side[0].total)
-                : "—"}
+      <div className="gm-summary">
+        <button className="gm-row" aria-expanded={open} onClick={toggle}>
+          <span>
+            <bdi>{doc.reference || "No reference"}</bdi>
+            <small>
+              {group.status === "Duplicate"
+                ? "FY " + group.fy
+                : displayDate(doc.date) + (outside ? " · Other month" : "")}
+            </small>
           </span>
-        ))}
-        <span className="gm-status" data-status={group.status}>
-          {group.status}
-          {status && <small data-review={status}>{status}</small>}
-        </span>
-        <ChevronRight size={15} />
-        {(group.candidate || group.status === "Mismatch" || group.status === "Check bill") && (
-          <span className="gm-reason">{group.reason}</span>
+          <span>
+            <bdi>{doc.supplier || group.statement[0]?.supplier || "Supplier"}</bdi>
+            <small>
+              <bdi>{doc.gstin || "Missing GSTIN"}</bdi>
+            </small>
+          </span>
+          {[
+            { label: "Books", side: group.books },
+            { label: "2B", side: group.statement },
+          ].map(({ label, side }) => (
+            <span className="gm-value" key={label}>
+              <small>{label}</small>
+              {side.length > 1
+                ? side.length + " records"
+                : side[0]
+                  ? formatPaise(side[0].total)
+                  : "—"}
+            </span>
+          ))}
+          <span className="gm-status" data-status={group.status}>
+            {group.status}
+            {status && <small data-review={status}>{status}</small>}
+          </span>
+          {group.status === "Matched" && <ChevronRight size={15} aria-hidden />}
+        </button>
+        {group.status !== "Matched" && (
+          <ReviewFlag
+            label={doc.reference || "No reference"}
+            reasons={[group.reason]}
+            expanded={open}
+            toggle={toggle}
+          />
         )}
-      </button>
+      </div>
       {open && <Comparison {...props} />}
     </div>
   );
 }
 
 function Review({
+  go,
   groups,
   month,
   company,
@@ -432,8 +460,10 @@ function Review({
       {visible.length > 0 && (
         <div className="gm-totals">
           <div>
-            <strong>Filtered totals</strong>
-            <small>{visible.length} groups · Includes duplicates</small>
+            <strong aria-live="polite">
+              {visible.length} of {groups.length} invoice groups
+            </strong>
+            <small>Filtered totals · Includes duplicates</small>
           </div>
           {[
             { label: "Books", value: totals.books, tax: totals.booksTax },
@@ -451,67 +481,37 @@ function Review({
           ))}
         </div>
       )}
-      <div className="gm-buckets" role="group" aria-label="Filter by match result">
-        {["All", "Exceptions", ...buckets2B].map((label) => (
-          <button
-            key={label}
-            aria-pressed={filter === label}
-            onClick={() => {
-              setFilter(label);
+      <div className="ac-row gm-controls">
+        <label className="ac-search">
+          <Search size={15} />
+          <Input
+            unstyled
+            type="search"
+            aria-label="Search invoices"
+            placeholder="Supplier, GSTIN or number"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(50);
+            }}
+          />
+        </label>
+        <div className="ac-tools">
+          <ControlSelect
+            aria-label="Filter by match result"
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
               setLimit(50);
             }}
           >
-            {label}
-            <strong>{label === "Exceptions" ? discrepancies : (counts.get(label) ?? 0)}</strong>
-          </button>
-        ))}
-      </div>
-      <div className="ac-row">
-        <div aria-live="polite">
-          <h2>
-            Invoice groups{" "}
-            <small>
-              · {visible.length} of {groups.length}
-            </small>
-          </h2>
-          {discrepancies > 0 && (
-            <div className="ac-tools">
-              {(["To review", "Follow up"] as const).map((state) => (
-                <button
-                  className="ac-link"
-                  key={state}
-                  aria-pressed={review === state}
-                  onClick={() => {
-                    setFilter("All");
-                    setQuery("");
-                    setReview(review === state ? "All" : state);
-                    setLimit(50);
-                  }}
-                >
-                  {state} · {counts.get(state) ?? 0}
-                </button>
-              ))}
-              <small>
-                Reviewed · {counts.get("Reviewed") ?? 0} of {discrepancies}
-              </small>
-            </div>
-          )}
-        </div>
-        <div className="ac-tools gm-controls">
-          {(query || review !== "All" || filter !== "All") && (
-            <Button
-              variant="ghost-muted"
-              size="sm"
-              onClick={() => {
-                setQuery("");
-                setReview("All");
-                setFilter("All");
-                setLimit(50);
-              }}
-            >
-              Clear filters
-            </Button>
-          )}
+            {["All", "Exceptions", ...buckets2B].map((label) => (
+              <option key={label} value={label}>
+                {label === "All" ? "All results" : label} (
+                {label === "Exceptions" ? discrepancies : (counts.get(label) ?? 0)})
+              </option>
+            ))}
+          </ControlSelect>
           <ControlSelect
             aria-label="Filter by review status"
             value={review}
@@ -527,20 +527,20 @@ function Review({
               </option>
             ))}
           </ControlSelect>
-          <label className="ac-search">
-            <Search size={15} />
-            <Input
-              unstyled
-              type="search"
-              aria-label="Search invoices"
-              placeholder="Supplier, GSTIN or number"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
+          {(query || review !== "All" || filter !== "All") && (
+            <Button
+              variant="ghost-muted"
+              size="sm"
+              onClick={() => {
+                setQuery("");
+                setReview("All");
+                setFilter("All");
                 setLimit(50);
               }}
-            />
-          </label>
+            >
+              Clear filters
+            </Button>
+          )}
           <Button
             variant="outline"
             disabled={!visible.length}
@@ -551,7 +551,7 @@ function Review({
               )
             }
           >
-            <Download /> Export filtered CSV
+            <Download /> Export CSV
           </Button>
         </div>
       </div>
@@ -567,6 +567,7 @@ function Review({
           {visible.slice(0, limit).map((group) => (
             <Result
               key={group.key}
+              go={go}
               group={group}
               invoices={invoices}
               month={month}
@@ -602,8 +603,9 @@ function Review({
   );
 }
 
-function Workspace({ books, route }: ScreenProps) {
+function Workspace({ books, route, go, member }: ScreenProps) {
   const { id, taxId } = books.company;
+  const { request, dialog } = useConfirmation();
   const [source, setSource] = useState<Source | undefined>(() => reviews.get(id)?.statement);
   const [month, setMonth] = useState(() =>
     source && source !== "demo"
@@ -612,6 +614,7 @@ function Workspace({ books, route }: ScreenProps) {
         ? route.month
         : today().slice(0, 7),
   );
+  const [dragging, setDragging] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -639,6 +642,34 @@ function Workspace({ books, route }: ScreenProps) {
     [books.invoices, month, demo],
   );
 
+  function changeStatement(next?: Statement) {
+    function apply() {
+      reviews.delete(id);
+      setSource(next);
+      setError("");
+      if (!next && route.page === "gstrmatch" && route.month) setMonth(route.month);
+    }
+    const decisions = reviews.get(id)?.decisions.size;
+    if (!decisions || demo) return apply();
+    request({
+      title: next ? "Replace statement?" : "Clear statement?",
+      description: `This will discard ${decisions} review ${decisions === 1 ? "decision" : "decisions"} for ${month}. Cancel and export the review first if you need a copy. Your books stay unchanged.`,
+      action: next ? "Replace statement" : "Clear statement",
+      destructive: true,
+      onConfirm: apply,
+    });
+  }
+  function importFiles(files: FileList | null) {
+    if (reading || !validMonth) return;
+    if (!files?.length) return;
+    const file = files[0]!;
+    if (files.length !== 1 || !/\.(csv|json)$/i.test(file.name)) {
+      setError("Choose one CSV or JSON statement.");
+      return;
+    }
+    void read(file);
+  }
+
   async function read(file: File) {
     setReading(true);
     setError("");
@@ -649,7 +680,7 @@ function Workspace({ books, route }: ScreenProps) {
         /\.json$/i.test(file.name) || /^\s*[[{]/.test(content)
           ? parse2BJson(content, taxId, month)
           : { rows: parse2B(content, taxId) };
-      setSource({
+      changeStatement({
         version: source && source !== "demo" ? source.version + 1 : 1,
         name: file.name,
         ...statement,
@@ -671,6 +702,7 @@ function Workspace({ books, route }: ScreenProps) {
 
   return (
     <div className="ac gm" data-example={demo || undefined}>
+      {dialog}
       <header className="ac-row">
         <div>
           <h1>GSTR-2B matching</h1>
@@ -680,76 +712,108 @@ function Workspace({ books, route }: ScreenProps) {
             B2B purchases
           </small>
         </div>
-        <div className="ac-tools">
-          <Guide />
-          <label className="gm-month">
-            Statement month
-            <DateField
-              nativeInput
-              type="month"
-              required
-              disabled={reading || !!source}
-              value={month}
-              onChange={(e) => {
-                setMonth(e.target.value);
-                setError("");
-              }}
-            />
-          </label>
-        </div>
+        <Guide />
       </header>
-      <section className="ac-row gm-source" data-demo={demo}>
-        <div className="ac-tools">
-          <FileSpreadsheet size={22} />
-          <div>
-            <h2>
-              {demo ? (
-                "Synthetic example · Books and 2B"
-              ) : source ? (
-                <bdi dir="ltr">{source.name}</bdi>
-              ) : (
-                "Compare a monthly statement"
-              )}
-            </h2>
-            <small>
-              {demo
-                ? "5 example bills · 5 statement rows · Your books are excluded"
-                : source
-                  ? source.rows.length +
-                    (source.rows.length === 1 ? " statement row · " : " statement rows · ") +
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept=".csv,.json"
+        aria-label="GSTR-2B B2B CSV or JSON"
+        onChange={(event) => {
+          importFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
+      {source ? (
+        <section className="ac-row gm-source">
+          <div className="ac-tools">
+            <FileSpreadsheet size={21} />
+            <div>
+              <h2>{demo ? "Synthetic example" : <bdi dir="ltr">{source.name}</bdi>}</h2>
+              <small>
+                {month} ·{" "}
+                {demo
+                  ? "5 example bills · 5 statement rows · Your books are excluded"
+                  : source.rows.length +
+                    (source.rows.length === 1 ? " statement row" : " statement rows") +
+                    " · " +
                     billCount +
-                    " issued purchases dated this month"
-                  : billCount + " issued purchases this month · One invoice per row"}
-            </small>
+                    (billCount === 1 ? " issued purchase" : " issued purchases")}
+              </small>
+            </div>
           </div>
-        </div>
-        <input
-          ref={input}
-          hidden
-          type="file"
-          accept=".csv,text/csv,.json,application/json"
-          aria-label="GSTR-2B B2B CSV or JSON"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void read(file);
-          }}
-        />
-        <div className="ac-tools">
-          {source ? (
-            <Button
-              disabled={reading}
-              variant="outline"
-              onClick={() => {
-                reviews.delete(id);
-                setSource(undefined);
-                setError("");
-              }}
-            >
+          <div className="ac-tools">
+            <Button disabled={reading} variant="outline" onClick={() => changeStatement()}>
               {demo ? "Exit example" : "Clear statement"}
             </Button>
-          ) : (
+            {!demo && (
+              <Button disabled={reading} variant="outline" onClick={() => input.current?.click()}>
+                <Upload /> {reading ? "Reading…" : "Replace for " + month}
+              </Button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="gm-source gm-import" aria-label="Import GSTR-2B">
+          <div className="ac-row">
+            <label className="gm-month">
+              Statement month
+              <DateField
+                nativeInput
+                type="month"
+                required
+                disabled={reading || !!source}
+                value={month}
+                onChange={(e) => {
+                  setMonth(e.target.value);
+                  setError("");
+                }}
+              />
+            </label>
+            <small aria-live="polite">
+              {billCount} issued {billCount === 1 ? "purchase" : "purchases"} this month
+            </small>
+          </div>
+          <div
+            className="gm-drop"
+            data-dragging={dragging || undefined}
+            aria-busy={reading}
+            onDragOver={(event) => {
+              event.preventDefault();
+              const allowed = validMonth && !reading && event.dataTransfer.types.includes("Files");
+              event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+              setDragging(allowed);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                setDragging(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              importFiles(event.dataTransfer.files);
+            }}
+          >
+            <FileSpreadsheet size={32} strokeWidth={1.5} />
+            <div>
+              <h2>Drop your GSTR-2B statement here</h2>
+              <small>One portal JSON or prepared CSV · Up to 20,000 rows and 8 MB</small>
+            </div>
+            <Button disabled={!validMonth || reading} onClick={() => input.current?.click()}>
+              <Upload /> {reading ? "Reading…" : "Choose statement"}
+            </Button>
+          </div>
+          <div className="ac-row">
             <Button
+              size="sm"
+              variant="ghost-muted"
+              onClick={() => download("gstr-2b-template", "\uFEFF" + template2B + "\r\n")}
+            >
+              <Download /> CSV template
+            </Button>
+            <Button
+              size="sm"
               variant="outline"
               disabled={!validMonth || reading}
               onClick={() => {
@@ -759,36 +823,25 @@ function Workspace({ books, route }: ScreenProps) {
             >
               Try example
             </Button>
-          )}
-          {!demo && (
-            <Button
-              disabled={!validMonth || reading}
-              variant={source ? "outline" : "default"}
-              onClick={() => input.current?.click()}
-            >
-              <Upload />
-              {reading ? "Reading…" : source ? "Replace" : "Open"}
-            </Button>
-          )}
-        </div>
-        {!source && (
-          <div className="ac-row gm-template">
-            <small>Regular B2B · CSV or JSON · Up to 20,000 rows and 8 MB</small>
-            <Button
-              size="sm"
-              variant="ghost-muted"
-              onClick={() => download("gstr-2b-template", "\uFEFF" + template2B + "\r\n")}
-            >
-              <Download /> CSV template
-            </Button>
           </div>
-        )}
-      </section>
+        </section>
+      )}
       {!validMonth && <div role="alert">Choose a valid statement month.</div>}
       {!demo && companyIssue && (
         <div className="gm-alert" role="alert">
-          {companyIssue} Check the GSTIN in Settings. Bills will stay open for review and files
-          naming a recipient cannot be loaded.
+          {companyIssue} Bills will stay open for review and files naming a recipient cannot be
+          loaded.{" "}
+          {member ? (
+            "Ask the owner to check the company GSTIN."
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => go({ page: "settings", section: "company" })}
+            >
+              Check company GSTIN
+            </Button>
+          )}
         </div>
       )}
       {source && !demo && source.warning && (
@@ -822,6 +875,7 @@ function Workspace({ books, route }: ScreenProps) {
       {source && !changedRecipient && (
         <Review
           key={source === "demo" ? "demo" : source.version}
+          go={go}
           companyId={id}
           source={source}
           groups={groups}

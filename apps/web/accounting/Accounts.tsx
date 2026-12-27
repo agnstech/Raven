@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowDownLeft,
   ArrowUpRight,
+  FileInput,
   Plus,
   Search,
   BookOpen,
@@ -283,13 +284,15 @@ function Contacts(p: ScreenProps) {
   const [unsettled, setUnsettled] = useState(false);
   const [q, set] = useState(""),
     [tab, change] = useState("All");
-  const balance = balances(p.books.invoices);
+  const balance = useMemo(() => balances(p.books.invoices), [p.books.invoices]);
   const role = tab === "Customers" ? "customer" : tab === "Suppliers" ? "supplier" : undefined;
   const rows = p.books.parties
     .filter(
       (x) =>
         (!role || x.role === "both" || x.role === role) &&
-        (!unsettled || balance(x.id).sale > 0 || balance(x.id).purchase > 0) &&
+        (!unsettled ||
+          (role !== "supplier" && balance(x.id).sale > 0) ||
+          (role !== "customer" && balance(x.id).purchase > 0)) &&
         matches(q, x.name, x.phone, x.email, x.taxId, x.address),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -302,6 +305,11 @@ function Contacts(p: ScreenProps) {
   return (
     <>
       <Heading title="Contacts">
+        {canPost(p.member) && (
+          <button className="ac-btn" disabled={p.busy} onClick={() => p.go({ page: "import" })}>
+            <FileInput size={16} /> Import contacts
+          </button>
+        )}
         <Export
           name="contacts"
           rows={[
@@ -336,45 +344,62 @@ function Contacts(p: ScreenProps) {
         <Find label="Search contacts" value={q} set={set} />
       </div>
       {rows.length ? (
-        <Grid
-          register="contacts"
-          headers={["Name", "Type", "Phone", "Receivable", "Payable"]}
-          numeric={["Receivable", "Payable"]}
-        >
-          {rows.map((x) => (
-            <tr key={x.id}>
-              <td>
-                <button className="ac-person" onClick={() => p.go({ page: "party", id: x.id })}>
-                  <span>{Array.from(x.name)[0]?.toUpperCase()}</span>
-                  <div>
-                    {x.name}
-                    <small>{x.email}</small>
-                  </div>
-                </button>
-              </td>
-              <td>
-                <span className="ac-tag">{x.role}</span>
-              </td>
-              <td data-empty={!x.phone || undefined}>{x.phone || "—"}</td>
-              <td className="ac-num" data-label="To collect">
-                {money(balance(x.id).sale)}
-              </td>
-              <td className="ac-num" data-label="To pay">
-                {money(balance(x.id).purchase)}
-              </td>
-            </tr>
-          ))}
-        </Grid>
+        <PagedRegister key={JSON.stringify([tab, q, unsettled])} label="Contact pages" rows={rows}>
+          {(visible) => (
+            <Grid
+              register="contacts"
+              headers={["Name", "Type", "Phone", "Receivable", "Payable"]}
+              numeric={["Receivable", "Payable"]}
+            >
+              {visible.map((x) => (
+                <tr key={x.id}>
+                  <td>
+                    <button className="ac-person" onClick={() => p.go({ page: "party", id: x.id })}>
+                      <span>{Array.from(x.name)[0]?.toUpperCase()}</span>
+                      <div>
+                        {x.name}
+                        <small>{[x.taxId, x.email].filter(Boolean).join(" · ")}</small>
+                      </div>
+                    </button>
+                  </td>
+                  <td>
+                    <span className="ac-tag">{x.role}</span>
+                  </td>
+                  <td data-empty={!x.phone || undefined}>{x.phone || "—"}</td>
+                  <td className="ac-num" data-label="To collect">
+                    {balance(x.id).sale ? (
+                      money(balance(x.id).sale)
+                    ) : (
+                      <span className="text-muted-foreground">{money(0)}</span>
+                    )}
+                  </td>
+                  <td className="ac-num" data-label="To pay">
+                    {balance(x.id).purchase ? (
+                      money(balance(x.id).purchase)
+                    ) : (
+                      <span className="text-muted-foreground">{money(0)}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </Grid>
+          )}
+        </PagedRegister>
       ) : q || unsettled ? (
         <Empty
           title="No matching contacts"
-          detail="Try another name, phone, email, address or tax ID."
+          detail={
+            unsettled
+              ? "Turn off Outstanding only to include settled contacts."
+              : "Try another name, phone, email, address or tax ID."
+          }
         >
           <button
             className="ac-btn"
             onClick={() => {
               set("");
               setUnsettled(false);
+              change("All");
             }}
           >
             Clear filters
@@ -393,7 +418,7 @@ function Contacts(p: ScreenProps) {
 }
 function Profile({ p, party }: { p: ScreenProps; party: Party }) {
   const [tab, change] = useState("Invoices");
-  const period = usePeriod();
+  const period = usePeriod(undefined, p.books.postings);
   const invoices = p.books.invoices.filter((i) => i.partyId === party.id);
   const rows = invoices.filter(period.includes).sort(byDate).reverse();
   const b = balances(invoices)(party.id);
@@ -465,7 +490,7 @@ function Profile({ p, party }: { p: ScreenProps; party: Party }) {
               <div className="ac-tools">
                 {supportsAdvance(party, kind) && (
                   <InlineButton
-                    disabled={p.busy}
+                    disabled={p.busy || !canPost(p.member)}
                     onClick={() =>
                       p.go({ page: "advances", create: true, partyId: party.id, kind })
                     }

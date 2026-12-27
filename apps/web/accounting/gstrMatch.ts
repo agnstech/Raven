@@ -426,10 +426,8 @@ type Bill = Pick<
 // Compare one-sided exceptions only. Keep the original groups intact for totals and review.
 function suggestReferences(groups: MatchGroup[]) {
   const index = new Map<string, MatchGroup[]>();
-  for (const group of groups) {
-    if (group.status !== "Only in books" && group.status !== "Only in 2B") continue;
-    const doc = group.books[0] ?? group.statement[0]!;
-    if (doc.cess || ("unallocated" in doc && doc.unallocated)) continue;
+  function indexDocument(group: MatchGroup, doc: PurchaseRow | StatementRow) {
+    if (doc.cess || ("unallocated" in doc && doc.unallocated)) return;
     const key = [
       doc.gstin.toUpperCase(),
       doc.date,
@@ -442,6 +440,17 @@ function suggestReferences(groups: MatchGroup[]) {
     const entries = index.get(key);
     if (entries) entries.push(group);
     else index.set(key, [group]);
+  }
+  // Duplicate rows count against uniqueness but cannot become either side of a hint.
+  for (const group of groups) {
+    if (
+      group.status !== "Only in books" &&
+      group.status !== "Only in 2B" &&
+      group.status !== "Duplicate"
+    )
+      continue;
+    for (const book of group.books) indexDocument(group, book);
+    for (const row of group.statement) indexDocument(group, row);
   }
   for (const entries of index.values()) {
     if (entries.length !== 2) continue;

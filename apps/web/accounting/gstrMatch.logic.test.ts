@@ -354,6 +354,23 @@ it("suggests a reference check without merging reviews, totals or exported rows"
   expect(csv).toContain("bill PUR-001 (A-01)");
 });
 
+it("withholds a seemingly unique hint when a duplicate group has competing rows", () => {
+  const purchase = { ...bill, reference: "A-01" };
+  const other = { ...statement[0]!, reference: "A02", line: 3 };
+  const duplicate = { ...bill, reference: "A02", id: "b2" };
+  for (const groups of [
+    match2B([purchase], [...statement, other, { ...other, line: 4 }], "2026-03"),
+    match2B([purchase, duplicate, { ...duplicate, id: "b3" }], statement, "2026-03"),
+  ]) {
+    expect(groups.map((group) => group.status)).toEqual([
+      "Only in books",
+      "Only in 2B",
+      "Duplicate",
+    ]);
+    expect(groups.some((group) => group.candidate)).toBe(false);
+  }
+});
+
 it("withholds reference hints for ambiguous or differing documents", () => {
   const purchase = { ...bill, reference: "A-01" };
   const other = { ...statement[0]!, reference: "A02", line: 3 };

@@ -11,6 +11,7 @@ import {
   Info,
   FileText,
   History,
+  TriangleAlert,
   Plus,
   Search,
   Truck,
@@ -212,6 +213,14 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
   );
   const rows = matches.filter(status.matches);
   const [preview, setPreview] = useState("");
+  const filtered = query || status !== allInvoices || month || reference !== allReferences;
+  function clearFilters() {
+    setQuery("");
+    setStatus(allInvoices);
+    setReference(allReferences);
+    setMonth("");
+    setPreview("");
+  }
   const selected = rows.find((row) => row.invoice.id === preview);
   const issued = rows.filter((row) => row.invoice.status === "issued");
   const value = issued.reduce((sum, row) => sum + BigInt(row.invoice.total), 0n);
@@ -233,64 +242,59 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
         </div>
         {info && <PortalGuide close={() => setInfo(false)} />}
       </header>
-      <div className="portal-filters" role="group" aria-label="Filter by saved references">
-        {filters.map((filter) => (
-          <button
-            key={filter.label}
-            aria-pressed={filter === status}
-            onClick={() => setStatus(filter)}
-          >
-            {filter.label}
-            <strong>{matches.filter(filter.matches).length}</strong>
-          </button>
-        ))}
-      </div>
-      <div className="ac-row">
+      <div className="portal-toolbar" role="group" aria-label="Invoice filters">
         <label className="ac-search">
           <Search size={15} />
           <Input
             unstyled
             type="search"
             aria-label="Search invoices and references"
-            placeholder="Invoice, customer, IRN, e-way bill or vehicle"
+            placeholder="Search invoices and references"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
-        <div className="ac-tools">
-          <ControlSelect
-            aria-label="Invoice month"
-            className="portal-select"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-          >
-            <option value="">All months</option>
-            {months.map((m) => (
-              <option key={m} value={m}>
-                {new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", {
-                  month: "short",
-                  year: "numeric",
-                })}
-              </option>
-            ))}
-          </ControlSelect>
-          <ControlSelect
-            aria-label="Saved references"
-            className="portal-select"
-            value={reference.label}
-            onChange={(e) =>
-              setReference(
-                references.find((item) => item.label === e.target.value) ?? allReferences,
-              )
-            }
-          >
-            {references.map(({ label }) => (
-              <option key={label} value={label}>
-                {label}
-              </option>
-            ))}
-          </ControlSelect>
-        </div>
+        <ControlSelect
+          aria-label="Invoice status"
+          value={status.label}
+          onChange={(e) =>
+            setStatus(filters.find((filter) => filter.label === e.target.value) ?? allInvoices)
+          }
+        >
+          {filters.map((filter) => (
+            <option key={filter.label} value={filter.label}>
+              {filter.label} ({matches.filter(filter.matches).length})
+            </option>
+          ))}
+        </ControlSelect>
+        <ControlSelect
+          aria-label="Invoice month"
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+        >
+          <option value="">All months</option>
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", {
+                month: "short",
+                year: "numeric",
+              })}
+            </option>
+          ))}
+        </ControlSelect>
+        <ControlSelect
+          aria-label="Saved references"
+          value={reference.label}
+          onChange={(e) =>
+            setReference(references.find((item) => item.label === e.target.value) ?? allReferences)
+          }
+        >
+          {references.map(({ label }) => (
+            <option key={label} value={label}>
+              {label}
+            </option>
+          ))}
+        </ControlSelect>
       </div>
       <div className="ac-row">
         <small role="status">
@@ -299,17 +303,8 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
           {issued.length !== rows.length && issued.length + " issued · "}
           <b>{formatPaise(value)}</b> issued value
         </small>
-        {(query || status !== allInvoices || month || reference !== allReferences) && (
-          <InlineButton
-            onClick={() => {
-              setQuery("");
-              setStatus(allInvoices);
-              setReference(allReferences);
-              setMonth("");
-            }}
-          >
-            Clear filters
-          </InlineButton>
+        {filtered && rows.length > 0 && (
+          <InlineButton onClick={clearFilters}>Clear filters</InlineButton>
         )}
       </div>
       {rows.length === 0 && (
@@ -321,6 +316,7 @@ function Register({ books, go, member, busy, route }: ScreenProps) {
               ? "Try another search or clear the filters."
               : "Issue a sales invoice to record its portal references here."}
           </p>
+          {filtered && <InlineButton onClick={clearFilters}>Clear filters</InlineButton>}
         </div>
       )}
       <PagedRegister
@@ -642,7 +638,10 @@ function InvoiceDetails({ p, invoice }: Details) {
       {info && <PortalGuide close={() => setInfo(false)} />}
       {invoice.status === "issued" && warnings.length > 0 && (
         <section className="portal-warnings">
-          <strong>Items to review</strong>
+          <strong className="flex items-center gap-2">
+            <TriangleAlert size={15} />
+            Items to review
+          </strong>
           <ul>
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
