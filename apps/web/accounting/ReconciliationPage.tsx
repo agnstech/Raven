@@ -6,7 +6,7 @@ import { Check, FileSpreadsheet, Undo2, FileUp } from "lucide-react";
 import { displayDate, type ScreenProps } from "./books";
 import { formatPaise } from "./financialStatements";
 import {
-  exactBankMatches,
+  reviewBankReferences,
   parseStatement,
   matchTarget,
   maxStatementBytes,
@@ -76,7 +76,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     excluded: Set<string>;
   }>();
   const review = useMemo(() => reviewStatement(books, statement?.rows ?? []), [books, statement]);
-  const { byId, open, preview } = review;
+  const { byId, open } = review;
   const references = useMemo(() => {
     const references = new Map(books.payments.map((p) => [p.id, p.reference]));
     for (const voucher of books.vouchers) references.set(voucher.id, voucher.reference);
@@ -102,6 +102,10 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
     };
   }, [books, references]);
   const matched = books.reconciliations;
+  const { preview, suggestions } = useMemo(
+    () => reviewBankReferences(review, references, matched),
+    [review, references, matched],
+  );
   const counts = {
     Statement: preview.length,
     "Unmatched in books": open.length,
@@ -113,10 +117,6 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
   const start = Math.min(page, Math.max(0, Math.ceil(length / pageSize) - 1)) * pageSize;
   const end = Math.min(start + pageSize, length);
   const visible = shown.slice(start, end);
-  const suggestions = useMemo(
-    () => exactBankMatches(review, references, matched),
-    [review, references, matched],
-  );
   const stale = batch && (batch.revision !== books.revision || batch.rows !== statement?.rows);
   const selected = batch?.matches.filter((match) => !batch.excluded.has(match.postingId)) ?? [];
 
@@ -547,7 +547,7 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
             </thead>
             <tbody>
               {tab === "Statement" &&
-                visible.map(({ row, match, candidates, suggestion }) => {
+                visible.map(({ row, match, candidates, suggestion, checkReference }) => {
                   const key = statementKey(row);
                   const selecting = selection?.key === key;
                   const choice =
@@ -559,6 +559,11 @@ function Workspace({ books, save, busy, go, member }: ScreenProps) {
                       {detail(row)}
                       {amount(row.amount)}
                       <td className="ac-memo">
+                        {checkReference && (
+                          <strong className="re-reference-warning">
+                            Check references before matching. They differ or appear elsewhere.
+                          </strong>
+                        )}
                         {match ? (
                           entry(byId.get(match.postingId))
                         ) : suggestion ? (

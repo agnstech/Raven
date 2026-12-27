@@ -1,5 +1,10 @@
 ﻿import { assert, test } from "vite-plus/test";
-import { exactBankMatches, reviewStatement, type BankEntry } from "./reconciliation.ts";
+import {
+  exactBankMatches,
+  reviewBankReferences,
+  reviewStatement,
+  type BankEntry,
+} from "./reconciliation.ts";
 
 const row = { date: "2026-04-01", description: "Receipt", amount: 500, reference: "A" };
 function entry(id: string, amount = 500): BankEntry {
@@ -19,6 +24,34 @@ function select(rows: (typeof row)[], postings: BankEntry[], refs: [string, stri
   const review = reviewStatement({ postings, reconciliations: [] }, rows);
   return exactBankMatches(review, new Map(refs), []);
 }
+
+test("manual review keeps conflicting entries selectable without preselecting them", () => {
+  const posting = entry("a");
+  const review = reviewStatement({ postings: [posting], reconciliations: [] }, [row]);
+  const flagged = reviewBankReferences(review, new Map([["a", "B"]]), []);
+  assert.deepEqual(flagged.suggestions, []);
+  assert.equal(flagged.preview[0]!.checkReference, true);
+  assert.equal(flagged.preview[0]!.suggestion, undefined);
+  assert.deepEqual(flagged.preview[0]!.candidates, [posting]);
+  const clean = reviewBankReferences(review, new Map([["a", " a "]]), []);
+  assert.equal(clean.preview[0]!.suggestion, posting);
+  assert.equal(clean.preview[0]!.checkReference, false);
+});
+
+test("a saved reference triggers review while ambiguous amounts alone do not", () => {
+  const saved = [{ ...row, amount: 800, id: "saved", postingId: "old" }];
+  const books = {
+    postings: [entry("a"), entry("b", 600), entry("c", 600)],
+    reconciliations: saved,
+  };
+  const review = reviewStatement(books, [row, { ...row, amount: 600, reference: "" }]);
+  const { preview } = reviewBankReferences(review, new Map(), saved);
+  assert.deepEqual(
+    preview.map((item) => item.checkReference),
+    [true, false],
+  );
+  assert.ok(preview.every((item) => !item.suggestion));
+});
 
 test("collects unique signed matches across pages without submitting anything", () => {
   const rows = Array.from({ length: 105 }, (_, i) => ({ ...row, reference: "", amount: i + 1 }));

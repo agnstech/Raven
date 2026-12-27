@@ -350,3 +350,19 @@ export function exactBankMatches(
   }
   return matches;
 }
+
+export function reviewBankReferences(
+  review: ReturnType<typeof reviewStatement>,
+  references: ReadonlyMap<string, string>,
+  saved: Reconciliation[],
+) {
+  const suggestions = exactBankMatches(review, references, saved);
+  const exactIds = new Set(suggestions.map((match) => match.postingId));
+  // Only unique date/amount pairs can reach the reference checks. Keep rejected
+  // entries available for manual selection without preselecting them.
+  const preview = review.preview.map((item) => {
+    const checkReference = !!item.suggestion && !exactIds.has(item.suggestion.id);
+    return { ...item, checkReference, suggestion: checkReference ? undefined : item.suggestion };
+  });
+  return { preview, suggestions };
+}

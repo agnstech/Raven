@@ -50,7 +50,12 @@ export const buckets2B = [
 ] as const;
 type Bucket = (typeof buckets2B)[number];
 type Group = { key: string; fy: string; books: PurchaseRow[]; statement: StatementRow[] };
-export type MatchGroup = Group & { status: Bucket; reason: string; differences: Field[] };
+export type MatchGroup = Group & {
+  status: Bucket;
+  reason: string;
+  differences: Field[];
+  candidate?: PurchaseRow | StatementRow;
+};
 
 const openStates2B = ["To review", "Follow up"] as const;
 export const reviewStates2B = [...openStates2B, "Reviewed"] as const;
@@ -418,6 +423,41 @@ type Bill = Pick<
   company?: Pick<Invoice["company"], "taxId">;
 };
 
+// Compare one-sided exceptions only. Keep the original groups intact for totals and review.
+function suggestReferences(groups: MatchGroup[]) {
+  const index = new Map<string, MatchGroup[]>();
+  for (const group of groups) {
+    if (group.status !== "Only in books" && group.status !== "Only in 2B") continue;
+    const doc = group.books[0] ?? group.statement[0]!;
+    if (doc.cess || ("unallocated" in doc && doc.unallocated)) continue;
+    const key = [
+      doc.gstin.toUpperCase(),
+      doc.date,
+      doc.total,
+      doc.taxable,
+      doc.igst,
+      doc.cgst,
+      doc.sgst,
+    ].join("|");
+    const entries = index.get(key);
+    if (entries) entries.push(group);
+    else index.set(key, [group]);
+  }
+  for (const entries of index.values()) {
+    if (entries.length !== 2) continue;
+    const books = entries.find((g) => g.status === "Only in books");
+    const statement = entries.find((g) => g.status === "Only in 2B");
+    if (!books || !statement) continue;
+    const bill = books.books[0]!;
+    const row = statement.statement[0]!;
+    books.candidate = row;
+    statement.candidate = bill;
+    const reason = "Same GSTIN, date and amounts. Check reference against ";
+    books.reason = reason + "2B line " + row.line + " (" + row.reference + ").";
+    statement.reason = reason + "bill " + bill.bill + " (" + bill.reference + ").";
+  }
+}
+
 export function match2B(
   invoices: readonly Bill[],
   statement: readonly StatementRow[],
@@ -470,10 +510,12 @@ export function match2B(
     groupFor(book, "bill|" + book.id).books.push(book);
   }
   // Late reporting can put older invoices in this statement. Keep all their candidates.
-  return [...groups.values()]
+  const results = [...groups.values()]
     .filter((g) => g.statement.length || g.books.some((b) => b.date.slice(0, 7) === month))
     .map((group) => assess(group, month, companyId, companyIssue))
     .sort((a, b) => buckets2B.indexOf(a.status) - buckets2B.indexOf(b.status));
+  suggestReferences(results);
+  return results;
 }
 
 export function example2B(month: string) {
@@ -503,7 +545,7 @@ export function example2B(month: string) {
       "27ABCCE1234F1Z2,Demo Paper Co,A/02," + month + "-03,1180,1000,180,0,0,0",
       "29ABCCE5678G1Z8,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
       "29ABCCE5678G1Z8,Example Tools,B/04," + month + "-04,1180,1000,180,0,0,0",
-      "29ABCCE5678G1Z8,Example Tools,B/05," + month + "-05,2360,2000,360,0,0,0",
+      "29ABCCE5678G1Z8,Example Tools,B-03," + month + "-03,1180,1000,180,0,0,0",
     ].join("\n"),
   );
   return match2B(invoices, statement, month);

@@ -336,3 +336,35 @@ it("exports the review and suggested check on each row but signed differences on
   expect(rows[0]).toMatch(/,-118\.01,-18\.01$/);
   for (const line of rows.slice(1)) expect(line).toMatch(/,"",""$/);
 });
+
+it("suggests a reference check without merging reviews, totals or exported rows", () => {
+  const groups = match2B([{ ...bill, reference: "A-01" }], statement, "2026-03");
+  expect(groups.map((group) => group.status)).toEqual(["Only in books", "Only in 2B"]);
+  const [books, portal] = groups;
+  expect(books!.candidate).toBe(statement[0]);
+  expect(portal!.candidate).toBe(books!.books[0]);
+  expect(totals2B(groups)).toMatchObject({ books: 11801n, statement: 11801n });
+  const decisions: Decisions2B = new Map([
+    [books!.key, { status: "Reviewed", books: books!.books }],
+  ]);
+  expect(reviewStatus2B(portal!, decisions)).toBe("To review");
+  const csv = export2B(groups, "2026-03", "Demo", decisions);
+  expect(csv.split("\r\n")).toHaveLength(3);
+  expect(csv).toContain("2B line 2 (A/01)");
+  expect(csv).toContain("bill PUR-001 (A-01)");
+});
+
+it("withholds reference hints for ambiguous or differing documents", () => {
+  const purchase = { ...bill, reference: "A-01" };
+  const other = { ...statement[0]!, reference: "A02", line: 3 };
+  for (const rows of [
+    [...statement, other],
+    [{ ...other, date: "2026-03-30" }],
+    [{ ...other, cgst: 901n, sgst: 900n }],
+    [{ ...other, gstin: "29ABCCE5678G1Z8" }],
+    [{ ...other, cess: 1n }],
+    [other, other],
+  ]) {
+    expect(match2B([purchase], rows, "2026-03").some((group) => group.candidate)).toBe(false);
+  }
+});

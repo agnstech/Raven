@@ -218,6 +218,7 @@ function Comparison({ group, invoices, status, onReview }: GroupReview) {
   const [billId, setBillId] = useState<string>();
   const bill = billId && invoices?.find((invoice) => invoice.id === billId);
   const docs = [...group.books, ...group.statement];
+  if (group.candidate) docs.push(group.candidate);
   const book = group.books[0];
   const row = group.statement[0];
   return (
@@ -225,7 +226,13 @@ function Comparison({ group, invoices, status, onReview }: GroupReview) {
       <div className="ac-row">
         <strong>{group.reason}</strong>
         <small>
-          FY {group.fy} · {group.books.length} in books · {group.statement.length} in 2B
+          {group.candidate ? (
+            "Comparison only. Review each exception separately."
+          ) : (
+            <>
+              FY {group.fy} · {group.books.length} in books · {group.statement.length} in 2B
+            </>
+          )}
         </small>
       </div>
       <div className="gm-scroll" role="region" aria-label="Invoice comparison" tabIndex={0}>
@@ -244,6 +251,7 @@ function Comparison({ group, invoices, status, onReview }: GroupReview) {
             {docs.slice(0, limit).map((doc) => (
               <tr key={"bill" in doc ? doc.id : "line-" + doc.line}>
                 <td>
+                  {doc === group.candidate && <small>Possible link</small>}
                   {"bill" in doc ? (
                     invoices ? (
                       <button
@@ -369,7 +377,7 @@ function Result({ month, ...props }: GroupReview & { month: string }) {
           {status && <small data-review={status}>{status}</small>}
         </span>
         <ChevronRight size={15} />
-        {(group.status === "Mismatch" || group.status === "Check bill") && (
+        {(group.candidate || group.status === "Mismatch" || group.status === "Check bill") && (
           <span className="gm-reason">{group.reason}</span>
         )}
       </button>
